@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const MAX_BROWSER_SNAPSHOT_BYTES: usize = 1024 * 1024;
+pub const MAX_BROWSER_SNAPSHOT_ENTRIES: usize = 1000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
     Directory,
@@ -98,6 +101,7 @@ enum SnapshotEntryKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserSnapshotError {
     InvalidJson,
+    SnapshotTooLarge,
     UnsupportedProtocolVersion,
     RootMustBeAbsolute,
     RootContainsTraversal,
@@ -113,6 +117,9 @@ pub enum BrowserSnapshotError {
 impl BrowserSnapshot {
     /// Decode and validate a bounded JSON snapshot. This never reads the filesystem.
     pub fn from_json(input: &str) -> Result<Self, BrowserSnapshotError> {
+        if input.len() > MAX_BROWSER_SNAPSHOT_BYTES {
+            return Err(BrowserSnapshotError::SnapshotTooLarge);
+        }
         serde_json::from_str(input).map_err(|_| BrowserSnapshotError::InvalidJson)
     }
 
@@ -142,7 +149,7 @@ impl BrowserSnapshot {
         {
             return Err(BrowserSnapshotError::CurrentDirectoryContainsTraversal);
         }
-        if self.entries.len() > 1000 {
+        if self.entries.len() > MAX_BROWSER_SNAPSHOT_ENTRIES {
             return Err(BrowserSnapshotError::TooManyEntries);
         }
 
@@ -446,6 +453,15 @@ mod tests {
 
     fn json_temp_root() -> String {
         serde_json::to_string(&std::env::temp_dir()).unwrap()
+    }
+
+    #[test]
+    fn browser_snapshot_rejects_oversized_json_before_deserialization() {
+        let input = " ".repeat(MAX_BROWSER_SNAPSHOT_BYTES + 1);
+        assert_eq!(
+            BrowserSnapshot::from_json(&input),
+            Err(BrowserSnapshotError::SnapshotTooLarge)
+        );
     }
 
     #[test]
