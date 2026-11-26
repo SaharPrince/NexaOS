@@ -87,6 +87,10 @@ Wine, Proton, DXVK, VKD3D-Proton, fonts, codecs, and other compatibility compone
 - Document offline recovery, missing-network recovery, low-disk recovery, interrupted key rotation, and compromised signing-key response.
 - Publish supported recovery media and test it independently of the primary boot environment.
 
+## Implemented planning primitives (not updater acceptance)
+
+The NCE crate now contains a strict release-manifest metadata parser, a pure transaction state machine, and an archive-member path/type validator. They provide input and transition contracts only. They do not authenticate signatures, hash payloads, persist journal state, write inactive slots, extract packages, change boot entries, or perform rollback.
+
 ## Required adversarial acceptance
 
 - Invalid, missing, expired, revoked, and wrong-channel signatures are rejected.
