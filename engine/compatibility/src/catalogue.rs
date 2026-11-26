@@ -147,6 +147,31 @@ pub fn parse_catalogue_json(input: &str) -> Result<CompatibilityCatalogue, Catal
 }
 
 impl CompatibilityCatalogue {
+    /// Return any exact record so callers can distinguish partial, blocked,
+    /// and untested results from the absence of evidence.
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_exact_record(
+        &self,
+        app_id: &str,
+        app_version: &str,
+        architecture: RuntimeArchitecture,
+        runtime_backend: &str,
+        tested_host: &str,
+        execution_mode: ExecutionMode,
+        graphics_driver: Option<&str>,
+    ) -> Result<Option<&AppCompatibilityRecord>, CatalogueError> {
+        self.validate()?;
+        Ok(self.records.iter().find(|record| {
+            record.app_id == app_id
+                && record.app_version == app_version
+                && record.architecture == architecture
+                && record.runtime_backend == runtime_backend
+                && record.tested_host == tested_host
+                && record.execution_mode == execution_mode
+                && record.graphics_driver.as_deref() == graphics_driver
+        }))
+    }
+
     /// Return a supported result only when every tested environment dimension
     /// matches exactly. A nearby version or different host/driver is not a hit.
     #[allow(clippy::too_many_arguments)]
@@ -160,17 +185,17 @@ impl CompatibilityCatalogue {
         execution_mode: ExecutionMode,
         graphics_driver: Option<&str>,
     ) -> Result<Option<&AppCompatibilityRecord>, CatalogueError> {
-        self.validate()?;
-        Ok(self.records.iter().find(|record| {
-            record.status == CompatibilityStatus::Supported
-                && record.app_id == app_id
-                && record.app_version == app_version
-                && record.architecture == architecture
-                && record.runtime_backend == runtime_backend
-                && record.tested_host == tested_host
-                && record.execution_mode == execution_mode
-                && record.graphics_driver.as_deref() == graphics_driver
-        }))
+        Ok(self
+            .find_exact_record(
+                app_id,
+                app_version,
+                architecture,
+                runtime_backend,
+                tested_host,
+                execution_mode,
+                graphics_driver,
+            )?
+            .filter(|record| record.status == CompatibilityStatus::Supported))
     }
 
     /// Validate schema and every compatibility claim before records are used.
@@ -424,6 +449,54 @@ mod tests {
             ExecutionMode::Offline,
             None,
         ).is_none());
+    }
+
+    #[test]
+    fn exact_record_lookup_preserves_partial_and_blocked_status() {
+        let mut partial = record();
+        partial.status = CompatibilityStatus::Partial;
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![partial],
+        };
+        let found = catalogue.find_exact_record(
+            "example.editor",
+            "4.2.1+build7",
+            RuntimeArchitecture::Amd64,
+            "fixture-backend/1.0.0",
+            "fixture-host/1.0.0",
+            ExecutionMode::Offline,
+            None,
+        ).unwrap();
+        assert_eq!(found.map(|item| item.status), Some(CompatibilityStatus::Partial));
+        assert!(catalogue.find_exact_supported_claim(
+            "example.editor",
+            "4.2.1+build7",
+            RuntimeArchitecture::Amd64,
+            "fixture-backend/1.0.0",
+            "fixture-host/1.0.0",
+            ExecutionMode::Offline,
+            None,
+        ).unwrap().is_none());
+    }
+
+    #[test]
+    fn exact_record_lookup_does_not_match_different_graphics_driver() {
+        let mut item = record();
+        item.graphics_driver = Some("mesa/24.0".into());
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![item],
+        };
+        assert!(catalogue.find_exact_record(
+            "example.editor",
+            "4.2.1+build7",
+            RuntimeArchitecture::Amd64,
+            "fixture-backend/1.0.0",
+            "fixture-host/1.0.0",
+            ExecutionMode::Offline,
+            Some("mesa/25.0"),
+        ).unwrap().is_none());
     }
 
     #[test]
