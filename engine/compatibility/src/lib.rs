@@ -10,36 +10,33 @@ use nexa_inspect::{inspect, PeError, PeReport};
 use std::fmt;
 
 mod catalogue;
+mod runtime_manifest;
 pub use catalogue::{
     parse_catalogue_json, AppCompatibilityRecord, CatalogueError, CompatibilityCatalogue,
     CompatibilityStatus, ExecutionMode, RuntimeArchitecture, TestDimension, TestOutcome,
     TestResult,
 };
+pub use runtime_manifest::{
+    parse_runtime_manifest_json, RedistributionDecision, RuntimeComponent, RuntimeComponentKind,
+    RuntimeManifest, RuntimeManifestError, MAX_RUNTIME_COMPONENTS, MAX_RUNTIME_MANIFEST_BYTES,
+    RUNTIME_MANIFEST_SCHEMA_VERSION,
+};
 
-/// Initial Windows user-mode profiles considered by the compatibility planner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeProfile {
-    /// 32-bit x86 Windows user-mode application.
     Win32X86,
-    /// 64-bit AMD64 Windows user-mode application.
     Win64Amd64,
 }
 
-/// Security gates required before a future runtime may be considered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SecurityGates {
-    /// NCE-007B: unprivileged process and filesystem isolation is accepted.
     pub isolation_007b_accepted: bool,
-    /// NCE-007C: authenticated, bounded broker protocol is accepted.
     pub broker_007c_accepted: bool,
-    /// NCE-007D: credential and privacy boundaries are accepted.
     pub privacy_007d_accepted: bool,
-    /// NCE-007E: the separate runtime-execution design review is accepted.
     pub execution_review_007e_accepted: bool,
 }
 
 impl SecurityGates {
-    /// Returns the gates that have not yet been accepted.
     pub fn outstanding(&self) -> Vec<&'static str> {
         let mut outstanding = Vec::new();
         if !self.isolation_007b_accepted {
@@ -58,16 +55,12 @@ impl SecurityGates {
     }
 }
 
-/// The planner's result. InspectionOnly is not a promise that an app runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchDisposition {
-    /// A candidate profile can be described, but no backend is integrated or authorized.
     InspectionOnly,
-    /// The image is outside the initial supported PE/user-mode profile.
     Unsupported,
 }
 
-/// A data-only plan for a selected Windows executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchPlan {
     pub machine: String,
@@ -76,11 +69,9 @@ pub struct LaunchPlan {
     pub runtime_profile: Option<RuntimeProfile>,
     pub disposition: LaunchDisposition,
     pub blockers: Vec<String>,
-    /// Always false in this crate. No execution API is exposed.
     pub execution_attempted: bool,
 }
 
-/// Failure while inspecting an executable for a compatibility plan.
 #[derive(Debug)]
 pub enum PlanError {
     InvalidPe(PeError),
@@ -108,10 +99,6 @@ impl From<PeError> for PlanError {
     }
 }
 
-/// Inspect PE bytes and produce a non-executing compatibility assessment.
-///
-/// This function only parses bytes and returns metadata. It never launches the
-/// input, creates executable memory, resolves host DLLs, or changes the system.
 pub fn plan_executable(
     image: &[u8],
     security_gates: SecurityGates,
@@ -136,7 +123,6 @@ fn plan_report(report: &PeReport, security_gates: SecurityGates) -> LaunchPlan {
         .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
-
     if runtime_profile.is_none() {
         blockers.push(
             "PE machine/format combination is outside the initial x86 and AMD64 profiles".into(),
@@ -145,9 +131,6 @@ fn plan_report(report: &PeReport, security_gates: SecurityGates) -> LaunchPlan {
     if !supported_subsystem {
         blockers.push("PE subsystem is not a supported Windows user-mode subsystem".into());
     }
-
-    // Unconditional until a lawful, reviewed runtime is integrated. Accepting
-    // security gates alone must never enable execution.
     blockers.push(
         "Windows compatibility runtime is not integrated; execution is disabled".into(),
     );
