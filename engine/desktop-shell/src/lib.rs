@@ -12,6 +12,7 @@ use std::{
 
 pub const MAX_BROWSER_SNAPSHOT_BYTES: usize = 1024 * 1024;
 pub const MAX_BROWSER_SNAPSHOT_ENTRIES: usize = 1000;
+pub const MAX_LAUNCH_RECORDS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -276,6 +277,7 @@ pub enum LaunchError {
     UnknownRequest,
     RequestAlreadyCancelled,
     RequestIdExhausted,
+    LaunchRecordCapacityReached,
     NoSelection,
 }
 
@@ -325,6 +327,9 @@ impl MockLauncher {
     }
 
     pub fn submit(&mut self, request: LaunchRequest) -> Result<LaunchRecord, LaunchError> {
+        if self.records.len() >= MAX_LAUNCH_RECORDS {
+            return Err(LaunchError::LaunchRecordCapacityReached);
+        }
         let next_id = self
             .next_id
             .checked_add(1)
@@ -696,5 +701,20 @@ mod tests {
             Err(LaunchError::RequestIdExhausted)
         );
         assert_eq!(launcher.records().count(), 0);
+    }
+
+    #[test]
+    fn preview_history_is_bounded_and_capacity_failure_is_non_destructive() {
+        let mut launcher = MockLauncher::new();
+        for index in 0..MAX_LAUNCH_RECORDS {
+            let path = std::env::temp_dir().join(format!("app-{index}.exe"));
+            launcher.submit(LaunchRequest::new(path).unwrap()).unwrap();
+        }
+        let next = LaunchRequest::new(std::env::temp_dir().join("overflow.exe")).unwrap();
+        assert_eq!(
+            launcher.submit(next),
+            Err(LaunchError::LaunchRecordCapacityReached)
+        );
+        assert_eq!(launcher.records().count(), MAX_LAUNCH_RECORDS);
     }
 }
