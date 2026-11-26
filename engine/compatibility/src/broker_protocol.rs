@@ -147,6 +147,8 @@ mod tests {
         assert!(matches!(parse_broker_request(unknown_field), Err(BrokerProtocolError::InvalidJson(_))));
         let unknown_op = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"run_command","command":"id"}}"#;
         assert!(matches!(parse_broker_request(unknown_op), Err(BrokerProtocolError::InvalidJson(_))));
+        let extra_operation_field = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"read_clipboard","path":"/etc/passwd"}}"#;
+        assert!(matches!(parse_broker_request(extra_operation_field), Err(BrokerProtocolError::InvalidJson(_))));
     }
 
     #[test]
@@ -165,6 +167,16 @@ mod tests {
         assert_eq!(parse_broker_request(bad_path), Err(BrokerProtocolError::InvalidPath));
         let bad_host = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"connect","host":"example.com/path","port":443}}"#;
         assert_eq!(parse_broker_request(bad_host), Err(BrokerProtocolError::InvalidEndpoint));
+        let zero_port = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"connect","host":"example.com","port":0}}"#;
+        assert_eq!(parse_broker_request(zero_port), Err(BrokerProtocolError::InvalidEndpoint));
+        let backslash_path = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"read_app_data","relative_path":"folder\\secret.txt"}}"#;
+        assert_eq!(parse_broker_request(backslash_path), Err(BrokerProtocolError::InvalidPath));
+    }
+
+    #[test]
+    fn rejects_duplicate_json_fields() {
+        let duplicate_id = br#"{"protocol_version":1,"request_id":1,"request_id":2,"app_id":"vendor.editor","operation":{"op":"read_clipboard"}}"#;
+        assert!(matches!(parse_broker_request(duplicate_id), Err(BrokerProtocolError::InvalidJson(_))));
     }
 
     #[test]
