@@ -193,7 +193,10 @@ mod tests {
         assert_eq!(plan.runtime_profile, Some(RuntimeProfile::Win32X86));
         assert_eq!(plan.disposition, LaunchDisposition::InspectionOnly);
         assert!(!plan.execution_attempted);
-        assert!(plan.blockers.iter().any(|item| item.contains("runtime is not integrated")));
+        assert!(plan
+            .blockers
+            .iter()
+            .any(|item| item.contains("runtime is not integrated")));
     }
 
     #[test]
@@ -215,8 +218,14 @@ mod tests {
         );
         assert_eq!(plan.runtime_profile, None);
         assert_eq!(plan.disposition, LaunchDisposition::Unsupported);
-        assert!(plan.blockers.iter().any(|item| item.contains("machine/format")));
-        assert!(plan.blockers.iter().any(|item| item.contains("subsystem")));
+        assert!(plan
+            .blockers
+            .iter()
+            .any(|item| item.contains("machine/format")));
+        assert!(plan
+            .blockers
+            .iter()
+            .any(|item| item.contains("subsystem")));
         assert!(!plan.execution_attempted);
     }
 

@@ -74,16 +74,32 @@ pub enum RuntimeManifestError {
 impl fmt::Display for RuntimeManifestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InputTooLarge => write!(formatter, "runtime manifest exceeds the size limit"),
-            Self::TooManyComponents => write!(formatter, "runtime manifest exceeds the component limit"),
-            Self::InvalidJson(error) => write!(formatter, "invalid runtime manifest JSON: {error}"),
-            Self::UnsupportedSchemaVersion(version) => {
-                write!(formatter, "unsupported runtime manifest schema version: {version}")
+            Self::InputTooLarge => {
+                write!(formatter, "runtime manifest exceeds the size limit")
             }
-            Self::InvalidField(field) => write!(formatter, "invalid runtime manifest field: {field}"),
-            Self::DuplicateComponent(id) => write!(formatter, "duplicate runtime component: {id}"),
+            Self::TooManyComponents => {
+                write!(formatter, "runtime manifest exceeds the component limit")
+            }
+            Self::InvalidJson(error) => {
+                write!(formatter, "invalid runtime manifest JSON: {error}")
+            }
+            Self::UnsupportedSchemaVersion(version) => {
+                write!(
+                    formatter,
+                    "unsupported runtime manifest schema version: {version}"
+                )
+            }
+            Self::InvalidField(field) => {
+                write!(formatter, "invalid runtime manifest field: {field}")
+            }
+            Self::DuplicateComponent(id) => {
+                write!(formatter, "duplicate runtime component: {id}")
+            }
             Self::ApprovedWithoutReview(id) => {
-                write!(formatter, "component marked approved without complete redistribution evidence: {id}")
+                write!(
+                    formatter,
+                    "component marked approved without complete redistribution evidence: {id}"
+                )
             }
         }
     }
@@ -91,6 +107,7 @@ impl fmt::Display for RuntimeManifestError {
 
 impl std::error::Error for RuntimeManifestError {}
 
+/// Parse and validate untrusted runtime-manifest JSON with strict size bounds.
 pub fn parse_runtime_manifest_json(input: &str) -> Result<RuntimeManifest, RuntimeManifestError> {
     if input.len() > MAX_RUNTIME_MANIFEST_BYTES {
         return Err(RuntimeManifestError::InputTooLarge);
@@ -102,9 +119,12 @@ pub fn parse_runtime_manifest_json(input: &str) -> Result<RuntimeManifest, Runti
 }
 
 impl RuntimeManifest {
+    /// Validate schema, component identity, provenance, and redistribution metadata.
     pub fn validate(&self) -> Result<(), RuntimeManifestError> {
         if self.schema_version != RUNTIME_MANIFEST_SCHEMA_VERSION {
-            return Err(RuntimeManifestError::UnsupportedSchemaVersion(self.schema_version));
+            return Err(RuntimeManifestError::UnsupportedSchemaVersion(
+                self.schema_version,
+            ));
         }
         if self.components.len() > MAX_RUNTIME_COMPONENTS {
             return Err(RuntimeManifestError::TooManyComponents);
@@ -143,11 +163,15 @@ fn validate_component(component: &RuntimeComponent) -> Result<(), RuntimeManifes
     if !valid_identifier(&component.id, 128) {
         return Err(RuntimeManifestError::InvalidField("id"));
     }
-    if !bounded_nonempty(&component.version, 128) {
+    if !bounded_nonempty(&component.version, 128)
+        || component.version.chars().any(char::is_whitespace)
+        || component.version.contains('*')
+    {
         return Err(RuntimeManifestError::InvalidField("version"));
     }
     if !component.upstream_url.starts_with("https://")
         || component.upstream_url.len() > 2048
+        || component.upstream_url.len() == "https://".len()
         || component.upstream_url.chars().any(char::is_whitespace)
     {
         return Err(RuntimeManifestError::InvalidField("upstream_url"));
@@ -165,7 +189,10 @@ fn validate_component(component: &RuntimeComponent) -> Result<(), RuntimeManifes
         return Err(RuntimeManifestError::InvalidField("build_provenance_ref"));
     }
     if component.patch_refs.len() > 128
-        || component.patch_refs.iter().any(|value| !bounded_nonempty(value, 256))
+        || component
+            .patch_refs
+            .iter()
+            .any(|value| !bounded_nonempty(value, 256))
     {
         return Err(RuntimeManifestError::InvalidField("patch_refs"));
     }
@@ -177,7 +204,9 @@ fn validate_component(component: &RuntimeComponent) -> Result<(), RuntimeManifes
             .is_none_or(|value| !bounded_nonempty(value, 256))
             || !component.notices_included)
     {
-        return Err(RuntimeManifestError::ApprovedWithoutReview(component.id.clone()));
+        return Err(RuntimeManifestError::ApprovedWithoutReview(
+            component.id.clone(),
+        ));
     }
     if component
         .license_review_ref
@@ -192,9 +221,9 @@ fn validate_component(component: &RuntimeComponent) -> Result<(), RuntimeManifes
 fn valid_identifier(value: &str, maximum: usize) -> bool {
     !value.is_empty()
         && value.len() <= maximum
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-_".contains(&byte))
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-_".contains(&byte)
+        })
 }
 
 fn bounded_nonempty(value: &str, maximum: usize) -> bool {
@@ -211,7 +240,9 @@ fn is_hex_digest(value: &str, lengths: &[usize]) -> bool {
 fn valid_license_expression_chars(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".+-() ".contains(&byte))
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".+-() ".contains(&byte))
         && !value.trim().is_empty()
 }
 
