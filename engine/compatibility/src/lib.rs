@@ -76,6 +76,8 @@ pub struct LaunchPlan {
     pub subsystem: String,
     pub runtime_profile: Option<RuntimeProfile>,
     pub disposition: LaunchDisposition,
+    /// PE/subsystem result before optional catalogue evidence is applied.
+    pub base_disposition: LaunchDisposition,
     pub blockers: Vec<String>,
     pub catalogue_status: Option<CompatibilityStatus>,
     pub catalogue_evidence: Vec<String>,
@@ -103,6 +105,20 @@ pub fn apply_catalogue_evidence(
     catalogue: &CompatibilityCatalogue,
     query: &CompatibilityQuery<'_>,
 ) -> Result<(), CatalogueError> {
+    // Re-applying evidence (or changing the query) must not accumulate stale
+    // blockers or preserve an earlier catalogue-only Unsupported disposition.
+    plan.blockers.retain(|blocker| {
+        !blocker.starts_with("Catalogue query architecture")
+            && !blocker.starts_with("No exact compatibility evidence")
+            && !blocker.starts_with("Exact catalogue evidence is partial")
+            && !blocker.starts_with("The exact app/runtime/host configuration is marked blocked")
+            && !blocker.starts_with("The exact app/runtime/host configuration is recorded as untested")
+    });
+    plan.disposition = plan.base_disposition;
+    plan.catalogue_status = None;
+    plan.catalogue_evidence.clear();
+    plan.catalogue_limitations.clear();
+
     let inspected_architecture = match plan.runtime_profile {
         Some(RuntimeProfile::Win32X86) => Some(RuntimeArchitecture::X86),
         Some(RuntimeProfile::Win64Amd64) => Some(RuntimeArchitecture::Amd64),
@@ -229,6 +245,7 @@ fn plan_report(report: &PeReport, security_gates: SecurityGates) -> LaunchPlan {
         subsystem: report.subsystem.clone(),
         runtime_profile,
         disposition,
+        base_disposition: disposition,
         blockers,
         catalogue_status: None,
         catalogue_evidence: Vec::new(),
@@ -375,6 +392,55 @@ mod tests {
 
         assert_eq!(plan.catalogue_status, Some(CompatibilityStatus::Blocked));
         assert_eq!(plan.disposition, LaunchDisposition::Unsupported);
+        assert!(!plan.execution_attempted);
+    }
+
+    #[test]
+    fn reapplying_catalogue_evidence_replaces_stale_status_and_blockers() {
+        let mut plan = plan_report(
+            &make_report("AMD64", "PE32+", "Windows GUI"),
+            SecurityGates::default(),
+        );
+        let partial_catalogue = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Partial)],
+        };
+        let supported_catalogue = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Supported)],
+        };
+
+        apply_catalogue_evidence(&mut plan, &partial_catalogue, &sample_query()).unwrap();
+        assert_eq!(plan.catalogue_status, Some(CompatibilityStatus::Partial));
+        assert!(plan.blockers.iter().any(|item| item.contains("is partial")));
+
+        apply_catalogue_evidence(&mut plan, &supported_catalogue, &sample_query()).unwrap();
+        assert_eq!(plan.catalogue_status, Some(CompatibilityStatus::Supported));
+        assert!(!plan.blockers.iter().any(|item| item.contains("is partial")));
+        assert_eq!(plan.disposition, LaunchDisposition::InspectionOnly);
+        assert!(!plan.execution_attempted);
+    }
+
+    #[test]
+    fn changing_query_after_blocked_record_restores_base_disposition() {
+        let mut plan = plan_report(
+            &make_report("AMD64", "PE32+", "Windows GUI"),
+            SecurityGates::default(),
+        );
+        let blocked = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Blocked)],
+        };
+        let supported = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Supported)],
+        };
+        apply_catalogue_evidence(&mut plan, &blocked, &sample_query()).unwrap();
+        assert_eq!(plan.disposition, LaunchDisposition::Unsupported);
+
+        apply_catalogue_evidence(&mut plan, &supported, &sample_query()).unwrap();
+        assert_eq!(plan.disposition, LaunchDisposition::InspectionOnly);
+        assert_eq!(plan.catalogue_status, Some(CompatibilityStatus::Supported));
         assert!(!plan.execution_attempted);
     }
 
