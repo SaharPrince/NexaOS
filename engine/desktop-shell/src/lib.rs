@@ -14,6 +14,14 @@ pub const MAX_BROWSER_SNAPSHOT_BYTES: usize = 1024 * 1024;
 pub const MAX_BROWSER_SNAPSHOT_ENTRIES: usize = 1000;
 pub const MAX_LAUNCH_RECORDS: usize = 256;
 
+mod preferences;
+pub use preferences::{
+    parse_desktop_preferences_json, AccessibilityPreferences, AppearancePreferences,
+    DesktopPreferences, DesktopPreferencesError, FileManagerPreferences, FileSortOrder,
+    FocusPolicy, PanelEdge, PanelPreferences, TaskbarLabelMode, ThemeMode,
+    WindowPreferences, DESKTOP_PREFERENCES_SCHEMA_VERSION, MAX_DESKTOP_PREFERENCES_BYTES,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
     Directory,
