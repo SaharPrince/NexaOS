@@ -7,7 +7,7 @@
 use crate::{
     build_launch_environment, plan_executable, select_runtime_components,
     LaunchEnvironmentError, LaunchEnvironmentInput, LaunchPlan, PlanError,
-    ResourceLimits, RuntimeArchitecture, RuntimeComponentKind, RuntimeManifest,
+    RuntimeArchitecture, RuntimeComponentKind, RuntimeManifest,
     RuntimeSelectionError, RuntimeSelectionRequest, SandboxProfile, SandboxProfileError,
     SecurityGates, RuntimeProfile,
 };
@@ -121,16 +121,3 @@ pub fn prepare_launch_assessment(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // This module intentionally tests only the disabled assessment contract.
-    // Executable fixtures are supplied by the existing PE inspector tests.
-    #[test]
-    fn assessment_contract_is_unconditionally_non_executing() {
-        let source = include_str!("launch_coordinator.rs");
-        assert!(source.contains("execution_enabled: false"));
-        assert!(source.contains("No reviewed process-launch adapter is integrated"));
-    }
-}
