@@ -46,9 +46,17 @@ Linux provides the kernel, hardware-driver ecosystem, process and memory managem
 filesystems, networking, and isolation primitives. Rust is the primary language for
 new system-critical components because it combines low-level control with memory
 safety guarantees in safe code. Use mature existing components or C/C++ interop
-where that is safer or more compatible than rewriting them. Linux and Rust are a
-strong foundation, not automatic Windows compatibility: the Windows APIs and
-runtime behavior still need to be implemented and tested.
+where that is safer or more compatible than rewriting them.
+
+NCE owns the unified user experience, executable inspection, backend/profile
+selection, per-app state, permission policy, compatibility evidence, packaging, and
+lifecycle management. It should integrate mature, reviewed Windows compatibility
+backends—starting with a Wine-based profile and separately reviewed Proton-derived
+gaming and graphics components—rather than attempting to recreate the entire
+Win32/NT API surface before delivering useful compatibility. These components
+must be included in the NexaOS installation or authenticated system updates when
+redistribution is approved; users should not need to install or configure them
+separately. This is a product target, not current functionality.
 
 ## Anti-cheat and account-safety requirements
 
@@ -102,6 +110,8 @@ Requires a stable Rust toolchain.
 cargo test --workspace --locked
 cargo run --locked -p nexa-inspect -- inspect path/to/program.exe
 cargo run --locked -p nexa-inspect -- inspect --json path/to/program.exe
+cargo run --locked -p nexa-plan -- plan path/to/program.exe
+cargo run --locked -p nexa-plan -- plan --json path/to/program.exe
 ```
 
 The inspector reads the selected file as data only. **Execution: NOT ATTEMPTED.**

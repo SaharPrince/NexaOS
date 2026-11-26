@@ -2,7 +2,7 @@
 
 ## Product contract
 
-NexaOS is intended to be a complete, customizable, Windows-familiar operating system built on Linux, with its own Rust-first Windows compatibility engine.
+NexaOS is intended to be a complete, customizable, Windows-familiar operating system built on Linux, with a Rust-first Nexa Compatibility Engine (NCE) that integrates mature, reviewed Windows compatibility backends.
 
 The project has five co-equal product requirements:
 
@@ -14,7 +14,9 @@ The project has five co-equal product requirements:
 
 **Optimization rule: keep the features; improve the engineering.** Do not remove useful capabilities merely to improve a benchmark. Prefer efficient algorithms, bounded caches, lazy initialization, on-demand services, shared components where safe, hardware acceleration, and measured resource management. Any trade-off must be documented and must not silently weaken security, compatibility, privacy, accessibility, or user choice.
 
-Linux provides the kernel, driver ecosystem, process and memory management, filesystems, networking, and isolation primitives. Rust is the primary language for new system-critical components because it combines low-level control with memory-safety guarantees in safe code. Use existing mature components or C/C++ interop where that is safer or more compatible than rewriting them. Neither Linux nor Rust automatically provides Windows API compatibility: that must be implemented and tested.
+Linux provides the kernel, driver ecosystem, process and memory management, filesystems, networking, and isolation primitives. Rust is the primary language for new system-critical components because it combines low-level control with memory-safety guarantees in safe code. Use existing mature components or C/C++ interop where that is safer or more compatible than rewriting them.
+
+NCE should own the user-facing workflow, policy, profile selection, per-app isolation, compatibility evidence, packaging, and lifecycle. Integrate mature Wine-based and selected Proton-derived components behind that single NexaOS experience rather than rebuilding the full Win32/NT surface from scratch. Approved components belong in the OS image or authenticated system updates; ordinary users should not need to install or configure compatibility backends themselves. This is the target architecture, not a claim that those backends are currently integrated.
 
 Anti-cheat is a first-class compatibility workstream, but only through provider/publisher-approved support, certification, signing, and documented configurations. Never bypass, spoof, disable, tamper with, or evade anti-cheat, DRM, protected processes, or security drivers. Do not claim universal compatibility or zero vulnerabilities.
 
