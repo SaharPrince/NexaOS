@@ -306,21 +306,31 @@ impl SpdxParser<'_> {
 }
 
 fn valid_spdx_identifier(value: &str) -> bool {
-    if value.is_empty() || value.len() > 128 { return false; }
-    let bytes = value.as_bytes();
-    let mut segment_start = 0;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b':' {
-            if index == segment_start || !value[segment_start..index].starts_with("DocumentRef-") { return false; }
-            segment_start = index + 1;
-        } else if !(byte.is_ascii_alphanumeric() || b".+-_".contains(byte)) {
+    if value.is_empty() || value.len() > 128 {
+        return false;
+    }
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".+-_".contains(&byte))
+    };
+    if let Some((document, license)) = value.split_once(':') {
+        if license.contains(':') {
             return false;
         }
+        let Some(document_id) = document.strip_prefix("DocumentRef-") else {
+            return false;
+        };
+        let Some(license_id) = license.strip_prefix("LicenseRef-") else {
+            return false;
+        };
+        valid_segment(document_id) && valid_segment(license_id)
+    } else if let Some(license_id) = value.strip_prefix("LicenseRef-") {
+        valid_segment(license_id)
+    } else {
+        valid_segment(value) && value.bytes().any(|byte| byte.is_ascii_alphabetic())
     }
-    if segment_start == bytes.len() { return false; }
-    let final_segment = &value[segment_start..];
-    !final_segment.is_empty()
-        && (final_segment.starts_with("LicenseRef-") || final_segment.bytes().any(|byte| byte.is_ascii_alphabetic()))
 }
 
 #[cfg(test)]
@@ -354,7 +364,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_spdx_expressions() {
-        for expression in ["", "MIT OR", "AND MIT", "MIT AND OR Apache-2.0", "(MIT OR Apache-2.0", "MIT)", "MIT WITH", "MIT WITH AND", "MIT OR OR Apache-2.0", "MIT;Apache-2.0"] {
+        for expression in ["", "MIT OR", "AND MIT", "MIT AND OR Apache-2.0", "(MIT OR Apache-2.0", "MIT)", "MIT WITH", "MIT WITH AND", "MIT OR OR Apache-2.0", "MIT;Apache-2.0", "LicenseRef-", "DocumentRef-:LicenseRef-X", "DocumentRef-vendor:LicenseRef-"] {
             assert!(!valid_spdx_expression(expression), "accepted {expression}");
         }
     }
