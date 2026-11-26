@@ -95,6 +95,11 @@ impl BrokerPolicy {
     pub fn register_application(&mut self, app: AppId) {
         self.applications.entry(app).or_default();
     }
+    /// Remove the application's complete grant set during uninstall or revocation.
+    pub fn revoke_application(&mut self, app: &AppId) -> bool {
+        self.applications.remove(app).is_some()
+    }
+
     pub fn grant_capability(&mut self, app: &AppId, capability: Capability) -> bool {
         self.applications.get_mut(app)
             .is_some_and(|grant| grant.capabilities.insert(capability))
@@ -248,6 +253,29 @@ mod tests {
             assert!(NetworkEndpoint::new(host, 443).is_err());
         }
         assert!(NetworkEndpoint::new("example.com", 0).is_err());
+    }
+
+    #[test]
+    fn application_revocation_removes_all_capabilities_and_endpoints() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        policy.grant_capability(&app(), Capability::ReadAppData);
+        policy.grant_network_endpoint(
+            &app(),
+            NetworkEndpoint::new("updates.example.com", 443).unwrap(),
+        );
+
+        assert!(policy.revoke_application(&app()));
+        assert_eq!(
+            policy.authorize(
+                &app(),
+                &BrokerOperation::ReadAppData {
+                    relative_path: "settings.json".into()
+                }
+            ),
+            BrokerDecision::Deny(DenyReason::UnknownApplication)
+        );
+        assert!(!policy.revoke_application(&app()));
     }
 
     #[test]
