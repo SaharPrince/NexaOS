@@ -1,0 +1,41 @@
+# NCE-007B Linux sandbox enforcement contract
+
+## Status
+
+**Policy-validation foundation only. No Linux sandbox enforcement is implemented.** The policy type validates requested restrictions; it does not create a process, namespace, mount, cgroup, seccomp filter, or Landlock ruleset. Windows executable launch remains disabled.
+
+## Required launch boundary
+
+The future enforcement adapter must run without ambient privilege and fail closed. A missing kernel feature, denied setup operation, invalid profile, partial setup, or broker failure must abort launch; there is no unsandboxed fallback.
+
+Before the first untrusted instruction executes, the adapter must:
+
+1. Create a dedicated per-app identity and private mount/filesystem view. App data is writable only in that app's data directory; shared runtime assets are immutable and read-only.
+2. Use user, mount, PID, IPC, UTS and network namespaces where supported by the documented kernel baseline. Network defaults to none; approved access is mediated by the broker.
+3. Apply cgroup v2 memory, CPU and process limits. Validate requested values against both policy and host ceilings; never silently weaken a requested policy.
+4. Set no-new-privileges, drop supplementary groups and capabilities, close non-allowlisted file descriptors, and construct a minimal environment from an explicit allowlist.
+5. Apply architecture-aware seccomp after setup and Landlock (or a reviewed equivalent) for filesystem defense in depth. No permissive fallback is allowed.
+6. Bind the child to a supervisor-authenticated launch record before broker access. An app ID supplied in a message is not identity proof.
+7. Execute only a reviewed runtime entry point with a fixed argument structure; never interpolate user-controlled paths into shell commands.
+
+## Filesystem and race resistance
+
+Lexical path checks are insufficient. Resolve app-data and runtime roots from trusted directory descriptors. Use descriptor-relative operations, reject symlinks and mount crossings as policy requires, and use `openat2` resolution constraints (or a reviewed equivalent) to prevent traversal and time-of-check/time-of-use races. Never authorize a path by string-prefix comparison.
+
+## Broker requirements
+
+Use a local Unix-domain socket with restrictive ownership and permissions, authenticate peers with kernel-provided credentials, and bind each connection to a supervisor-created launch record. Use bounded length-delimited frames, deadlines, cancellation, replay protection, structured errors and reauthorization at point of use. The existing JSON parser and pure policy evaluator are neither transport nor enforcement.
+
+## Adversarial acceptance suite
+
+- Cross-app reads/writes, symlink swaps, hard-link attacks, mount escapes and descriptor reuse.
+- Inherited environment, secret canaries, credential files, browser profiles, keyrings and SSH/API material.
+- Namespace setup failure, cgroup exhaustion, OOM, PID exhaustion, seccomp denial and broker crash.
+- Descendant cleanup, orphan prevention, descriptor leakage and resource-limit bypass.
+- Network denial by default, exact endpoint grants, DNS rebinding, active-use revocation and broker restart.
+- Unsupported kernel/configuration blocks launch deterministically.
+- Repeated launch/exit cycles do not leak namespaces, cgroups, mounts, sockets or memory.
+
+## Exit criteria
+
+NCE-007B remains open until the adapter is implemented, independently reviewed, run on every supported kernel baseline, and passes adversarial tests. Policy unit tests alone do not close this gate. NCE-007C authenticated IPC, NCE-007D privacy canaries and NCE-007E execution review remain separate mandatory gates.

@@ -13,6 +13,7 @@ mod broker_policy;
 mod broker_protocol;
 mod catalogue;
 mod runtime_manifest;
+mod sandbox_policy;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_policy::{
@@ -23,6 +24,10 @@ pub use catalogue::{
     parse_catalogue_json, AppCompatibilityRecord, CatalogueError, CompatibilityCatalogue,
     CompatibilityStatus, ExecutionMode, RuntimeArchitecture, TestDimension, TestOutcome,
     TestResult,
+};
+pub use sandbox_policy::{
+    FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SandboxProfile,
+    SandboxProfileError, SANDBOX_POLICY_VERSION,
 };
 pub use runtime_manifest::{
     parse_runtime_manifest_json, RedistributionDecision, RuntimeComponent, RuntimeComponentKind,
