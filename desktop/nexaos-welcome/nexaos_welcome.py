@@ -118,7 +118,7 @@ class NexaWelcome(QMainWindow):
             self._show_installation_status,
         )
         self.preferences_button = self._tile(
-            "NexaOS Preferences", "Customize this desktop hub's theme, accent, and accessibility.",
+            "NexaOS Preferences", "Customize Welcome, panel position, and file-manager behaviour.",
             self._open_preferences,
         )
 

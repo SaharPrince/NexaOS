@@ -28,8 +28,10 @@ def validate_preferences(value: Any) -> dict[str, Any]:
         raise PreferencesError("preferences contain missing or unknown fields")
     if type(value["schema_version"]) is not int or value["schema_version"] != PREFERENCES_SCHEMA_VERSION:
         raise PreferencesError("unsupported preferences schema version")
-    if value["theme"] not in THEMES or value["accent"] not in ACCENT_COLORS:
-        raise PreferencesError("unsupported theme or accent")
+    if not isinstance(value["theme"], str) or value["theme"] not in THEMES:
+        raise PreferencesError("unsupported theme")
+    if not isinstance(value["accent"], str) or value["accent"] not in ACCENT_COLORS:
+        raise PreferencesError("unsupported accent")
     if type(value["text_scale"]) is not int or not 90 <= value["text_scale"] <= 125 or value["text_scale"] % 5:
         raise PreferencesError("text scale must be 90-125 in steps of 5")
     if type(value["reduce_motion"]) is not bool:
@@ -53,7 +55,7 @@ def load_preferences(config_dir: Path | None = None) -> dict[str, Any]:
         if len(raw) > MAX_PREFERENCES_BYTES:
             raise PreferencesError("preferences file exceeds size limit")
         decoded = json.loads(raw.decode("utf-8"))
-        if isinstance(decoded, dict) and decoded.get("schema_version") == 1 and set(decoded) == LEGACY_V1_KEYS:
+        if isinstance(decoded, dict) and type(decoded.get("schema_version")) is int and decoded.get("schema_version") == 1 and set(decoded) == LEGACY_V1_KEYS:
             migrated = dict(DEFAULT_PREFERENCES)
             migrated.update(decoded)
             migrated["schema_version"] = PREFERENCES_SCHEMA_VERSION
@@ -162,7 +164,7 @@ class PreferencesDialog(QDialog):
         self.setMinimumWidth(380)
         initial = validate_preferences(current)
         layout = QVBoxLayout(self)
-        intro = QLabel("Personalize the NexaOS Welcome experience. These initial settings apply to this app, not every LXQt application.")
+        intro = QLabel("Personalize NexaOS Welcome and selected user-level LXQt panel and PCManFM-Qt settings. Theme, accent, and text scaling affect Welcome only.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QFormLayout()
