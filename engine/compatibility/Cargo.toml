@@ -7,6 +7,10 @@ authors.workspace = true
 repository.workspace = true
 description = "Non-executing Windows application compatibility planner for NexaOS"
 
+[[bin]]
+name = "nexa-plan"
+path = "src/main.rs"
+
 [dependencies]
 nexa-inspect = { path = "../pe-inspector" }
 serde.workspace = true

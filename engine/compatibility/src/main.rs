@@ -1,0 +1,167 @@
+use nexa_compatibility::{plan_executable, LaunchPlan, SecurityGates};
+use std::{
+    env, fs,
+    io::{self, Read},
+    process,
+};
+
+const MAX_INPUT_FILE_SIZE: usize = 512 * 1024 * 1024;
+
+fn read_limited<R: Read>(reader: R, max_size: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(max_size as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("input file exceeds the configured planning limit of {max_size} bytes"),
+        ));
+    }
+    Ok(bytes)
+}
+
+fn parse_args(args: &[String]) -> Option<(bool, &str)> {
+    if args.first().map(String::as_str) != Some("plan") {
+        return None;
+    }
+    match args {
+        [_, path] if !path.starts_with('-') => Some((false, path)),
+        [_, flag, path] if flag == "--json" && !path.starts_with('-') => Some((true, path)),
+        _ => None,
+    }
+}
+
+fn usage() {
+    eprintln!("Nexa Compatibility Planner — non-executing PE assessment");
+    eprintln!("Usage: nexa-plan plan [--json] <file.exe>");
+    eprintln!("Execution: DISABLED — inspection and planning only");
+}
+
+fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
+    if json {
+        let value = serde_json::json!({
+            "file": path,
+            "machine": plan.machine,
+            "pe_format": plan.pe_format,
+            "subsystem": plan.subsystem,
+            "runtime_profile": plan.runtime_profile.map(|profile| format!("{profile:?}")),
+            "disposition": format!("{:?}", plan.disposition),
+            "catalogue_status": plan.catalogue_status.map(|status| format!("{status:?}")),
+            "catalogue_evidence": plan.catalogue_evidence,
+            "catalogue_limitations": plan.catalogue_limitations,
+            "blockers": plan.blockers,
+            "execution_attempted": plan.execution_attempted,
+            "execution_enabled": false
+        });
+        match serde_json::to_string_pretty(&value) {
+            Ok(output) => println!("{output}"),
+            Err(error) => {
+                eprintln!("Unable to serialize plan: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+
+    println!("Nexa Compatibility Planner");
+    println!("File: {path}");
+    println!("Machine: {}", plan.machine);
+    println!("PE format: {}", plan.pe_format);
+    println!("Subsystem: {}", plan.subsystem);
+    println!("Runtime profile: {:?}", plan.runtime_profile);
+    println!("Disposition: {:?}", plan.disposition);
+    println!("Execution: DISABLED (planning only)");
+    println!("Blockers:");
+    for blocker in &plan.blockers {
+        println!("  - {blocker}");
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        usage();
+        return;
+    }
+
+    let (json, path) = match parse_args(&args) {
+        Some(parsed) => parsed,
+        None => {
+            usage();
+            process::exit(2);
+        }
+    };
+
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) => {
+            eprintln!("Unable to open {path}: {error}");
+            process::exit(1);
+        }
+    };
+    let bytes = match read_limited(file, MAX_INPUT_FILE_SIZE) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("Unable to read {path}: {error}");
+            process::exit(1);
+        }
+    };
+
+    match plan_executable(&bytes, SecurityGates::default()) {
+        Ok(plan) => print_plan(&plan, path, json),
+        Err(error) => {
+            eprintln!("Planning failed: {error}");
+            eprintln!("Execution: NOT ATTEMPTED");
+            process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_args, read_limited};
+    use std::io::{self, Cursor};
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_plain_plan_arguments() {
+        assert_eq!(
+            parse_args(&strings(&["plan", "sample.exe"])),
+            Some((false, "sample.exe"))
+        );
+    }
+
+    #[test]
+    fn parses_json_plan_arguments() {
+        assert_eq!(
+            parse_args(&strings(&["plan", "--json", "sample.exe"])),
+            Some((true, "sample.exe"))
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_arguments() {
+        for args in [
+            strings(&[]),
+            strings(&["plan"]),
+            strings(&["plan", "sample.exe", "extra.exe"]),
+            strings(&["plan", "--json", "--json", "sample.exe"]),
+            strings(&["other", "sample.exe"]),
+            strings(&["plan", "--json"]),
+        ] {
+            assert_eq!(parse_args(&args), None);
+        }
+    }
+
+    #[test]
+    fn reads_at_limit_and_rejects_over_limit() {
+        let accepted = vec![0x5a; 16];
+        assert_eq!(read_limited(Cursor::new(accepted.clone()), 16).unwrap(), accepted);
+
+        let rejected = vec![0x5a; 17];
+        let error = read_limited(Cursor::new(rejected), 16).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+}
