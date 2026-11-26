@@ -131,7 +131,8 @@ impl ReleaseManifest {
             if !ids.insert(package.id.as_str()) {
                 return Err(ReleaseManifestError::DuplicatePackage(package.id.clone()));
             }
-            if !valid_token(&package.id, 96)
+            if package.architecture != self.architecture
+                || !valid_token(&package.id, 96)
                 || !valid_text(&package.version, MAX_RELEASE_TEXT_BYTES)
                 || package.size_bytes == 0
                 || package.sha256.len() != 64
@@ -260,6 +261,16 @@ mod tests {
         let mut value = manifest();
         value.packages[0].dependencies = vec!["nce-runtime".into()];
         assert_eq!(value.validate(), Err(ReleaseManifestError::DependencyCycle));
+    }
+
+    #[test]
+    fn rejects_package_architecture_mismatch() {
+        let mut value = manifest();
+        value.packages[0].architecture = ReleaseArchitecture::Arm64;
+        assert!(matches!(
+            value.validate(),
+            Err(ReleaseManifestError::InvalidPackage(_))
+        ));
     }
 
     #[test]
