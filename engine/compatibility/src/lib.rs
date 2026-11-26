@@ -103,6 +103,18 @@ pub fn apply_catalogue_evidence(
     catalogue: &CompatibilityCatalogue,
     query: &CompatibilityQuery<'_>,
 ) -> Result<(), CatalogueError> {
+    let inspected_architecture = match plan.runtime_profile {
+        Some(RuntimeProfile::Win32X86) => Some(RuntimeArchitecture::X86),
+        Some(RuntimeProfile::Win64Amd64) => Some(RuntimeArchitecture::Amd64),
+        None => None,
+    };
+    if inspected_architecture != Some(query.architecture) {
+        plan.blockers.push(
+            "Catalogue query architecture does not match the inspected PE architecture".into(),
+        );
+        return Ok(());
+    }
+
     let record = catalogue.find_exact_record(
         query.app_id,
         query.app_version,
@@ -309,6 +321,25 @@ mod tests {
         assert_eq!(plan.disposition, LaunchDisposition::InspectionOnly);
         assert!(!plan.execution_attempted);
         assert!(plan.blockers.iter().any(|item| item.contains("runtime is not integrated")));
+    }
+
+    #[test]
+    fn catalogue_query_cannot_override_the_inspected_pe_architecture() {
+        let catalogue = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Supported)],
+        };
+        let mut plan = plan_report(
+            &make_report("AMD64", "PE32+", "Windows GUI"),
+            SecurityGates::default(),
+        );
+        let mut query = sample_query();
+        query.architecture = RuntimeArchitecture::X86;
+        apply_catalogue_evidence(&mut plan, &catalogue, &query).unwrap();
+
+        assert_eq!(plan.catalogue_status, None);
+        assert!(plan.blockers.iter().any(|item| item.contains("does not match the inspected PE architecture")));
+        assert!(!plan.execution_attempted);
     }
 
     #[test]
