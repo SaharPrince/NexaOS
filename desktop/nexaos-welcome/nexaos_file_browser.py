@@ -302,7 +302,7 @@ def sort_entries(
 class FileBrowserDialog(QDialog):
     """Home-confined browser with limited folder creation; files are never opened."""
 
-    def __init__(self, parent=None, root: Path | None = None) -> None:
+    def __init__(self, parent=None, root: Path | None = None, show_hidden: bool = False, sort_descending: bool = False) -> None:
         super().__init__(parent)
         self.reader = SafeDirectoryReader(root or Path.home())
         self.current = self.reader.root
@@ -310,7 +310,7 @@ class FileBrowserDialog(QDialog):
         self.entries: list[BrowserEntry] = []
         self.truncated = False
         self.sort_column = 0
-        self.sort_descending = False
+        self.sort_descending = sort_descending
 
         self.setWindowTitle("NexaOS Files")
         self.setMinimumSize(720, 480)
@@ -346,6 +346,7 @@ class FileBrowserDialog(QDialog):
         layout.addWidget(self.location_label)
 
         self.hidden_toggle = QCheckBox("Show hidden files")
+        self.hidden_toggle.setChecked(show_hidden)
         layout.addWidget(self.hidden_toggle)
 
         self.table = QTableWidget(0, 3)

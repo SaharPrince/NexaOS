@@ -17,7 +17,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
 from nexaos_installation import collect_installation_preflight
-from nexaos_preferences import ACCENT_COLORS, PreferencesDialog, load_preferences, save_preferences
+from nexaos_preferences import ACCENT_COLORS, PreferencesDialog, apply_lxqt_preferences, load_preferences, save_preferences
 from nexaos_file_browser import (
     FileBrowserDialog,
     SafeDirectoryReader,
@@ -175,7 +175,7 @@ class NexaWelcome(QMainWindow):
             )
 
     def _open_file_browser(self) -> None:
-        browser = FileBrowserDialog(self)
+        browser = FileBrowserDialog(self, show_hidden=self.preferences['file_manager_show_hidden'], sort_descending=self.preferences['file_manager_sort_order'] == 'descending')
         browser.exec()
 
     def _open_task_manager(self) -> None:
@@ -210,13 +210,14 @@ class NexaWelcome(QMainWindow):
             return
         try:
             updated = dialog.value()
+            apply_lxqt_preferences(updated)
             save_preferences(updated)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, 'Preferences not saved', f'Your settings could not be saved: {error}')
             return
         self.preferences = updated
         self._apply_preferences()
-        QMessageBox.information(self, 'Preferences saved', 'Your NexaOS Welcome preferences have been saved for this user.')
+        QMessageBox.information(self, 'Preferences saved', 'Your Welcome appearance and LXQt panel/file-manager preferences have been saved. Close and reopen PCManFM-Qt to refresh its view. Log out and back in to apply the panel position. The reduced-motion option is saved for future integration.')
 
     def _show_installation_status(self) -> None:
         report = collect_installation_preflight()
@@ -276,7 +277,7 @@ def main() -> int:
         assert window.task_manager_button is not None
         assert window.installation_button is not None
         assert window.preferences_button is not None
-        assert window.preferences['schema_version'] == 1
+        assert window.preferences['schema_version'] == 2
         report = collect_installation_preflight()
         assert report['architecture']
         assert report['firmware_mode'] in ('UEFI', 'Legacy BIOS')
