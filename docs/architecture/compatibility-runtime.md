@@ -32,7 +32,7 @@ No dependency is approved for redistribution merely because its source is public
 |---|---|---|
 | Desktop file association | Route a user-initiated executable open to NCE without shell interpolation | Not implemented |
 | PE inspection | Bounded, data-only architecture and image metadata inspection | Implemented in nexa-inspect |
-| Compatibility planner | Select a candidate x86/AMD64 user-mode profile and report blockers | Initial non-executing Rust slice |
+| Compatibility planner | Select a candidate x86/AMD64 user-mode profile, attach exact catalogue evidence, and report blockers | Initial non-executing Rust slice with exact evidence lookup |
 | Compatibility catalogue | Exact app/version/backend/host/driver claims with bounded schema validation | Initial schema, validation, and exact-claim lookup implemented; signed production catalogue not implemented |
 | Runtime integration | Launch through a reviewed, packaged Wine-based backend | Not implemented |
 | Prefix and registry manager | Isolated per-app state, deterministic setup and cleanup | Not implemented |
@@ -42,7 +42,7 @@ No dependency is approved for redistribution merely because its source is public
 | Graphics/audio/input | Backend translation and host device integration | Not implemented |
 | Installer/update | Signed component manifest, provenance, integrity, rollback and recovery | Not implemented |
 
-The planner is intentionally incapable of executing a PE. Its unconditional runtime-not-integrated blocker must remain until a separate runtime implementation and review are complete.
+The planner is intentionally incapable of executing a PE. It now attaches evidence only when app version, architecture, backend, host, execution mode, and graphics driver all match exactly; partial, blocked, untested, and missing records remain distinct. Its unconditional runtime-not-integrated blocker must remain until a separate runtime implementation and review are complete.
 
 ## Double-click launch sequence
 

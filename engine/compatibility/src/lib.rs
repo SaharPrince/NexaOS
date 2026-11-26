@@ -77,7 +77,69 @@ pub struct LaunchPlan {
     pub runtime_profile: Option<RuntimeProfile>,
     pub disposition: LaunchDisposition,
     pub blockers: Vec<String>,
+    pub catalogue_status: Option<CompatibilityStatus>,
+    pub catalogue_evidence: Vec<String>,
+    pub catalogue_limitations: Vec<String>,
     pub execution_attempted: bool,
+}
+
+/// Exact environment identity required for a compatibility-evidence lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompatibilityQuery<'a> {
+    pub app_id: &'a str,
+    pub app_version: &'a str,
+    pub architecture: RuntimeArchitecture,
+    pub runtime_backend: &'a str,
+    pub tested_host: &'a str,
+    pub execution_mode: ExecutionMode,
+    pub graphics_driver: Option<&'a str>,
+}
+
+/// Attach exact catalogue evidence to a non-executing launch plan.
+/// A supported catalogue record never overrides the unconditional runtime
+/// execution blocker or any outstanding security gate.
+pub fn apply_catalogue_evidence(
+    plan: &mut LaunchPlan,
+    catalogue: &CompatibilityCatalogue,
+    query: &CompatibilityQuery<'_>,
+) -> Result<(), CatalogueError> {
+    let record = catalogue.find_exact_record(
+        query.app_id,
+        query.app_version,
+        query.architecture,
+        query.runtime_backend,
+        query.tested_host,
+        query.execution_mode,
+        query.graphics_driver,
+    )?;
+
+    let Some(record) = record else {
+        plan.blockers.push(
+            "No exact compatibility evidence matches this app version, runtime, host, and graphics configuration".into(),
+        );
+        return Ok(());
+    };
+
+    plan.catalogue_status = Some(record.status);
+    plan.catalogue_evidence = record.evidence.clone();
+    plan.catalogue_limitations = record.limitations.clone();
+
+    match record.status {
+        CompatibilityStatus::Supported => {}
+        CompatibilityStatus::Partial => plan.blockers.push(
+            "Exact catalogue evidence is partial; unverified dimensions are not supported".into(),
+        ),
+        CompatibilityStatus::Blocked => {
+            plan.disposition = LaunchDisposition::Unsupported;
+            plan.blockers.push(
+                "The exact app/runtime/host configuration is marked blocked in the compatibility catalogue".into(),
+            );
+        }
+        CompatibilityStatus::Untested => plan.blockers.push(
+            "The exact app/runtime/host configuration is recorded as untested".into(),
+        ),
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -156,6 +218,9 @@ fn plan_report(report: &PeReport, security_gates: SecurityGates) -> LaunchPlan {
         runtime_profile,
         disposition,
         blockers,
+        catalogue_status: None,
+        catalogue_evidence: Vec::new(),
+        catalogue_limitations: Vec::new(),
         execution_attempted: false,
     }
 }
@@ -190,6 +255,96 @@ mod tests {
             overlay: None,
             debug_entries: Vec::new(),
         }
+    }
+
+    fn supported_catalogue_record(status: CompatibilityStatus) -> AppCompatibilityRecord {
+        AppCompatibilityRecord {
+            app_id: "example.editor".into(),
+            app_version: "4.2.1".into(),
+            architecture: RuntimeArchitecture::Amd64,
+            runtime_backend: "wine/10.0".into(),
+            tested_host: "nexa/0.1-kernel/6.12".into(),
+            graphics_driver: Some("mesa/24.0".into()),
+            execution_mode: ExecutionMode::Offline,
+            status,
+            publisher_approved_anti_cheat: false,
+            tests: vec![
+                TestResult { dimension: TestDimension::Installation, outcome: TestOutcome::Passed, evidence_id: "install-1".into() },
+                TestResult { dimension: TestDimension::Launch, outcome: TestOutcome::Passed, evidence_id: "launch-1".into() },
+                TestResult { dimension: TestDimension::CoreWorkflow, outcome: TestOutcome::Passed, evidence_id: "workflow-1".into() },
+                TestResult { dimension: TestDimension::Stability, outcome: TestOutcome::Passed, evidence_id: "stability-1".into() },
+            ],
+            evidence: vec!["report-1".into()],
+            limitations: vec!["Offline workflow only".into()],
+        }
+    }
+
+    fn sample_query() -> CompatibilityQuery<'static> {
+        CompatibilityQuery {
+            app_id: "example.editor",
+            app_version: "4.2.1",
+            architecture: RuntimeArchitecture::Amd64,
+            runtime_backend: "wine/10.0",
+            tested_host: "nexa/0.1-kernel/6.12",
+            execution_mode: ExecutionMode::Offline,
+            graphics_driver: Some("mesa/24.0"),
+        }
+    }
+
+    #[test]
+    fn catalogue_evidence_is_attached_without_enabling_execution() {
+        let catalogue = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Supported)],
+        };
+        let mut plan = plan_report(
+            &make_report("AMD64", "PE32+", "Windows GUI"),
+            SecurityGates::default(),
+        );
+        apply_catalogue_evidence(&mut plan, &catalogue, &sample_query()).unwrap();
+
+        assert_eq!(plan.catalogue_status, Some(CompatibilityStatus::Supported));
+        assert_eq!(plan.catalogue_evidence, vec!["report-1"]);
+        assert_eq!(plan.catalogue_limitations, vec!["Offline workflow only"]);
+        assert_eq!(plan.disposition, LaunchDisposition::InspectionOnly);
+        assert!(!plan.execution_attempted);
+        assert!(plan.blockers.iter().any(|item| item.contains("runtime is not integrated")));
+    }
+
+    #[test]
+    fn catalogue_mismatch_is_not_promoted_to_a_compatibility_claim() {
+        let catalogue = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Supported)],
+        };
+        let mut plan = plan_report(
+            &make_report("AMD64", "PE32+", "Windows GUI"),
+            SecurityGates::default(),
+        );
+        let mut query = sample_query();
+        query.app_version = "4.2.2";
+        apply_catalogue_evidence(&mut plan, &catalogue, &query).unwrap();
+
+        assert_eq!(plan.catalogue_status, None);
+        assert!(plan.blockers.iter().any(|item| item.contains("No exact compatibility evidence")));
+        assert!(!plan.execution_attempted);
+    }
+
+    #[test]
+    fn blocked_catalogue_record_marks_the_exact_configuration_unsupported() {
+        let catalogue = CompatibilityCatalogue {
+            schema_version: 1,
+            records: vec![supported_catalogue_record(CompatibilityStatus::Blocked)],
+        };
+        let mut plan = plan_report(
+            &make_report("AMD64", "PE32+", "Windows GUI"),
+            SecurityGates::default(),
+        );
+        apply_catalogue_evidence(&mut plan, &catalogue, &sample_query()).unwrap();
+
+        assert_eq!(plan.catalogue_status, Some(CompatibilityStatus::Blocked));
+        assert_eq!(plan.disposition, LaunchDisposition::Unsupported);
+        assert!(!plan.execution_attempted);
     }
 
     #[test]
