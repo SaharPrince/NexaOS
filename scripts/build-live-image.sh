@@ -56,7 +56,7 @@ if [[ ! -f "$BUILD_DIR/config/package-lists/nexaos-desktop.list.chroot" ]]; then
     exit 1
 fi
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py; do
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_installation.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
@@ -73,6 +73,9 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_task_manager.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_task_manager.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_installation.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_installation.py"
 # Build the small, preview-only Rust controller and stage it as a fixed system helper.
 (
     cd "$ROOT_DIR"
