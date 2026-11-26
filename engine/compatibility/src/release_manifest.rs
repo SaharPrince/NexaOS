@@ -1,0 +1,288 @@
+//! Strict, bounded metadata model for future authenticated OS updates.
+//!
+//! This module validates structure and release policy fields only. It does
+//! NOT verify signatures, authenticate keys, hash payloads, install packages,
+//! or enforce anti-rollback in trusted persistent storage.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fmt;
+
+pub const RELEASE_MANIFEST_SCHEMA_VERSION: u32 = 1;
+pub const MAX_RELEASE_MANIFEST_BYTES: usize = 1024 * 1024;
+pub const MAX_RELEASE_PACKAGES: usize = 512;
+pub const MAX_RELEASE_DEPENDENCIES: usize = 32;
+pub const MAX_RELEASE_TEXT_BYTES: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseChannel { Stable, Beta, Development }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseArchitecture { Amd64, Arm64 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseSignatureEnvelope {
+    pub algorithm: String,
+    pub key_id: String,
+    /// Encoded signature bytes; cryptographic verification is performed by a
+    /// separate trust-store implementation and is not present in this crate.
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleasePackage {
+    pub id: String,
+    pub version: String,
+    pub architecture: ReleaseArchitecture,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub dependencies: Vec<String>,
+    pub sbom_ref: String,
+    pub provenance_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseManifest {
+    pub schema_version: u32,
+    pub product: String,
+    pub channel: ReleaseChannel,
+    pub architecture: ReleaseArchitecture,
+    pub release_sequence: u64,
+    pub security_epoch: u64,
+    pub minimum_updater_version: String,
+    pub packages: Vec<ReleasePackage>,
+    pub signature: ReleaseSignatureEnvelope,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseManifestError {
+    InputTooLarge,
+    InvalidJson,
+    UnsupportedSchemaVersion(u32),
+    InvalidIdentity(&'static str),
+    InvalidSequence,
+    InvalidPackageCount,
+    DuplicatePackage(String),
+    InvalidPackage(String),
+    MissingDependency { package: String, dependency: String },
+    DependencyCycle,
+    InvalidSignatureEnvelope,
+}
+
+impl fmt::Display for ReleaseManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InputTooLarge => write!(f, "release manifest exceeds the size limit"),
+            Self::InvalidJson => write!(f, "invalid release manifest JSON"),
+            Self::UnsupportedSchemaVersion(v) => write!(f, "unsupported release manifest schema: {v}"),
+            Self::InvalidIdentity(field) => write!(f, "invalid release identity field: {field}"),
+            Self::InvalidSequence => write!(f, "release sequence and security epoch must be non-zero"),
+            Self::InvalidPackageCount => write!(f, "release package count is outside the supported range"),
+            Self::DuplicatePackage(id) => write!(f, "duplicate release package identity: {id}"),
+            Self::InvalidPackage(id) => write!(f, "invalid release package metadata: {id}"),
+            Self::MissingDependency { package, dependency } => write!(f, "package {package} references missing dependency {dependency}"),
+            Self::DependencyCycle => write!(f, "release package dependency graph contains a cycle"),
+            Self::InvalidSignatureEnvelope => write!(f, "invalid release signature envelope metadata"),
+        }
+    }
+}
+impl std::error::Error for ReleaseManifestError {}
+
+pub fn parse_release_manifest_json(input: &str) -> Result<ReleaseManifest, ReleaseManifestError> {
+    if input.len() > MAX_RELEASE_MANIFEST_BYTES {
+        return Err(ReleaseManifestError::InputTooLarge);
+    }
+    let manifest: ReleaseManifest =
+        serde_json::from_str(input).map_err(|_| ReleaseManifestError::InvalidJson)?;
+    manifest.validate()?;
+    Ok(manifest)
+}
+
+impl ReleaseManifest {
+    pub fn validate(&self) -> Result<(), ReleaseManifestError> {
+        if self.schema_version != RELEASE_MANIFEST_SCHEMA_VERSION {
+            return Err(ReleaseManifestError::UnsupportedSchemaVersion(self.schema_version));
+        }
+        if !valid_token(&self.product, 64)
+            || !valid_text(&self.minimum_updater_version, MAX_RELEASE_TEXT_BYTES)
+        {
+            return Err(ReleaseManifestError::InvalidIdentity("product/minimum_updater_version"));
+        }
+        if self.release_sequence == 0 || self.security_epoch == 0 {
+            return Err(ReleaseManifestError::InvalidSequence);
+        }
+        if self.packages.is_empty() || self.packages.len() > MAX_RELEASE_PACKAGES {
+            return Err(ReleaseManifestError::InvalidPackageCount);
+        }
+        if self.signature.algorithm != "ed25519"
+            || !valid_token(&self.signature.key_id, 96)
+            || !valid_signature_text(&self.signature.signature)
+        {
+            return Err(ReleaseManifestError::InvalidSignatureEnvelope);
+        }
+
+        let mut ids = BTreeSet::new();
+        for package in &self.packages {
+            if !ids.insert(package.id.as_str()) {
+                return Err(ReleaseManifestError::DuplicatePackage(package.id.clone()));
+            }
+            if !valid_token(&package.id, 96)
+                || !valid_text(&package.version, MAX_RELEASE_TEXT_BYTES)
+                || package.size_bytes == 0
+                || package.sha256.len() != 64
+                || !package.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || package.dependencies.len() > MAX_RELEASE_DEPENDENCIES
+                || !valid_text(&package.sbom_ref, MAX_RELEASE_TEXT_BYTES)
+                || !valid_text(&package.provenance_ref, MAX_RELEASE_TEXT_BYTES)
+            {
+                return Err(ReleaseManifestError::InvalidPackage(package.id.clone()));
+            }
+            let mut dependencies = BTreeSet::new();
+            for dependency in &package.dependencies {
+                if !valid_token(dependency, 96) || !dependencies.insert(dependency.as_str()) {
+                    return Err(ReleaseManifestError::InvalidPackage(package.id.clone()));
+                }
+            }
+        }
+
+        let graph = self.packages.iter().map(|package| (package.id.as_str(), package))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for package in &self.packages {
+            for dependency in &package.dependencies {
+                if !graph.contains_key(dependency.as_str()) {
+                    return Err(ReleaseManifestError::MissingDependency {
+                        package: package.id.clone(),
+                        dependency: dependency.clone(),
+                    });
+                }
+            }
+        }
+        let mut visiting = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        for package in &self.packages {
+            if has_cycle(package.id.as_str(), &graph, &mut visiting, &mut visited) {
+                return Err(ReleaseManifestError::DependencyCycle);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn has_cycle<'a>(
+    id: &'a str,
+    graph: &std::collections::BTreeMap<&'a str, &'a ReleasePackage>,
+    visiting: &mut BTreeSet<&'a str>,
+    visited: &mut BTreeSet<&'a str>,
+) -> bool {
+    if visited.contains(id) { return false; }
+    if !visiting.insert(id) { return true; }
+    if let Some(package) = graph.get(id) {
+        for dependency in &package.dependencies {
+            if has_cycle(dependency.as_str(), graph, visiting, visited) { return true; }
+        }
+    }
+    visiting.remove(id);
+    visited.insert(id);
+    false
+}
+
+fn valid_token(value: &str, limit: usize) -> bool {
+    !value.is_empty() && value.len() <= limit
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+fn valid_text(value: &str, limit: usize) -> bool {
+    !value.is_empty() && value.len() <= limit
+        && !value.chars().any(char::is_control)
+}
+
+fn valid_signature_text(value: &str) -> bool {
+    value.len() == 88
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest() -> ReleaseManifest {
+        ReleaseManifest {
+            schema_version: 1,
+            product: "nexaos".into(),
+            channel: ReleaseChannel::Stable,
+            architecture: ReleaseArchitecture::Amd64,
+            release_sequence: 12,
+            security_epoch: 4,
+            minimum_updater_version: "0.4.0".into(),
+            packages: vec![
+                ReleasePackage {
+                    id: "base-system".into(), version: "13.0.2".into(),
+                    architecture: ReleaseArchitecture::Amd64, size_bytes: 1024,
+                    sha256: "a".repeat(64), dependencies: vec![],
+                    sbom_ref: "sbom:base-system".into(), provenance_ref: "build:123".into(),
+                },
+                ReleasePackage {
+                    id: "nce-runtime".into(), version: "0.1.0".into(),
+                    architecture: ReleaseArchitecture::Amd64, size_bytes: 2048,
+                    sha256: "b".repeat(64), dependencies: vec!["base-system".into()],
+                    sbom_ref: "sbom:nce-runtime".into(), provenance_ref: "build:124".into(),
+                },
+            ],
+            signature: ReleaseSignatureEnvelope {
+                algorithm: "ed25519".into(), key_id: "release-2026".into(),
+                signature: "A".repeat(88),
+            },
+        }
+    }
+
+    #[test]
+    fn accepts_well_formed_release_metadata_without_claiming_signature_verification() {
+        assert!(manifest().validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_duplicate_packages_and_missing_dependencies() {
+        let mut value = manifest();
+        value.packages.push(value.packages[0].clone());
+        assert!(matches!(value.validate(), Err(ReleaseManifestError::DuplicatePackage(_))));
+        let mut value = manifest();
+        value.packages[1].dependencies = vec!["missing".into()];
+        assert!(matches!(value.validate(), Err(ReleaseManifestError::MissingDependency { .. })));
+    }
+
+    #[test]
+    fn rejects_dependency_cycles() {
+        let mut value = manifest();
+        value.packages[0].dependencies = vec!["nce-runtime".into()];
+        assert_eq!(value.validate(), Err(ReleaseManifestError::DependencyCycle));
+    }
+
+    #[test]
+    fn rejects_invalid_digests_and_signature_envelopes() {
+        let mut value = manifest();
+        value.packages[0].sha256 = "not-a-digest".into();
+        assert!(matches!(value.validate(), Err(ReleaseManifestError::InvalidPackage(_))));
+        let mut value = manifest();
+        value.signature.algorithm = "unknown".into();
+        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+    }
+
+    #[test]
+    fn parser_rejects_unknown_fields_and_oversized_input() {
+        assert_eq!(
+            parse_release_manifest_json(&" ".repeat(MAX_RELEASE_MANIFEST_BYTES + 1)),
+            Err(ReleaseManifestError::InputTooLarge)
+        );
+        let mut value = serde_json::to_value(manifest()).unwrap();
+        value.as_object_mut().unwrap().insert("unreviewed".into(), serde_json::Value::Bool(true));
+        assert_eq!(
+            parse_release_manifest_json(&value.to_string()),
+            Err(ReleaseManifestError::InvalidJson)
+        );
+    }
+}

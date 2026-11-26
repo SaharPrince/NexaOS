@@ -15,6 +15,7 @@ mod catalogue;
 mod launch_coordinator;
 mod launch_environment;
 mod runtime_manifest;
+mod release_manifest;
 mod runtime_selection;
 mod sandbox_policy;
 
@@ -35,6 +36,7 @@ pub use sandbox_policy::{
     SandboxProfileError, SANDBOX_POLICY_VERSION,
 };
 pub use runtime_selection::{select_runtime_components, RuntimeComponentRequirement, RuntimeSelection, RuntimeSelectionError, RuntimeSelectionRequest, RuntimeWorkload};
+pub use release_manifest::{parse_release_manifest_json, ReleaseArchitecture, ReleaseChannel, ReleaseManifest, ReleaseManifestError, ReleasePackage, ReleaseSignatureEnvelope, MAX_RELEASE_MANIFEST_BYTES, RELEASE_MANIFEST_SCHEMA_VERSION};
 pub use runtime_manifest::{
     parse_runtime_manifest_json, RedistributionDecision, RuntimeComponent, RuntimeComponentKind,
     RuntimeManifest, RuntimeManifestError, MAX_RUNTIME_COMPONENTS, MAX_RUNTIME_MANIFEST_BYTES,
