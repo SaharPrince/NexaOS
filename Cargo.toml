@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["engine/pe-inspector", "engine/desktop-shell"]
+members = ["engine/pe-inspector", "engine/desktop-shell", "engine/compatibility"]
 exclude = ["fuzz"]
 
 [workspace.package]

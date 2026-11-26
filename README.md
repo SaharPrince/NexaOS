@@ -11,8 +11,9 @@ development target, not a claim of current compatibility or a guarantee that eve
 third-party application will work.
 
 **Implementation status: early development.** Nexa currently has a Rust PE
-inspection and non-executing image-preparation foundation. It is not yet a
-general-purpose Windows application runtime or installable desktop OS. Compatibility,
+inspection and non-executing image-preparation foundation plus an initial
+non-executing compatibility planner. It is not yet a general-purpose Windows
+application runtime or installable desktop OS. Compatibility,
 performance, hardware support, and low-memory targets remain goals—not guarantees.
 
 ## Five co-equal product pillars
@@ -84,6 +85,11 @@ create executable mappings, or transfer control to PE entry points.
 - **NCE-007** defines the security and privacy gate before real Windows execution.
   Its requirements are documented in [docs/milestones/NCE-007.md](docs/milestones/NCE-007.md);
   proposed controls must not be mistaken for implemented runtime protections.
+
+The initial nexa-compatibility crate adds a non-executing planning boundary:
+it classifies x86/AMD64 PE metadata, reports outstanding NCE-007 security gates,
+and unconditionally blocks launch while no reviewed runtime backend is integrated.
+It does not execute files or load DLLs. The crate also defines a bounded, versioned, evidence-backed application compatibility catalogue; it currently contains no real supported-app claims and does not yet load signed production catalogue data.
 
 The detailed, dependency-aware plan and measurable acceptance criteria are in
 [docs/ROADMAP.md](docs/ROADMAP.md).

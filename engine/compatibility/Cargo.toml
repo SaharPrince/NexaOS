@@ -1,0 +1,13 @@
+[package]
+name = "nexa-compatibility"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Non-executing Windows application compatibility planner for NexaOS"
+
+[dependencies]
+nexa-inspect = { path = "../pe-inspector" }
+serde.workspace = true
+serde_json.workspace = true
