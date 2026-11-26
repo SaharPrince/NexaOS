@@ -24,6 +24,10 @@ class PreferencesStorageTests(unittest.TestCase):
             validate_preferences(dict(DEFAULT_PREFERENCES, text_scale=130))
         with self.assertRaises(PreferencesError):
             validate_preferences(dict(DEFAULT_PREFERENCES, reduce_motion=1))
+        with self.assertRaises(PreferencesError):
+            validate_preferences(dict(DEFAULT_PREFERENCES, accent=[]))
+        with self.assertRaises(PreferencesError):
+            validate_preferences(dict(DEFAULT_PREFERENCES, theme=[]))
 
     def test_corrupt_and_oversized_files_fall_back_to_defaults(self):
         with tempfile.TemporaryDirectory() as directory:

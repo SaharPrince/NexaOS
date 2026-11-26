@@ -365,6 +365,11 @@ def main() -> int:
                 pass
             else:
                 raise AssertionError("browser allowed navigation outside its root")
+            configured_browser = FileBrowserDialog(root=root, show_hidden=True, sort_descending=True)
+            assert configured_browser.hidden_toggle.isChecked()
+            assert configured_browser.sort_descending is True
+            assert configured_browser.table.rowCount() == 6
+            configured_browser.close()
             browser = FileBrowserDialog(root=root)
             assert browser.table.rowCount() == 5
             assert browser.new_folder_button.isEnabled()
