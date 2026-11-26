@@ -12,6 +12,7 @@ use std::fmt;
 mod broker_policy;
 mod broker_protocol;
 mod catalogue;
+mod launch_environment;
 mod runtime_manifest;
 mod sandbox_policy;
 
@@ -20,6 +21,7 @@ pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
     NetworkEndpoint, PolicyInputError,
 };
+pub use launch_environment::{build_launch_environment, LaunchEnvironmentError, LaunchEnvironmentInput, MAX_ENVIRONMENT_BYTES};
 pub use catalogue::{
     parse_catalogue_json, AppCompatibilityRecord, CatalogueError, CompatibilityCatalogue,
     CompatibilityStatus, ExecutionMode, RuntimeArchitecture, TestDimension, TestOutcome,
