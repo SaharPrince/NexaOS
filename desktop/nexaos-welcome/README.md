@@ -7,6 +7,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
+- An Installation tile with read-only architecture, firmware-mode, and memory checks; it does not inspect or modify storage.
 - A Windows executable file chooser that displays a preview-only notice.
 - A headless self-test mode used by CI to construct the UI and verify safe file-browser and non-execution preview behavior.
 
@@ -31,6 +32,8 @@ Run the non-interactive UI smoke test on a system with PyQt6 installed:
 ```sh
 QT_QPA_PLATFORM=offscreen python3 desktop/nexaos-welcome/nexaos_welcome.py --self-test
 ```
+
+The Installation tile is informational preflight only. It is not a disk installer and cannot partition, format, or install an operating system.
 
 This is an early graphical integration slice, not a complete custom desktop shell, installer, Windows compatibility runtime, or executable launcher.
 

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
+from nexaos_installation import collect_installation_preflight
 from nexaos_file_browser import (
     FileBrowserDialog,
     SafeDirectoryReader,
@@ -111,11 +112,15 @@ class NexaWelcome(QMainWindow):
             "Task Manager", "View processes and system usage without changing processes.",
             self._open_task_manager,
         )
+        self.installation_button = self._tile(
+            "Installation", "Review the installation environment and installer status.",
+            self._show_installation_status,
+        )
 
         for index, tile in enumerate((
             self.file_button, self.appearance_button, self.display_button,
             self.input_button, self.settings_button, self.preview_button,
-            self.task_manager_button,
+            self.task_manager_button, self.installation_button,
         )):
             grid.addWidget(tile, index // 2, index % 2)
 
@@ -192,6 +197,22 @@ class NexaWelcome(QMainWindow):
         manager = NexaTaskManager(self)
         manager.exec()
 
+    def _show_installation_status(self) -> None:
+        report = collect_installation_preflight()
+        details = "\\n".join(f"- {item}" for item in report["observations"])
+        memory = report["memory_gib"]
+        memory_text = f"{memory} GiB" if isinstance(memory, (int, float)) else str(memory)
+        QMessageBox.information(
+            self, "NexaOS installation status",
+            "This image is a live preview, not an installer.\\n\\n"
+            f"Architecture: {report['architecture']}\\n"
+            f"Firmware mode: {report['firmware_mode']}\\n"
+            f"Memory: {memory_text}\\n\\n"
+            f"{details}\\n\\n"
+            "No disks were enumerated or modified. Partitioning, formatting, "
+            "bootloader changes, and installation actions are not available.",
+        )
+
     def _choose_executable(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose a Windows application", str(Path.home()),
@@ -232,6 +253,12 @@ def main() -> int:
         assert window.file_button is not None
         assert window.preview_button is not None
         assert window.task_manager_button is not None
+        assert window.installation_button is not None
+        report = collect_installation_preflight()
+        assert report['architecture']
+        assert report['firmware_mode'] in ('UEFI', 'Legacy BIOS')
+        assert report['installer_available'] is False
+        assert report['disk_operations_performed'] is False
         preview = window.executable_preview_text("/tmp/example\n.exe")
         assert "example" in preview
         assert "\uFFFD.exe" in preview

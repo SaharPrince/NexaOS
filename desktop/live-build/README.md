@@ -58,7 +58,7 @@ image to a host disk.
 
 - Test the preview in a virtual machine first. It is not approved for installing
   over an existing operating system or for production use.
-- The image is a live environment and does not include a disk installer.
+- The image is a live environment and does not include a disk installer. The Welcome app exposes read-only installation preflight information (architecture, firmware mode, and memory); it does not enumerate storage devices or modify disks.
 - The package set is a prototype baseline, not proof of compatibility with
   every GPU, Wi-Fi adapter, laptop, or desktop.
 - Firmware package inclusion is subject to each package's license and
