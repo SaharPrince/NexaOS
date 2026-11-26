@@ -17,6 +17,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
 from nexaos_installation import collect_installation_preflight
+from nexaos_preferences import ACCENT_COLORS, PreferencesDialog, load_preferences, save_preferences
 from nexaos_file_browser import (
     FileBrowserDialog,
     SafeDirectoryReader,
@@ -116,11 +117,16 @@ class NexaWelcome(QMainWindow):
             "Installation", "Review the installation environment and installer status.",
             self._show_installation_status,
         )
+        self.preferences_button = self._tile(
+            "NexaOS Preferences", "Customize this desktop hub's theme, accent, and accessibility.",
+            self._open_preferences,
+        )
 
         for index, tile in enumerate((
             self.file_button, self.appearance_button, self.display_button,
             self.input_button, self.settings_button, self.preview_button,
             self.task_manager_button, self.installation_button,
+            self.preferences_button,
         )):
             grid.addWidget(tile, index // 2, index % 2)
 
@@ -132,29 +138,8 @@ class NexaWelcome(QMainWindow):
         outer.addStretch(1)
         outer.addWidget(footer)
         self.setCentralWidget(root)
-        self.setStyleSheet("""
-            QWidget#root { background: #101722; color: #edf3fb; }
-            QLabel#brand { color: #f5f8ff; font-size: 34px; font-weight: 700; }
-            QLabel#subtitle { color: #9fb4cc; font-size: 17px; }
-            QLabel#status { color: #d4deea; font-size: 14px; padding: 10px 0; }
-            QLabel#footer { color: #8093aa; font-size: 11px; padding-top: 10px; }
-            QFrame[tile="true"] {
-                background: #1a2737; border: 1px solid #2b3b50;
-                border-radius: 12px;
-            }
-            QFrame[tile="true"]:hover {
-                background: #22354a; border: 1px solid #5c8fc4;
-            }
-            QPushButton {
-                color: #f5f8ff; background: transparent; border: 0;
-                text-align: left; font-size: 16px; font-weight: 650;
-                padding: 16px 16px 4px 16px;
-            }
-            QPushButton:focus { border: 2px solid #83b8f0; border-radius: 8px; }
-            QLabel.tile-description {
-                color: #a9b9ca; font-size: 12px; padding: 0 16px 16px 16px;
-            }
-        """)
+        self.preferences = load_preferences()
+        self._apply_preferences()
 
     def _tile(self, title: str, description: str, callback) -> QFrame:
         tile = QFrame()
@@ -196,6 +181,42 @@ class NexaWelcome(QMainWindow):
     def _open_task_manager(self) -> None:
         manager = NexaTaskManager(self)
         manager.exec()
+
+    def _apply_preferences(self) -> None:
+        light = self.preferences['theme'] == 'Light'
+        background = '#f3f6fa' if light else '#101722'
+        foreground = '#17212d' if light else '#edf3fb'
+        muted = '#536579' if light else '#9fb4cc'
+        tile = '#ffffff' if light else '#1a2737'
+        hover = '#e8f0fa' if light else '#22354a'
+        accent = ACCENT_COLORS[self.preferences['accent']]
+        scale = self.preferences['text_scale'] / 100
+        self.setStyleSheet(f'''
+            QWidget#root {{ background: {background}; color: {foreground}; }}
+            QLabel#brand {{ color: {foreground}; font-size: {round(34 * scale)}px; font-weight: 700; }}
+            QLabel#subtitle {{ color: {muted}; font-size: {round(17 * scale)}px; }}
+            QLabel#status {{ color: {foreground}; font-size: {round(14 * scale)}px; padding: 10px 0; }}
+            QLabel#footer {{ color: {muted}; font-size: {round(11 * scale)}px; padding-top: 10px; }}
+            QFrame {{ background: {tile}; border: 1px solid {accent}; border-radius: 12px; }}
+            QFrame:hover {{ background: {hover}; border: 1px solid {accent}; }}
+            QPushButton {{ color: {foreground}; background: transparent; border: 0; text-align: left; font-size: {round(16 * scale)}px; font-weight: 650; padding: 16px 16px 4px 16px; }}
+            QPushButton:focus {{ border: 2px solid {accent}; border-radius: 8px; }}
+            QLabel.tile-description {{ color: {muted}; font-size: {round(12 * scale)}px; padding: 0 16px 16px 16px; }}
+        ''')
+
+    def _open_preferences(self) -> None:
+        dialog = PreferencesDialog(self.preferences, self)
+        if not dialog.exec():
+            return
+        try:
+            updated = dialog.value()
+            save_preferences(updated)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, 'Preferences not saved', f'Your settings could not be saved: {error}')
+            return
+        self.preferences = updated
+        self._apply_preferences()
+        QMessageBox.information(self, 'Preferences saved', 'Your NexaOS Welcome preferences have been saved for this user.')
 
     def _show_installation_status(self) -> None:
         report = collect_installation_preflight()
@@ -254,6 +275,8 @@ def main() -> int:
         assert window.preview_button is not None
         assert window.task_manager_button is not None
         assert window.installation_button is not None
+        assert window.preferences_button is not None
+        assert window.preferences['schema_version'] == 1
         report = collect_installation_preflight()
         assert report['architecture']
         assert report['firmware_mode'] in ('UEFI', 'Legacy BIOS')

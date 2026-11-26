@@ -8,6 +8,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
 - An Installation tile with read-only architecture, firmware-mode, and memory checks; it does not inspect or modify storage.
+- User-scoped NexaOS Welcome preferences for theme, accent colour, text scaling, and a persisted reduced-motion preference, saved atomically under `~/.config/nexaos/preferences.json`.
 - A Windows executable file chooser that displays a preview-only notice.
 - A headless self-test mode used by CI to construct the UI and verify safe file-browser, installation-preflight, and non-execution preview behavior.
 - Unit tests for the installation preflight's UEFI/legacy, memory-unavailable, and unsupported-architecture reporting.
@@ -33,6 +34,8 @@ Run the non-interactive UI smoke test on a system with PyQt6 installed:
 ```sh
 QT_QPA_PLATFORM=offscreen python3 desktop/nexaos-welcome/nexaos_welcome.py --self-test
 ```
+
+The Preferences dialog currently styles the NexaOS Welcome application only; it does not reconfigure all LXQt applications, the panel, compositor, or system services. Reduced-motion is stored as a preference but does not yet change compositor animations.
 
 The Installation tile is informational preflight only. It is not a disk installer and cannot partition, format, or install an operating system.
 
