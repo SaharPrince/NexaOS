@@ -26,7 +26,7 @@ This roadmap is based on the repository state reviewed on 2026-11-26.
 
 - **NCE-005 — PE evidence:** the inspection and non-executing image-preparation pipeline has synthetic and compiler-produced fixture coverage plus benchmark evidence. The remaining representative-corpus and evidence-based compatibility decisions are still open.
 - **NCE-006 — desktop:** the repository has a Debian/LXQt preview, Welcome hub, Rust preview-only desktop controller, merged read-only Task Manager, and a bounded Rust user-preferences model. The preferences model is not yet connected to the live session. In addition to the Task Manager's unit/UI tests and ISO/QEMU boot checks, PR #28 passed a 10-check interactive QEMU desktop-session validation with zero failures; PR #29 clarified the separate upstream QPS and NexaOS Task Manager boundaries. This is not proof of physical-hardware compatibility or low-memory performance; physical-device measurements and the remaining desktop acceptance items remain open. Real PE execution remains disabled.
-- **NCE-007 — security and privacy:** PR #12 has been merged. The threat model, security invariants, privacy requirements, and implementation gates are documented on `main`; they are design requirements, not implemented runtime protections.
+- **NCE-007 — security and privacy:** PR #12 has been merged. The threat model, security invariants, privacy requirements, and implementation gates are documented. Additional design contracts now cover authenticated updates/recovery (007F), official anti-cheat support (007G), and vulnerability response (007H). These are design requirements, not implemented runtime protections.
 - **NCE-008 — compatibility planning foundation:** the Rust crate classifies initial x86/AMD64 PE metadata, reports outstanding NCE-007 gates, and always blocks execution while no reviewed backend exists. It now also has a bounded compatibility catalogue, exact runtime component selection, sandbox-profile validation with hard resource ceilings, a minimal per-app environment constructor, and a non-executing launch-preparation coordinator. The sandbox and broker are not enforced by the kernel; component payloads are not authenticated or installed; no Wine/Proton runtime, DLL loader, or Windows application execution path is integrated. The new preparation code has not yet been tested.
 
 Work may proceed in parallel only where dependencies are respected. In particular, no real Windows application execution is enabled until the required NCE-007 design and implementation gates are accepted and tested.
@@ -73,6 +73,9 @@ Acceptance criteria:
 - Isolation setup fails closed. No unsandboxed fallback is available.
 - Linux mechanisms are selected against a documented supported kernel baseline and tested in the actual target environment; enabling one primitive alone is not accepted as proof of a secure sandbox.
 - NCE-007E runtime execution remains a separate design/review gate. No real PE execution is authorized merely by completing the design document.
+- NCE-007F defines signed release metadata, payload verification, anti-rollback, recoverable staged updates, key rotation, and offline recovery.
+- NCE-007G defines an evidence-based official anti-cheat/provider approval matrix and explicitly blocks bypasses or unsupported online play.
+- NCE-007H defines vulnerability intake, severity triage, coordinated disclosure, supported-release policy, and incident exercises.
 - NCE-007F defines authenticated updates, rollback protection, interrupted-update recovery, and trust-root handling.
 - NCE-007G records official anti-cheat/provider paths and blockers without implementing bypasses.
 - NCE-007H defines vulnerability disclosure, triage, patching, supported release policy, and recovery exercises.
