@@ -94,10 +94,10 @@ create executable mappings, or transfer control to PE entry points.
   Its requirements are documented in [docs/milestones/NCE-007.md](docs/milestones/NCE-007.md);
   proposed controls must not be mistaken for implemented runtime protections.
 
-The initial nexa-compatibility crate adds a non-executing planning boundary:
+The nexa-compatibility crate now adds a non-executing planning and preparation boundary:
 it classifies x86/AMD64 PE metadata, reports outstanding NCE-007 security gates,
 and unconditionally blocks launch while no reviewed runtime backend is integrated.
-It does not execute files or load DLLs. The crate also defines a bounded, versioned, evidence-backed application compatibility catalogue; it currently contains no real supported-app claims and does not yet load signed production catalogue data.
+It does not execute files or load DLLs. It also defines a bounded, versioned, evidence-backed application compatibility catalogue; validates bounded sandbox profiles; constructs a minimal per-app environment without inheriting host variables; selects exact, redistribution-approved local runtime component identities; and composes these checks in a single launch-assessment API. These new preparation additions are authored but not yet tested. They do not implement Linux namespaces/cgroups/seccomp/Landlock, authenticated broker transport, payload signature verification, installation, or real process launch. The catalogue currently contains no real supported-app claims and does not yet load signed production catalogue data.
 
 The detailed, dependency-aware plan and measurable acceptance criteria are in
 [docs/ROADMAP.md](docs/ROADMAP.md).

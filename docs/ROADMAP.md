@@ -22,12 +22,12 @@ Anti-cheat is a first-class compatibility workstream, but only through provider/
 
 ## Current state and sequencing
 
-This roadmap is based on the repository state reviewed on 2026-11-25.
+This roadmap is based on the repository state reviewed on 2026-11-26.
 
 - **NCE-005 — PE evidence:** the inspection and non-executing image-preparation pipeline has synthetic and compiler-produced fixture coverage plus benchmark evidence. The remaining representative-corpus and evidence-based compatibility decisions are still open.
 - **NCE-006 — desktop:** the repository has a Debian/LXQt preview, Welcome hub, Rust preview-only desktop controller, and merged read-only Task Manager. In addition to the Task Manager's unit/UI tests and ISO/QEMU boot checks, PR #28 passed a 10-check interactive QEMU desktop-session validation with zero failures; PR #29 clarified the separate upstream QPS and NexaOS Task Manager boundaries. This is not proof of physical-hardware compatibility or low-memory performance; physical-device measurements and the remaining desktop acceptance items remain open. Real PE execution remains disabled.
 - **NCE-007 — security and privacy:** PR #12 has been merged. The threat model, security invariants, privacy requirements, and implementation gates are documented on `main`; they are design requirements, not implemented runtime protections.
-- **NCE-008 — compatibility planning foundation:** a new Rust crate now classifies initial x86/AMD64 PE metadata, reports the outstanding NCE-007 security gates, and always blocks execution while no reviewed backend exists. It also provides a bounded, versioned compatibility-catalogue schema with exact-environment matching and evidence requirements. These are planning/data-validation capabilities only; no Wine/Proton runtime, DLL loader, sandbox, broker, or Windows application execution path is integrated.
+- **NCE-008 — compatibility planning foundation:** the Rust crate classifies initial x86/AMD64 PE metadata, reports outstanding NCE-007 gates, and always blocks execution while no reviewed backend exists. It now also has a bounded compatibility catalogue, exact runtime component selection, sandbox-profile validation with hard resource ceilings, a minimal per-app environment constructor, and a non-executing launch-preparation coordinator. The sandbox and broker are not enforced by the kernel; component payloads are not authenticated or installed; no Wine/Proton runtime, DLL loader, or Windows application execution path is integrated. The new preparation code has not yet been tested.
 
 Work may proceed in parallel only where dependencies are respected. In particular, no real Windows application execution is enabled until the required NCE-007 design and implementation gates are accepted and tested.
 
