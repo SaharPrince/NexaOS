@@ -14,6 +14,7 @@ mod broker_protocol;
 mod catalogue;
 mod launch_environment;
 mod runtime_manifest;
+mod runtime_selection;
 mod sandbox_policy;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
@@ -31,6 +32,7 @@ pub use sandbox_policy::{
     FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SandboxProfile,
     SandboxProfileError, SANDBOX_POLICY_VERSION,
 };
+pub use runtime_selection::{select_runtime_components, RuntimeComponentRequirement, RuntimeSelection, RuntimeSelectionError, RuntimeSelectionRequest, RuntimeWorkload};
 pub use runtime_manifest::{
     parse_runtime_manifest_json, RedistributionDecision, RuntimeComponent, RuntimeComponentKind,
     RuntimeManifest, RuntimeManifestError, MAX_RUNTIME_COMPONENTS, MAX_RUNTIME_MANIFEST_BYTES,
