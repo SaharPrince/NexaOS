@@ -9,8 +9,14 @@
 use nexa_inspect::{inspect, PeError, PeReport};
 use std::fmt;
 
+mod broker_policy;
 mod catalogue;
 mod runtime_manifest;
+
+pub use broker_policy::{
+    AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
+    NetworkEndpoint, PolicyInputError,
+};
 pub use catalogue::{
     parse_catalogue_json, AppCompatibilityRecord, CatalogueError, CompatibilityCatalogue,
     CompatibilityStatus, ExecutionMode, RuntimeArchitecture, TestDimension, TestOutcome,

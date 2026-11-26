@@ -1,0 +1,262 @@
+//! Pure, deny-by-default policy evaluation for the future NCE broker.
+//! This module performs no host I/O and is not itself a sandbox. A Linux
+//! enforcement adapter must authenticate peers and enforce decisions using
+//! descriptor-relative, symlink-safe operations and kernel isolation controls.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+const MAX_APP_ID: usize = 96;
+const MAX_PATH: usize = 1024;
+const MAX_HOST: usize = 253;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyInputError {
+    InvalidAppId,
+    InvalidNetworkHost,
+    InvalidNetworkPort,
+}
+impl fmt::Display for PolicyInputError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidAppId => write!(f, "invalid application identifier"),
+            Self::InvalidNetworkHost => write!(f, "invalid network host"),
+            Self::InvalidNetworkPort => write!(f, "invalid network port"),
+        }
+    }
+}
+impl std::error::Error for PolicyInputError {}
+
+/// Stable opaque app identity; never a PID, user name, or filesystem path.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AppId(String);
+impl AppId {
+    pub fn new(value: impl Into<String>) -> Result<Self, PolicyInputError> {
+        let value = value.into();
+        if value.is_empty()
+            || value.len() > MAX_APP_ID
+            || !value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        {
+            return Err(PolicyInputError::InvalidAppId);
+        }
+        Ok(Self(value))
+    }
+    pub fn as_str(&self) -> &str { &self.0 }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Capability {
+    ReadAppData, WriteAppData, ReadDownloads, WriteDownloads,
+    ReadClipboard, WriteClipboard, SendNotifications, NetworkClient,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NetworkEndpoint { host: String, port: u16 }
+impl NetworkEndpoint {
+    pub fn new(host: impl Into<String>, port: u16) -> Result<Self, PolicyInputError> {
+        let host = host.into();
+        if !valid_host(&host) { return Err(PolicyInputError::InvalidNetworkHost); }
+        if port == 0 { return Err(PolicyInputError::InvalidNetworkPort); }
+        Ok(Self { host, port })
+    }
+    pub fn host(&self) -> &str { &self.host }
+    pub fn port(&self) -> u16 { self.port }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrokerOperation {
+    ReadAppData { relative_path: String },
+    WriteAppData { relative_path: String },
+    ReadDownloads { relative_path: String },
+    WriteDownloads { relative_path: String },
+    Connect { host: String, port: u16 },
+    ReadClipboard, WriteClipboard, SendNotification,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DenyReason {
+    UnknownApplication, CapabilityNotGranted, EndpointNotGranted,
+    InvalidPath, InvalidEndpoint,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrokerDecision { Allow(Capability), Deny(DenyReason) }
+
+#[derive(Debug, Clone, Default)]
+struct AppGrant {
+    capabilities: BTreeSet<Capability>,
+    endpoints: BTreeSet<NetworkEndpoint>,
+}
+
+/// Pure policy evaluator. All permissions are explicit and independently scoped.
+#[derive(Debug, Clone, Default)]
+pub struct BrokerPolicy { applications: BTreeMap<AppId, AppGrant> }
+
+impl BrokerPolicy {
+    pub fn register_application(&mut self, app: AppId) {
+        self.applications.entry(app).or_default();
+    }
+    pub fn grant_capability(&mut self, app: &AppId, capability: Capability) -> bool {
+        self.applications.get_mut(app)
+            .is_some_and(|grant| grant.capabilities.insert(capability))
+    }
+    /// Grants exactly one host/port pair; no wildcard or implicit subdomain.
+    pub fn grant_network_endpoint(&mut self, app: &AppId, endpoint: NetworkEndpoint) -> bool {
+        let Some(grant) = self.applications.get_mut(app) else { return false };
+        grant.capabilities.insert(Capability::NetworkClient);
+        grant.endpoints.insert(endpoint)
+    }
+    pub fn revoke_capability(&mut self, app: &AppId, capability: Capability) -> bool {
+        self.applications.get_mut(app)
+            .is_some_and(|grant| grant.capabilities.remove(&capability))
+    }
+    pub fn revoke_network_endpoint(&mut self, app: &AppId, endpoint: &NetworkEndpoint) -> bool {
+        self.applications.get_mut(app)
+            .is_some_and(|grant| grant.endpoints.remove(endpoint))
+    }
+
+    pub fn authorize(&self, app: &AppId, operation: &BrokerOperation) -> BrokerDecision {
+        let Some(grant) = self.applications.get(app) else {
+            return BrokerDecision::Deny(DenyReason::UnknownApplication);
+        };
+        let required = match operation {
+            BrokerOperation::ReadAppData { relative_path } => {
+                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                Capability::ReadAppData
+            }
+            BrokerOperation::WriteAppData { relative_path } => {
+                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                Capability::WriteAppData
+            }
+            BrokerOperation::ReadDownloads { relative_path } => {
+                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                Capability::ReadDownloads
+            }
+            BrokerOperation::WriteDownloads { relative_path } => {
+                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                Capability::WriteDownloads
+            }
+            BrokerOperation::Connect { host, port } => {
+                if !grant.capabilities.contains(&Capability::NetworkClient) {
+                    return BrokerDecision::Deny(DenyReason::CapabilityNotGranted);
+                }
+                let Ok(endpoint) = NetworkEndpoint::new(host.clone(), *port) else {
+                    return BrokerDecision::Deny(DenyReason::InvalidEndpoint);
+                };
+                return if grant.endpoints.contains(&endpoint) {
+                    BrokerDecision::Allow(Capability::NetworkClient)
+                } else {
+                    BrokerDecision::Deny(DenyReason::EndpointNotGranted)
+                };
+            }
+            BrokerOperation::ReadClipboard => Capability::ReadClipboard,
+            BrokerOperation::WriteClipboard => Capability::WriteClipboard,
+            BrokerOperation::SendNotification => Capability::SendNotifications,
+        };
+        if grant.capabilities.contains(&required) {
+            BrokerDecision::Allow(required)
+        } else {
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        }
+    }
+}
+
+/// Lexical check only. The OS adapter must additionally prevent symlink and
+/// mount escapes using pre-opened directory descriptors and kernel resolution.
+fn valid_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_PATH
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains(':')
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= MAX_HOST
+        && host.is_ascii()
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.contains("..")
+        && !host.bytes().any(|b| b.is_ascii_uppercase())
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && label.as_bytes().first().is_some_and(|b| b.is_ascii_alphanumeric())
+                && label.as_bytes().last().is_some_and(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app() -> AppId { AppId::new("publisher.product").unwrap() }
+
+    #[test]
+    fn unknown_apps_and_ungranted_capabilities_are_denied() {
+        let mut policy = BrokerPolicy::default();
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadClipboard),
+            BrokerDecision::Deny(DenyReason::UnknownApplication));
+        policy.register_application(app());
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadClipboard),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+    }
+
+    #[test]
+    fn read_does_not_imply_write() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        policy.grant_capability(&app(), Capability::ReadAppData);
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadAppData { relative_path: "prefs.json".into() }),
+            BrokerDecision::Allow(Capability::ReadAppData));
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::WriteAppData { relative_path: "prefs.json".into() }),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+    }
+
+    #[test]
+    fn traversal_and_host_paths_are_rejected() {
+        for path in ["../secret", "a/../../secret", "/etc/passwd", "C:/secret",
+            r"a\..\secret", "a//b", "a/./b"] {
+            assert!(!valid_relative_path(path), "accepted unsafe path: {path}");
+        }
+    }
+
+    #[test]
+    fn network_requires_capability_and_exact_endpoint() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        let endpoint = NetworkEndpoint::new("updates.example.com", 443).unwrap();
+        policy.grant_network_endpoint(&app(), endpoint.clone());
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::Connect {
+            host: "updates.example.com".into(), port: 443 }),
+            BrokerDecision::Allow(Capability::NetworkClient));
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::Connect {
+            host: "api.example.com".into(), port: 443 }),
+            BrokerDecision::Deny(DenyReason::EndpointNotGranted));
+        policy.revoke_capability(&app(), Capability::NetworkClient);
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::Connect {
+            host: "updates.example.com".into(), port: 443 }),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+    }
+
+    #[test]
+    fn malformed_endpoints_fail_closed() {
+        for host in ["EXAMPLE.com", ".example.com", "example.com.", "example..com",
+            "example.com/path", "example.com:443"] {
+            assert!(NetworkEndpoint::new(host, 443).is_err());
+        }
+        assert!(NetworkEndpoint::new("example.com", 0).is_err());
+    }
+
+    #[test]
+    fn revocation_blocks_later_requests() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        policy.grant_capability(&app(), Capability::ReadClipboard);
+        assert!(policy.revoke_capability(&app(), Capability::ReadClipboard));
+        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadClipboard),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+    }
+}
