@@ -79,3 +79,13 @@ Before runtime execution is considered, test at minimum:
 NCE-007B/C remain unaccepted until implementation evidence and independent
 security review exist. The policy module is a foundation for that work, not a
 claim that isolation is already active.
+
+
+## Typed request parser
+
+A version-1 bounded JSON parser now exists in the compatibility crate. It
+rejects unknown operations/fields, oversized frames, invalid app identifiers,
+invalid relative paths, and malformed endpoints. It does not authenticate the
+request's app ID or perform I/O. Production transport requirements and the
+remaining NCE-007C gate are documented in
+`nce-broker-protocol.md`.

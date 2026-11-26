@@ -162,7 +162,7 @@ impl BrokerPolicy {
 
 /// Lexical check only. The OS adapter must additionally prevent symlink and
 /// mount escapes using pre-opened directory descriptors and kernel resolution.
-fn valid_relative_path(path: &str) -> bool {
+pub(crate) fn valid_relative_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_PATH
         && !path.starts_with('/')

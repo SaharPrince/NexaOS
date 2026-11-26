@@ -10,9 +10,11 @@ use nexa_inspect::{inspect, PeError, PeReport};
 use std::fmt;
 
 mod broker_policy;
+mod broker_protocol;
 mod catalogue;
 mod runtime_manifest;
 
+pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
     NetworkEndpoint, PolicyInputError,
