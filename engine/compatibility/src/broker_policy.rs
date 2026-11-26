@@ -107,16 +107,27 @@ impl BrokerPolicy {
     /// Grants exactly one host/port pair; no wildcard or implicit subdomain.
     pub fn grant_network_endpoint(&mut self, app: &AppId, endpoint: NetworkEndpoint) -> bool {
         let Some(grant) = self.applications.get_mut(app) else { return false };
-        grant.capabilities.insert(Capability::NetworkClient);
-        grant.endpoints.insert(endpoint)
+        let capability_added = grant.capabilities.insert(Capability::NetworkClient);
+        let endpoint_added = grant.endpoints.insert(endpoint);
+        capability_added || endpoint_added
     }
     pub fn revoke_capability(&mut self, app: &AppId, capability: Capability) -> bool {
-        self.applications.get_mut(app)
-            .is_some_and(|grant| grant.capabilities.remove(&capability))
+        let Some(grant) = self.applications.get_mut(app) else { return false };
+        let removed = grant.capabilities.remove(&capability);
+        if capability == Capability::NetworkClient {
+            // Revoking the network capability must not leave dormant endpoint
+            // grants that become active if the capability is granted again.
+            grant.endpoints.clear();
+        }
+        removed
     }
     pub fn revoke_network_endpoint(&mut self, app: &AppId, endpoint: &NetworkEndpoint) -> bool {
-        self.applications.get_mut(app)
-            .is_some_and(|grant| grant.endpoints.remove(endpoint))
+        let Some(grant) = self.applications.get_mut(app) else { return false };
+        let removed = grant.endpoints.remove(endpoint);
+        if grant.endpoints.is_empty() {
+            grant.capabilities.remove(&Capability::NetworkClient);
+        }
+        removed
     }
 
     pub fn authorize(&self, app: &AppId, operation: &BrokerOperation) -> BrokerDecision {
@@ -286,5 +297,55 @@ mod tests {
         assert!(policy.revoke_capability(&app(), Capability::ReadClipboard));
         assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadClipboard),
             BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+    }
+
+    #[test]
+    fn revoking_network_capability_also_discards_endpoint_grants() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        let endpoint = NetworkEndpoint::new("updates.example.com", 443).unwrap();
+        assert!(policy.grant_network_endpoint(&app(), endpoint));
+        assert!(policy.revoke_capability(&app(), Capability::NetworkClient));
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::Connect {
+                host: "updates.example.com".into(),
+                port: 443,
+            }),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        );
+        policy.grant_capability(&app(), Capability::NetworkClient);
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::Connect {
+                host: "updates.example.com".into(),
+                port: 443,
+            }),
+            BrokerDecision::Deny(DenyReason::EndpointNotGranted)
+        );
+    }
+
+    #[test]
+    fn removing_last_network_endpoint_removes_network_capability() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        let endpoint = NetworkEndpoint::new("updates.example.com", 443).unwrap();
+        assert!(policy.grant_network_endpoint(&app(), endpoint.clone()));
+        assert!(policy.revoke_network_endpoint(&app(), &endpoint));
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::Connect {
+                host: "updates.example.com".into(),
+                port: 443,
+            }),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        );
+    }
+
+    #[test]
+    fn regranting_existing_endpoint_restores_capability_and_reports_change() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        let endpoint = NetworkEndpoint::new("updates.example.com", 443).unwrap();
+        assert!(policy.grant_network_endpoint(&app(), endpoint.clone()));
+        assert!(policy.revoke_capability(&app(), Capability::NetworkClient));
+        assert!(policy.grant_network_endpoint(&app(), endpoint));
     }
 }
