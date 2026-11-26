@@ -238,19 +238,19 @@ fn validate_record(record: &AppCompatibilityRecord) -> Result<(), CatalogueError
     {
         return Err(CatalogueError::InvalidField("app_id"));
     }
-    if !bounded_nonempty(&record.app_version, 128) {
+    if !bounded_exact(&record.app_version, 128) {
         return Err(CatalogueError::InvalidField("app_version"));
     }
-    if !bounded_nonempty(&record.runtime_backend, 128) {
+    if !bounded_exact(&record.runtime_backend, 128) {
         return Err(CatalogueError::InvalidField("runtime_backend"));
     }
-    if !bounded_nonempty(&record.tested_host, 128) {
+    if !bounded_exact(&record.tested_host, 128) {
         return Err(CatalogueError::InvalidField("tested_host"));
     }
     if record
         .graphics_driver
         .as_ref()
-        .is_some_and(|value| !bounded_nonempty(value, 256))
+        .is_some_and(|value| !bounded_exact(value, 256))
     {
         return Err(CatalogueError::InvalidField("graphics_driver"));
     }
@@ -322,6 +322,11 @@ fn has_passed(record: &AppCompatibilityRecord, dimension: TestDimension) -> bool
 
 fn bounded_nonempty(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
+}
+
+/// Compatibility evidence is exact-match data; wildcard identities are never valid.
+fn bounded_exact(value: &str, maximum: usize) -> bool {
+    bounded_nonempty(value, maximum) && !value.contains('*') && !value.contains('?')
 }
 
 #[cfg(test)]
@@ -397,6 +402,37 @@ mod tests {
         let item = record();
         let catalogue = CompatibilityCatalogue { schema_version: CATALOGUE_SCHEMA_VERSION, records: vec![item.clone(), item] };
         assert!(matches!(catalogue.validate(), Err(CatalogueError::DuplicateAppRecord(_))));
+    }
+
+    #[test]
+    fn rejects_wildcard_application_runtime_host_and_driver_identities() {
+        let mut item = record();
+        item.app_version = "4.*".into();
+        assert!(matches!(
+            (CompatibilityCatalogue { schema_version: 1, records: vec![item.clone()] }).validate(),
+            Err(CatalogueError::InvalidField("app_version"))
+        ));
+
+        item = record();
+        item.runtime_backend = "wine/*".into();
+        assert!(matches!(
+            (CompatibilityCatalogue { schema_version: 1, records: vec![item.clone()] }).validate(),
+            Err(CatalogueError::InvalidField("runtime_backend"))
+        ));
+
+        item = record();
+        item.tested_host = "nexa-*".into();
+        assert!(matches!(
+            (CompatibilityCatalogue { schema_version: 1, records: vec![item.clone()] }).validate(),
+            Err(CatalogueError::InvalidField("tested_host"))
+        ));
+
+        item = record();
+        item.graphics_driver = Some("mesa-?".into());
+        assert!(matches!(
+            (CompatibilityCatalogue { schema_version: 1, records: vec![item] }).validate(),
+            Err(CatalogueError::InvalidField("graphics_driver"))
+        ));
     }
 
     #[test]
