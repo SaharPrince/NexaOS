@@ -183,7 +183,8 @@ class NexaWelcome(QMainWindow):
         manager.exec()
 
     def _apply_preferences(self) -> None:
-        light = self.preferences['theme'] == 'Light'
+        selected_theme = self.preferences['theme']
+        light = selected_theme == 'Light' or (selected_theme == 'System' and self.palette().color(self.backgroundRole()).lightness() >= 128)
         background = '#f3f6fa' if light else '#101722'
         foreground = '#17212d' if light else '#edf3fb'
         muted = '#536579' if light else '#9fb4cc'
@@ -213,7 +214,7 @@ class NexaWelcome(QMainWindow):
             apply_lxqt_preferences(updated)
             save_preferences(updated)
         except (OSError, ValueError) as error:
-            QMessageBox.warning(self, 'Preferences not saved', f'Your settings could not be saved: {error}')
+            QMessageBox.warning(self, 'Preferences not saved', f'Your preferences could not be fully applied. A panel or file-manager configuration may already have been updated; review the settings and retry. Details: {error}')
             return
         self.preferences = updated
         self._apply_preferences()

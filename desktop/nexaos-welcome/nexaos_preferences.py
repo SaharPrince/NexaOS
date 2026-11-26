@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFo
 PREFERENCES_SCHEMA_VERSION = 2
 MAX_PREFERENCES_BYTES = 16 * 1024
 ACCENT_COLORS = {"Blue": "#3478D4", "Violet": "#805AD5", "Teal": "#168C83", "Amber": "#B7791F"}
-THEMES = ("Dark", "Light")
+THEMES = ("Dark", "Light", "System")
 DEFAULT_PREFERENCES: dict[str, Any] = {"schema_version": 2, "theme": "Dark", "accent": "Blue", "text_scale": 100, "reduce_motion": False, "panel_position": "Bottom", "file_manager_show_hidden": False, "file_manager_confirm_delete": True, "file_manager_sort_order": "ascending"}
 LEGACY_V1_KEYS = {"schema_version", "theme", "accent", "text_scale", "reduce_motion"}
 PANEL_POSITIONS = ("Bottom", "Top", "Left", "Right")

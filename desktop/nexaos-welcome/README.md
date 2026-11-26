@@ -8,7 +8,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
 - An Installation tile with read-only architecture, firmware-mode, and memory checks; it does not inspect or modify storage.
-- User-scoped preferences for the Welcome theme, accent colour and text scaling, plus LXQt panel position and PCManFM-Qt hidden-file visibility, delete confirmation, and sort order. Settings are persisted under `~/.config/nexaos/preferences.json` and applied to the user's LXQt configuration.
+- User-scoped preferences for the Welcome theme (dark/light/system), accent colour and text scaling, plus LXQt panel position and PCManFM-Qt hidden-file visibility, delete confirmation, and sort order. Settings are persisted under `~/.config/nexaos/preferences.json` and applied to the user's LXQt configuration.
 - A Windows executable file chooser that displays a preview-only notice.
 - A headless self-test mode used by CI to construct the UI and verify safe file-browser, installation-preflight, and non-execution preview behavior.
 - Unit tests for the installation preflight's UEFI/legacy, memory-unavailable, and unsupported-architecture reporting.
