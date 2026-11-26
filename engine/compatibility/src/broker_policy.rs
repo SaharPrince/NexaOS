@@ -348,4 +348,39 @@ mod tests {
         assert!(policy.revoke_capability(&app(), Capability::NetworkClient));
         assert!(policy.grant_network_endpoint(&app(), endpoint));
     }
+
+    #[test]
+    fn revoking_one_endpoint_preserves_other_exact_endpoint_grants() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        let updates = NetworkEndpoint::new("updates.example.com", 443).unwrap();
+        let api = NetworkEndpoint::new("api.example.com", 443).unwrap();
+        assert!(policy.grant_network_endpoint(&app(), updates.clone()));
+        assert!(policy.grant_network_endpoint(&app(), api.clone()));
+
+        assert!(policy.revoke_network_endpoint(&app(), &updates));
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::Connect {
+                host: "updates.example.com".into(),
+                port: 443,
+            }),
+            BrokerDecision::Deny(DenyReason::EndpointNotGranted)
+        );
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::Connect {
+                host: "api.example.com".into(),
+                port: 443,
+            }),
+            BrokerDecision::Allow(Capability::NetworkClient)
+        );
+    }
+
+    #[test]
+    fn unknown_app_cannot_receive_or_revoke_network_permissions() {
+        let mut policy = BrokerPolicy::default();
+        let endpoint = NetworkEndpoint::new("updates.example.com", 443).unwrap();
+        assert!(!policy.grant_network_endpoint(&app(), endpoint.clone()));
+        assert!(!policy.revoke_network_endpoint(&app(), &endpoint));
+        assert!(!policy.revoke_capability(&app(), Capability::NetworkClient));
+    }
 }
