@@ -9,7 +9,8 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
 - An Installation tile with read-only architecture, firmware-mode, and memory checks; it does not inspect or modify storage.
 - A Windows executable file chooser that displays a preview-only notice.
-- A headless self-test mode used by CI to construct the UI and verify safe file-browser and non-execution preview behavior.
+- A headless self-test mode used by CI to construct the UI and verify safe file-browser, installation-preflight, and non-execution preview behavior.
+- Unit tests for the installation preflight's UEFI/legacy, memory-unavailable, and unsupported-architecture reporting.
 
 ## Security boundary
 

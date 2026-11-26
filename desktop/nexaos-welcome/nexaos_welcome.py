@@ -199,16 +199,16 @@ class NexaWelcome(QMainWindow):
 
     def _show_installation_status(self) -> None:
         report = collect_installation_preflight()
-        details = "\\n".join(f"- {item}" for item in report["observations"])
+        details = "\n".join(f"- {item}" for item in report["observations"])
         memory = report["memory_gib"]
         memory_text = f"{memory} GiB" if isinstance(memory, (int, float)) else str(memory)
         QMessageBox.information(
             self, "NexaOS installation status",
-            "This image is a live preview, not an installer.\\n\\n"
-            f"Architecture: {report['architecture']}\\n"
-            f"Firmware mode: {report['firmware_mode']}\\n"
-            f"Memory: {memory_text}\\n\\n"
-            f"{details}\\n\\n"
+            "This image is a live preview, not an installer.\n\n"
+            f"Architecture: {report['architecture']}\n"
+            f"Firmware mode: {report['firmware_mode']}\n"
+            f"Memory: {memory_text}\n\n"
+            f"{details}\n\n"
             "No disks were enumerated or modified. Partitioning, formatting, "
             "bootloader changes, and installation actions are not available.",
         )
