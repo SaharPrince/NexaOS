@@ -231,7 +231,11 @@ mod tests {
     fn parser_is_bounded_and_rejects_unknown_fields() {
         let oversized = " ".repeat(MAX_DESKTOP_PREFERENCES_BYTES + 1);
         assert_eq!(parse_desktop_preferences_json(&oversized), Err(DesktopPreferencesError::InputTooLarge));
-        let unknown = r#"{"schema_version":1,"appearance":{},"panel":{},"windows":{},"accessibility":{},"file_manager":{},"extra":true}"#;
-        assert_eq!(parse_desktop_preferences_json(unknown), Err(DesktopPreferencesError::InvalidJson));
+        let mut value = serde_json::to_value(DesktopPreferences::default()).unwrap();
+        value.as_object_mut().unwrap().insert("extra".into(), serde_json::Value::Bool(true));
+        assert_eq!(
+            parse_desktop_preferences_json(&value.to_string()),
+            Err(DesktopPreferencesError::InvalidJson)
+        );
     }
 }
