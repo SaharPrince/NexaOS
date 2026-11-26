@@ -124,7 +124,7 @@ impl BrokerPolicy {
     pub fn revoke_network_endpoint(&mut self, app: &AppId, endpoint: &NetworkEndpoint) -> bool {
         let Some(grant) = self.applications.get_mut(app) else { return false };
         let removed = grant.endpoints.remove(endpoint);
-        if grant.endpoints.is_empty() {
+        if removed && grant.endpoints.is_empty() {
             grant.capabilities.remove(&Capability::NetworkClient);
         }
         removed
@@ -382,5 +382,22 @@ mod tests {
         assert!(!policy.grant_network_endpoint(&app(), endpoint.clone()));
         assert!(!policy.revoke_network_endpoint(&app(), &endpoint));
         assert!(!policy.revoke_capability(&app(), Capability::NetworkClient));
+    }
+
+    #[test]
+    fn revoking_an_ungranted_endpoint_does_not_change_other_policy_state() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        policy.grant_capability(&app(), Capability::NetworkClient);
+        let absent = NetworkEndpoint::new("absent.example.com", 443).unwrap();
+
+        assert!(!policy.revoke_network_endpoint(&app(), &absent));
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::Connect {
+                host: "absent.example.com".into(),
+                port: 443,
+            }),
+            BrokerDecision::Deny(DenyReason::EndpointNotGranted)
+        );
     }
 }
