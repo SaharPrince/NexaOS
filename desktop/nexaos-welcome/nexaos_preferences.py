@@ -21,7 +21,7 @@ def preferences_path(config_dir: Path | None = None) -> Path:
 def validate_preferences(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != set(DEFAULT_PREFERENCES):
         raise PreferencesError("preferences contain missing or unknown fields")
-    if value["schema_version"] != PREFERENCES_SCHEMA_VERSION:
+    if type(value["schema_version"]) is not int or value["schema_version"] != PREFERENCES_SCHEMA_VERSION:
         raise PreferencesError("unsupported preferences schema version")
     if value["theme"] not in THEMES or value["accent"] not in ACCENT_COLORS:
         raise PreferencesError("unsupported theme or accent")

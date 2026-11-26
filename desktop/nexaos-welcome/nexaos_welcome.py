@@ -128,7 +128,7 @@ class NexaWelcome(QMainWindow):
             self.task_manager_button, self.installation_button,
             self.preferences_button,
         )):
-            grid.addWidget(tile, index // 2, index % 2)
+            grid.addWidget(tile, index // 3, index % 3)
 
         footer = QLabel(
             "NexaOS preview • Windows application execution is not enabled"
