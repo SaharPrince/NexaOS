@@ -52,6 +52,7 @@ pub enum SandboxProfileError {
     InvalidDirectory(&'static str),
     OverlappingDirectories,
     DuplicateFilesystemAccess,
+    MissingRequiredFilesystemAccess(&'static str),
 }
 impl fmt::Display for SandboxProfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -61,6 +62,7 @@ impl fmt::Display for SandboxProfileError {
             Self::InvalidDirectory(name) => write!(f, "invalid sandbox directory: {name}"),
             Self::OverlappingDirectories => write!(f, "app-data and runtime directories must not overlap"),
             Self::DuplicateFilesystemAccess => write!(f, "duplicate filesystem access declaration"),
+            Self::MissingRequiredFilesystemAccess(name) => write!(f, "required filesystem access is missing: {name}"),
         }
     }
 }
@@ -104,6 +106,12 @@ impl SandboxProfile {
             if self.filesystem[..i].contains(access) {
                 return Err(SandboxProfileError::DuplicateFilesystemAccess);
             }
+        }
+        if !self.filesystem.contains(&FilesystemAccess::PrivateAppData) {
+            return Err(SandboxProfileError::MissingRequiredFilesystemAccess("PrivateAppData"));
+        }
+        if !self.filesystem.contains(&FilesystemAccess::ReadOnlyRuntime) {
+            return Err(SandboxProfileError::MissingRequiredFilesystemAccess("ReadOnlyRuntime"));
         }
         Ok(())
     }
@@ -199,5 +207,35 @@ mod tests {
         let mut p = profile();
         p.filesystem.push(FilesystemAccess::PrivateAppData);
         assert_eq!(p.validate(), Err(SandboxProfileError::DuplicateFilesystemAccess));
+    }
+
+    #[test]
+    fn rejects_profiles_missing_private_app_data_or_read_only_runtime() {
+        let mut p = profile();
+        p.filesystem.retain(|item| *item != FilesystemAccess::PrivateAppData);
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::MissingRequiredFilesystemAccess("PrivateAppData"))
+        );
+
+        let mut p = profile();
+        p.filesystem.retain(|item| *item != FilesystemAccess::ReadOnlyRuntime);
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::MissingRequiredFilesystemAccess("ReadOnlyRuntime"))
+        );
+    }
+
+    #[test]
+    fn optional_user_granted_downloads_do_not_replace_required_isolation() {
+        let mut p = profile();
+        p.filesystem.push(FilesystemAccess::UserGrantedDownloads);
+        assert!(p.validate().is_ok());
+
+        p.filesystem.retain(|item| *item != FilesystemAccess::PrivateAppData);
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::MissingRequiredFilesystemAccess("PrivateAppData"))
+        );
     }
 }

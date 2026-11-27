@@ -2,7 +2,7 @@
 
 ## Status
 
-**Policy-validation foundation only. No Linux sandbox enforcement is implemented.** The policy type validates requested restrictions; it does not create a process, namespace, mount, cgroup, seccomp filter, or Landlock ruleset. Windows executable launch remains disabled.
+**Policy-validation foundation only. No Linux sandbox enforcement is implemented.** The policy type validates requested restrictions; it does not create a process, namespace, mount, cgroup, seccomp filter, or Landlock ruleset. Windows executable launch remains disabled. Profiles must explicitly include both private per-app data and a read-only runtime; optional user-granted downloads cannot substitute for either requirement.
 
 ## Required launch boundary
 
