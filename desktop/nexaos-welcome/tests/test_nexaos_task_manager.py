@@ -11,6 +11,7 @@ from nexaos_task_manager import (
     parse_cpu_line,
     parse_memory_info,
     parse_process_stat,
+    sanitize_display_text,
 )
 
 
@@ -235,6 +236,25 @@ class ProcfsCollectorTests(unittest.TestCase):
             (process / "stat").write_text(make_stat(user=100, start=88), encoding="ascii")
             _, samples = collector.snapshot()
             self.assertIsNone(samples[0].cpu_percent)
+
+
+    def test_process_name_control_and_format_characters_are_sanitized(self):
+        parsed = parse_process_stat(make_stat(name="worker\\n\\u202e.exe"))
+        self.assertEqual(parsed.name, "worker\\ufffd\\ufffd.exe")
+
+    def test_process_state_must_be_a_known_single_character(self):
+        malformed = make_stat().replace(") S ", ") ? ", 1)
+        with self.assertRaises(ValueError):
+            parse_process_stat(malformed)
+
+    def test_display_text_is_bounded_and_replaces_control_characters(self):
+        self.assertEqual(
+            sanitize_display_text("  alpha\\t\\x1b[2J  ", 40),
+            "alpha\\ufffd\\ufffd[2J",
+        )
+        self.assertEqual(sanitize_display_text("abcdef", 3), "abc")
+        with self.assertRaises(ValueError):
+            sanitize_display_text("x", -1)
 
 
 if __name__ == "__main__":

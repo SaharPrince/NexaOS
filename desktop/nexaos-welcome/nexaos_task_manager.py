@@ -5,6 +5,7 @@ import os
 import platform
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -19,6 +20,18 @@ MAX_PROCESSES = 4096
 MAX_STAT_BYTES = 4096
 MAX_SYSTEM_FILE_BYTES = 65536
 MAX_NAME_CHARS = 160
+VALID_PROCESS_STATES = frozenset("RSDZTWtXxKWPIN")
+
+
+def sanitize_display_text(value: str, limit: int = MAX_NAME_CHARS) -> str:
+    """Bound untrusted procfs text and replace control/format characters."""
+    if limit < 0:
+        raise ValueError("display text limit cannot be negative")
+    safe = "".join(
+        "\ufffd" if unicodedata.category(character).startswith("C") else character
+        for character in value[:limit]
+    )
+    return safe.strip()
 
 
 @dataclass(frozen=True)
@@ -60,12 +73,12 @@ def parse_process_stat(text: str) -> ProcessStat:
     left, right = text.find("("), text.rfind(")")
     if left < 0 or right <= left or right + 2 > len(text):
         raise ValueError("malformed process stat")
-    name = text[left + 1:right]
+    name = sanitize_display_text(text[left + 1:right])
     fields = text[right + 1:].strip().split()
     # fields[0] is kernel field 3 (state); field 24 (rss) is fields[21].
     if len(fields) < 22 or len(name) > MAX_NAME_CHARS:
         raise ValueError("truncated or oversized process stat")
-    if len(fields[0]) != 1:
+    if fields[0] not in VALID_PROCESS_STATES:
         raise ValueError("invalid process state")
     try:
         user_ticks = int(fields[11], 10)
@@ -188,7 +201,8 @@ class ProcfsCollector:
         sample = SystemSample(
             None, memory["MemTotal"], memory["MemAvailable"],
             memory["SwapTotal"], memory["SwapFree"], uptime,
-            model, self.cpu_count, platform.release(),
+            sanitize_display_text(model), self.cpu_count,
+            sanitize_display_text(platform.release()),
         )
         return sample, total, idle
 
@@ -208,7 +222,7 @@ class ProcfsCollector:
                         except ValueError:
                             continue
                         if 0 <= uid <= 2**31 - 1:
-                            names.setdefault(uid, fields[0][:MAX_NAME_CHARS])
+                            names.setdefault(uid, sanitize_display_text(fields[0]))
         except OSError:
             pass
         self._uid_names = names
@@ -254,7 +268,7 @@ class ProcfsCollector:
                         cpu = min(100.0 * self.cpu_count,
                                   100.0 * delta * self.cpu_count / total_delta)
                 samples.append(ProcessSample(
-                    pid, parsed.name[:MAX_NAME_CHARS], owner[:MAX_NAME_CHARS],
+                    pid, sanitize_display_text(parsed.name), sanitize_display_text(owner),
                     parsed.state, cpu, parsed.resident_pages * self.page_size,
                     parsed.start_ticks,
                 ))
