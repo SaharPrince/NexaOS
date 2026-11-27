@@ -10,6 +10,7 @@ use crate::{
     RuntimeArchitecture, RuntimeComponentKind, RuntimeManifest,
     RuntimeSelectionError, RuntimeSelectionRequest, SandboxProfile, SandboxProfileError,
     SecurityGates, RuntimeProfile, probe_current_linux_host, LinuxHostPreflight,
+    CgroupV2Plan, CgroupV2PlanError,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -32,6 +33,8 @@ pub struct LaunchAssessment {
     pub sandbox_policy_validated: bool,
     /// Read-only host capability report; never grants execution permission.
     pub host_preflight: LinuxHostPreflight,
+    /// Data-only resource-control plan; the host has not been modified.
+    pub cgroup_plan: CgroupV2Plan,
     pub execution_enabled: bool,
     pub blockers: Vec<String>,
 }
@@ -52,6 +55,7 @@ pub enum LaunchPreparationError {
     RuntimeSelection(RuntimeSelectionError),
     InvalidSandboxProfile(SandboxProfileError),
     InvalidEnvironment(LaunchEnvironmentError),
+    InvalidCgroupPlan(CgroupV2PlanError),
 }
 
 impl fmt::Display for LaunchPreparationError {
@@ -62,6 +66,7 @@ impl fmt::Display for LaunchPreparationError {
             Self::RuntimeSelection(error) => write!(f, "runtime selection failed: {error}"),
             Self::InvalidSandboxProfile(error) => write!(f, "sandbox profile rejected: {error}"),
             Self::InvalidEnvironment(error) => write!(f, "child environment rejected: {error}"),
+            Self::InvalidCgroupPlan(error) => write!(f, "resource-control plan rejected: {error}"),
         }
     }
 }
@@ -90,6 +95,8 @@ pub fn prepare_launch_assessment(
         .map_err(LaunchPreparationError::InvalidSandboxProfile)?;
     let child_environment = build_launch_environment(request.environment)
         .map_err(LaunchPreparationError::InvalidEnvironment)?;
+    let cgroup_plan = CgroupV2Plan::from_profile(request.sandbox_profile)
+        .map_err(LaunchPreparationError::InvalidCgroupPlan)?;
 
     let selected_components = selected.components.iter().map(|component| {
         SelectedRuntimeComponent {
@@ -121,6 +128,7 @@ pub fn prepare_launch_assessment(
         child_environment,
         sandbox_policy_validated: true,
         host_preflight,
+        cgroup_plan,
         execution_enabled: false,
         blockers,
     })
