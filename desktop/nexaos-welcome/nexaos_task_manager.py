@@ -1,6 +1,7 @@
 """Read-only, bounded Linux process and system monitor for NexaOS."""
 from __future__ import annotations
 
+import math
 import os
 import platform
 import sys
@@ -146,8 +147,14 @@ class ProcfsCollector:
         if not 1 <= max_processes <= MAX_PROCESSES:
             raise ValueError("invalid process limit")
         self.proc_root = Path(proc_root)
-        self.page_size = page_size or int(os.sysconf("SC_PAGE_SIZE"))
-        self.cpu_count = max(1, cpu_count or os.cpu_count() or 1)
+        resolved_page_size = int(os.sysconf("SC_PAGE_SIZE")) if page_size is None else page_size
+        resolved_cpu_count = (os.cpu_count() or 1) if cpu_count is None else cpu_count
+        if resolved_page_size <= 0:
+            raise ValueError("page size must be positive")
+        if resolved_cpu_count <= 0:
+            raise ValueError("CPU count must be positive")
+        self.page_size = resolved_page_size
+        self.cpu_count = resolved_cpu_count
         self.clock = clock
         self.max_processes = max_processes
         self._previous_cpu: tuple[int, int] | None = None
@@ -176,7 +183,7 @@ class ProcfsCollector:
         )
         try:
             uptime = float(self._read_bounded(self.proc_root / "uptime", 128).split()[0])
-            if uptime < 0:
+            if not math.isfinite(uptime) or uptime < 0:
                 uptime = None
         except (OSError, ValueError, IndexError):
             uptime = None

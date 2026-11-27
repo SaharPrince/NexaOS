@@ -132,6 +132,28 @@ class ProcfsCollectorTests(unittest.TestCase):
         self.assertEqual(parsed["MemAvailable"], parsed["MemTotal"])
         self.assertEqual(parsed["SwapFree"], parsed["SwapTotal"])
 
+    def test_collector_rejects_invalid_machine_capacity_values(self):
+        with self.assertRaises(ValueError):
+            ProcfsCollector(page_size=0)
+        with self.assertRaises(ValueError):
+            ProcfsCollector(page_size=-1)
+        with self.assertRaises(ValueError):
+            ProcfsCollector(cpu_count=0)
+        with self.assertRaises(ValueError):
+            ProcfsCollector(cpu_count=-2)
+
+    def test_non_finite_or_negative_uptime_is_reported_unavailable(self):
+        for uptime in ("nan", "inf", "-inf", "-1"):
+            with self.subTest(uptime=uptime), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "stat").write_text(
+                    "cpu 100 0 50 800 0 0 0 0 0 0\\n", encoding="ascii"
+                )
+                (root / "meminfo").write_text("MemTotal: 1000 kB\\n", encoding="ascii")
+                (root / "uptime").write_text(uptime + " 0.0\\n", encoding="ascii")
+                system, _, _ = ProcfsCollector(root, page_size=4096, cpu_count=1)._read_system()
+                self.assertIsNone(system.uptime_seconds)
+
     def test_system_stats_read_large_cpu_files_with_bounded_access(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
