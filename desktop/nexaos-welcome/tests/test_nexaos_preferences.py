@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nexaos_preferences import DEFAULT_PREFERENCES, PreferencesError, apply_lxqt_preferences, load_preferences, save_preferences, validate_preferences
+from nexaos_preferences import DEFAULT_PREFERENCES, PreferencesError, apply_lxqt_preferences, load_preferences, save_preferences, to_desktop_shell_preferences, validate_preferences
 
 
 class PreferencesStorageTests(unittest.TestCase):
@@ -66,6 +66,23 @@ class PreferencesStorageTests(unittest.TestCase):
             fifo = Path(directory) / 'preferences.json'
             os.mkfifo(fifo)
             self.assertEqual(load_preferences(Path(directory)), DEFAULT_PREFERENCES)
+
+    def test_rust_desktop_shell_contract_translation_preserves_welcome_choices(self):
+        selected = dict(DEFAULT_PREFERENCES, theme='Light', accent='Teal', text_scale=115,
+                        reduce_motion=True, panel_position='Left',
+                        file_manager_show_hidden=True, file_manager_confirm_delete=False,
+                        file_manager_sort_order='descending')
+        translated = to_desktop_shell_preferences(selected)
+        self.assertEqual(translated['schema_version'], 1)
+        self.assertEqual(translated['appearance']['theme'], 'light')
+        self.assertEqual(translated['appearance']['accent_color'], '#168C83')
+        self.assertEqual(translated['panel']['edge'], 'left')
+        self.assertFalse(translated['windows']['animations'])
+        self.assertEqual(translated['accessibility']['text_scale_percent'], 115)
+        self.assertTrue(translated['file_manager']['show_hidden_files'])
+        self.assertFalse(translated['file_manager']['confirm_before_delete'])
+        self.assertEqual(translated['file_manager']['sort_order'], 'name')
+        self.assertEqual(translated['file_manager']['sort_direction'], 'descending')
 
     def test_v1_preferences_migrate_without_losing_existing_choices(self):
         with tempfile.TemporaryDirectory() as directory:

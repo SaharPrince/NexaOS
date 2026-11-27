@@ -18,6 +18,42 @@ LEGACY_V1_KEYS = {"schema_version", "theme", "accent", "text_scale", "reduce_mot
 PANEL_POSITIONS = ("Bottom", "Top", "Left", "Right")
 SORT_ORDERS = ("ascending", "descending")
 MAX_LXQT_CONFIG_BYTES = 65536
+
+# Translation boundary for the Rust desktop-shell JSON contract. This does not
+# imply an IPC connection or apply settings outside the existing user config.
+def to_desktop_shell_preferences(value: dict[str, Any]) -> dict[str, Any]:
+    checked = validate_preferences(value)
+    return {
+        "schema_version": 1,
+        "appearance": {
+            "theme": checked["theme"].lower(),
+            "accent_color": ACCENT_COLORS[checked["accent"]],
+            "wallpaper_relative_path": None,
+        },
+        "panel": {
+            "edge": checked["panel_position"].lower(),
+            "icon_size": 40,
+            "auto_hide": False,
+            "show_workspaces": True,
+            "taskbar_labels": "combined",
+        },
+        "windows": {
+            "focus_policy": "click_to_focus",
+            "snap_assist": True,
+            "animations": not checked["reduce_motion"],
+        },
+        "accessibility": {
+            "high_contrast": False,
+            "reduce_motion": checked["reduce_motion"],
+            "text_scale_percent": checked["text_scale"],
+        },
+        "file_manager": {
+            "show_hidden_files": checked["file_manager_show_hidden"],
+            "confirm_before_delete": checked["file_manager_confirm_delete"],
+            "sort_order": "name",
+            "sort_direction": checked["file_manager_sort_order"],
+        },
+    }
 class PreferencesError(ValueError):
     """Invalid or unsupported preference data."""
 

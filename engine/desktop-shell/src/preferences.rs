@@ -31,6 +31,14 @@ pub enum FocusPolicy { ClickToFocus, FocusFollowsPointer }
 #[serde(rename_all = "snake_case")]
 pub enum FileSortOrder { Name, Modified, Size, Type }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileSortDirection { Ascending, Descending }
+
+impl Default for FileSortDirection {
+    fn default() -> Self { Self::Ascending }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppearancePreferences {
@@ -71,6 +79,8 @@ pub struct FileManagerPreferences {
     pub show_hidden_files: bool,
     pub confirm_before_delete: bool,
     pub sort_order: FileSortOrder,
+    #[serde(default)]
+    pub sort_direction: FileSortDirection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +150,7 @@ impl Default for DesktopPreferences {
                 show_hidden_files: false,
                 confirm_before_delete: true,
                 sort_order: FileSortOrder::Name,
+                sort_direction: FileSortDirection::Ascending,
             },
         }
     }
@@ -225,6 +236,14 @@ mod tests {
         let mut preferences = DesktopPreferences::default();
         preferences.panel.icon_size = 255;
         assert_eq!(preferences.validate(), Err(DesktopPreferencesError::InvalidPanelIconSize));
+    }
+
+    #[test]
+    fn file_sort_direction_defaults_for_older_schema_one_payloads() {
+        let mut value = serde_json::to_value(DesktopPreferences::default()).unwrap();
+        value["file_manager"].as_object_mut().unwrap().remove("sort_direction");
+        let parsed = parse_desktop_preferences_json(&value.to_string()).unwrap();
+        assert_eq!(parsed.file_manager.sort_direction, FileSortDirection::Ascending);
     }
 
     #[test]
