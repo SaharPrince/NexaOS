@@ -20,6 +20,7 @@ mod update_transaction;
 mod archive_policy;
 mod runtime_selection;
 mod sandbox_policy;
+mod linux_host_preflight;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_policy::{
@@ -33,6 +34,7 @@ pub use catalogue::{
     CompatibilityStatus, ExecutionMode, RuntimeArchitecture, TestDimension, TestOutcome,
     TestResult,
 };
+pub use linux_host_preflight::{probe_current_linux_host, KernelRelease, KernelReleaseError, LinuxHostPreflight, MAX_PROC_VALUE_BYTES, MINIMUM_KERNEL_MAJOR, MINIMUM_KERNEL_MINOR};
 pub use sandbox_policy::{
     FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SandboxProfile,
     SandboxProfileError, SANDBOX_POLICY_VERSION,
