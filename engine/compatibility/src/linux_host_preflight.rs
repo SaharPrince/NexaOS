@@ -31,6 +31,9 @@ impl KernelRelease {
     /// Parse the numeric X.Y.Z prefix of a Linux release string. Distribution
     /// suffixes such as "-generic" and "+vendor" are intentionally ignored.
     pub fn parse(value: &str) -> Result<Self, KernelReleaseError> {
+        if value.contains("-rc") {
+            return Err(KernelReleaseError::InvalidFormat);
+        }
         let numeric = value.split(['-', '+']).next().unwrap_or_default();
         let mut parts = numeric.split('.');
         let major = parse_component(parts.next())?;
@@ -203,7 +206,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_and_overflowing_kernel_releases() {
-        for value in ["", "6", "6.6", "6.x.0", "6.6.0.1", " 6.6.0"] {
+        for value in ["", "6", "6.6", "6.x.0", "6.6.0.1", " 6.6.0", "6.6.0-rc1"] {
             assert_eq!(KernelRelease::parse(value), Err(KernelReleaseError::InvalidFormat));
         }
         assert_eq!(

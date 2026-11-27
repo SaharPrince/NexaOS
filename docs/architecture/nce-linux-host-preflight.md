@@ -1,0 +1,44 @@
+# NCE Linux host preflight
+
+## Status and scope
+
+The compatibility crate exposes a read-only host preflight. It is an early
+screen for obvious host incompatibilities, **not** a sandbox implementation
+and never grants launch authorization. Windows executable execution remains
+disabled.
+
+The current minimum kernel baseline is Linux **6.6**. The version check is
+coarse and must not be treated as proof that a distribution kernel has every
+required feature enabled or backported correctly.
+
+## Read-only checks
+
+The probe reads bounded values from:
+
+- `/proc/sys/kernel/osrelease` for the minimum kernel release;
+- `/sys/fs/cgroup/cgroup.controllers` for cgroup v2 visibility and the
+  `cpu`, `memory`, and `pids` controllers;
+- `/proc/sys/kernel/seccomp/actions_avail` for the seccomp action interface;
+- `/proc/sys/user/max_user_namespaces` for user-namespace configuration.
+
+Missing, malformed, oversized, or inaccessible values become blockers. The
+probe does not change host configuration, create namespaces, write cgroup
+controls, install seccomp filters, or alter process credentials.
+
+## What remains unproven
+
+A passing coarse preflight does not establish:
+
+- permission to create the required user, mount, PID, IPC, UTS, and network
+  namespaces;
+- cgroup delegation and the ability to enforce each requested limit;
+- Landlock syscall availability or the required Landlock ABI;
+- the ability to install the architecture-specific seccomp policy;
+- descriptor-safe mount construction, process identity binding, or descendant
+  cleanup.
+
+Those checks must be performed by the real enforcement adapter in a controlled
+setup phase. Any failed or unavailable mandatory operation must abort launch.
+There must be no unsandboxed fallback. This preflight is informational input
+to that adapter only; it must never be used as a substitute for enforcement or
+the independent NCE-007B acceptance suite.
