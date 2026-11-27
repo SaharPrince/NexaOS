@@ -4,7 +4,9 @@
 
 The current desktop image is a live preview, not an installer. The `nexaos_installation.py` preflight helper reports only CPU architecture, firmware mode, and total memory. It does not enumerate block devices, inspect partition tables, mount filesystems, request privileges, or write to storage. Its `installer_available` and `disk_operations_performed` fields are explicit machine-readable false values.
 
-Do not present this preflight report as proof that a machine is installable or that its hardware is supported.
+The Rust desktop-shell crate also contains a pure installation-plan preview model. It consumes facts supplied by a separate caller; it does not discover host facts itself. The model always reports `preview_only`, no selected target, target discovery unavailable, installer backend unavailable, and no disk operations performed. It does not define minimum RAM requirements because a validated installation requirement has not yet been established. Unknown facts are warnings; unsupported architecture is a blocker.
+
+Do not present this preflight report or plan preview as proof that a machine is installable or that its hardware is supported.
 
 ## Required installer architecture
 

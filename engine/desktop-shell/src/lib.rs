@@ -14,6 +14,12 @@ pub const MAX_BROWSER_SNAPSHOT_BYTES: usize = 1024 * 1024;
 pub const MAX_BROWSER_SNAPSHOT_ENTRIES: usize = 1000;
 pub const MAX_LAUNCH_RECORDS: usize = 256;
 
+mod installation_plan;
+pub use installation_plan::{
+    ArchitectureSupport, FirmwareMode, HostFacts, InstallationPlan, PlanBlocker,
+    PlanStatus, PlanWarning, TargetDiscoveryStatus,
+};
+
 mod preferences;
 pub use preferences::{
     parse_desktop_preferences_json, AccessibilityPreferences, AppearancePreferences,

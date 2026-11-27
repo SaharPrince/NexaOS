@@ -99,6 +99,8 @@ it classifies x86/AMD64 PE metadata, reports outstanding NCE-007 security gates,
 and unconditionally blocks launch while no reviewed runtime backend is integrated.
 It does not execute files or load DLLs. It also defines a bounded, versioned, evidence-backed application compatibility catalogue; validates bounded sandbox profiles; constructs a minimal per-app environment without inheriting host variables; selects exact, redistribution-approved local runtime component identities; and composes these checks in a single launch-assessment API. These new preparation additions are authored but not yet tested. The update state machine and archive validator are policy primitives only; neither performs real updates, extraction, or rollback. They do not implement Linux namespaces/cgroups/seccomp/Landlock, authenticated broker transport, payload signature verification, installation, or real process launch. The catalogue currently contains no real supported-app claims and does not yet load signed production catalogue data.
 
+The installer foundation is still non-destructive: the welcome preflight and Rust plan model do not enumerate storage, select a target, request privileges, or perform disk operations. The plan remains preview-only until separately reviewed target discovery, authorization, execution, and recovery components exist. See [the installer safety contract](docs/architecture/installer-safety-contract.md).
+
 The detailed, dependency-aware plan and measurable acceptance criteria are in
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
