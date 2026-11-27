@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
-from nexaos_installation import collect_installation_preflight
+from nexaos_installation import collect_installation_preflight, format_installation_status
 from nexaos_preferences import ACCENT_COLORS, PreferencesDialog, apply_lxqt_preferences, load_preferences, save_preferences
 from nexaos_file_browser import (
     FileBrowserDialog,
@@ -222,18 +222,9 @@ class NexaWelcome(QMainWindow):
 
     def _show_installation_status(self) -> None:
         report = collect_installation_preflight()
-        details = "\n".join(f"- {item}" for item in report["observations"])
-        memory = report["memory_gib"]
-        memory_text = f"{memory} GiB" if isinstance(memory, (int, float)) else str(memory)
         QMessageBox.information(
             self, "NexaOS installation status",
-            "This image is a live preview, not an installer.\n\n"
-            f"Architecture: {report['architecture']}\n"
-            f"Firmware mode: {report['firmware_mode']}\n"
-            f"Memory: {memory_text}\n\n"
-            f"{details}\n\n"
-            "No disks were enumerated or modified. Partitioning, formatting, "
-            "bootloader changes, and installation actions are not available.",
+            format_installation_status(report),
         )
 
     def _choose_executable(self) -> None:
@@ -281,7 +272,11 @@ def main() -> int:
         assert window.preferences['schema_version'] == 2
         report = collect_installation_preflight()
         assert report['architecture']
-        assert report['firmware_mode'] in ('UEFI', 'Legacy BIOS')
+        assert report['firmware_mode'] in ('UEFI', 'Legacy BIOS', 'Unknown')
+        assert report['plan_status'] == 'preview_only'
+        assert report['target_discovery_available'] is False
+        assert report['selected_target'] is None
+        assert report['blockers']
         assert report['installer_available'] is False
         assert report['disk_operations_performed'] is False
         preview = window.executable_preview_text("/tmp/example\n.exe")
