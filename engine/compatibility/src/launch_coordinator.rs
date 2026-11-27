@@ -9,7 +9,7 @@ use crate::{
     LaunchEnvironmentError, LaunchEnvironmentInput, LaunchPlan, PlanError,
     RuntimeArchitecture, RuntimeComponentKind, RuntimeManifest,
     RuntimeSelectionError, RuntimeSelectionRequest, SandboxProfile, SandboxProfileError,
-    SecurityGates, RuntimeProfile,
+    SecurityGates, RuntimeProfile, probe_current_linux_host, LinuxHostPreflight,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -30,6 +30,8 @@ pub struct LaunchAssessment {
     pub sandbox_profile: SandboxProfile,
     pub child_environment: BTreeMap<String, String>,
     pub sandbox_policy_validated: bool,
+    /// Read-only host capability report; never grants execution permission.
+    pub host_preflight: LinuxHostPreflight,
     pub execution_enabled: bool,
     pub blockers: Vec<String>,
 }
@@ -99,7 +101,9 @@ pub fn prepare_launch_assessment(
         }
     }).collect();
 
+    let host_preflight = probe_current_linux_host();
     let mut blockers = plan.blockers.clone();
+    blockers.extend(host_preflight.blockers());
     blockers.extend([
         "Runtime payload signatures and hashes have not been authenticated by the update system".into(),
         "Runtime components have not been verified as installed in the immutable system image".into(),
@@ -116,6 +120,7 @@ pub fn prepare_launch_assessment(
         sandbox_profile: request.sandbox_profile.clone(),
         child_environment,
         sandbox_policy_validated: true,
+        host_preflight,
         execution_enabled: false,
         blockers,
     })
