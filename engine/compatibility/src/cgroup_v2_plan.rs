@@ -72,7 +72,7 @@ impl CgroupV2Plan {
             cpu_period_micros,
             process_count,
             open_file_descriptors,
-        } = profile.limits;
+        } = &profile.limits;
 
         let memory = memory_bytes.to_string();
         let cpu = format!("{cpu_quota_micros} {cpu_period_micros}");
@@ -89,7 +89,7 @@ impl CgroupV2Plan {
                 CgroupV2Setting { control: CgroupV2Control::CpuMax, value: cpu },
                 CgroupV2Setting { control: CgroupV2Control::PidsMax, value: pids },
             ],
-            process_limits: ProcessResourceLimits { open_file_descriptors },
+            process_limits: ProcessResourceLimits { open_file_descriptors: *open_file_descriptors },
         })
     }
 
@@ -112,7 +112,7 @@ fn is_cpu_max(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SANDBOX_POLICY_VERSION};
+    use crate::{FilesystemAccess, HostEnvironmentMode, NetworkMode, SANDBOX_POLICY_VERSION};
 
     fn profile() -> SandboxProfile {
         SandboxProfile {
