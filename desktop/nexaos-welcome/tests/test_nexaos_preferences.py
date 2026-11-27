@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +47,25 @@ class PreferencesStorageTests(unittest.TestCase):
             self.assertEqual(load_preferences(root), DEFAULT_PREFERENCES)
             with self.assertRaises(PreferencesError):
                 save_preferences(DEFAULT_PREFERENCES, root)
+
+    def test_symlinked_parent_directory_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real = root / 'real'
+            real.mkdir()
+            linked = root / 'linked'
+            linked.symlink_to(real, target_is_directory=True)
+            with self.assertRaises(PreferencesError):
+                save_preferences(DEFAULT_PREFERENCES, linked)
+            self.assertFalse((real / 'preferences.json').exists())
+
+    def test_non_regular_preferences_path_is_rejected_without_blocking(self):
+        if not hasattr(os, 'mkfifo'):
+            self.skipTest('FIFO creation is unavailable on this platform')
+        with tempfile.TemporaryDirectory() as directory:
+            fifo = Path(directory) / 'preferences.json'
+            os.mkfifo(fifo)
+            self.assertEqual(load_preferences(Path(directory)), DEFAULT_PREFERENCES)
 
     def test_v1_preferences_migrate_without_losing_existing_choices(self):
         with tempfile.TemporaryDirectory() as directory:

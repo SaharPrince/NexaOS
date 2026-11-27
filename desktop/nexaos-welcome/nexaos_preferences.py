@@ -3,6 +3,7 @@ from __future__ import annotations
 import configparser
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,50 @@ SORT_ORDERS = ("ascending", "descending")
 MAX_LXQT_CONFIG_BYTES = 65536
 class PreferencesError(ValueError):
     """Invalid or unsupported preference data."""
+
+def _reject_symlinked_components(path: Path) -> None:
+    """Reject symlinks in existing path components before touching user config."""
+    absolute = path.absolute()
+    for component in reversed((absolute, *absolute.parents)):
+        try:
+            if component.is_symlink():
+                raise PreferencesError(f'refusing symbolic-link path component: {component}')
+        except OSError as error:
+            raise PreferencesError(f'cannot inspect configuration path: {component}') from error
+
+def _read_bounded_regular_file(path: Path, limit: int) -> bytes:
+    """Read a bounded regular file without following a final-component symlink or blocking on a FIFO."""
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        raise PreferencesError(f'cannot safely open configuration file: {path}') from error
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise PreferencesError(f'configuration path is not a regular file: {path}')
+        if metadata.st_size > limit:
+            raise PreferencesError(f'configuration file exceeds size limit: {path}')
+        chunks = bytearray()
+        while len(chunks) <= limit:
+            chunk = os.read(descriptor, min(8192, limit + 1 - len(chunks)))
+            if not chunk:
+                break
+            chunks.extend(chunk)
+        if len(chunks) > limit:
+            raise PreferencesError(f'configuration file exceeds size limit: {path}')
+        return bytes(chunks)
+    finally:
+        os.close(descriptor)
+
+def _sync_directory(directory: Path) -> None:
+    """Persist the directory entry update where the platform supports directory fsync."""
+    flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0)
+    descriptor = os.open(directory, flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 def preferences_path(config_dir: Path | None = None) -> Path:
     return (config_dir if config_dir is not None else Path.home() / ".config" / "nexaos") / "preferences.json"
@@ -49,11 +94,8 @@ def validate_preferences(value: Any) -> dict[str, Any]:
 def load_preferences(config_dir: Path | None = None) -> dict[str, Any]:
     path = preferences_path(config_dir)
     try:
-        if path.is_symlink():
-            raise PreferencesError("preferences file is a symbolic link")
-        raw = path.read_bytes()
-        if len(raw) > MAX_PREFERENCES_BYTES:
-            raise PreferencesError("preferences file exceeds size limit")
+        _reject_symlinked_components(path)
+        raw = _read_bounded_regular_file(path, MAX_PREFERENCES_BYTES)
         decoded = json.loads(raw.decode("utf-8"))
         if isinstance(decoded, dict) and type(decoded.get("schema_version")) is int and decoded.get("schema_version") == 1 and set(decoded) == LEGACY_V1_KEYS:
             migrated = dict(DEFAULT_PREFERENCES)
@@ -70,8 +112,7 @@ def save_preferences(value: dict[str, Any], config_dir: Path | None = None) -> P
     checked = validate_preferences(value)
     path = preferences_path(config_dir)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if path.is_symlink():
-        raise PreferencesError("refusing to replace a symbolic-link preferences file")
+    _reject_symlinked_components(path)
     payload = (json.dumps(checked, sort_keys=True, indent=2) + "\n").encode("utf-8")
     if len(payload) > MAX_PREFERENCES_BYTES:
         raise PreferencesError("preferences file exceeds size limit")
@@ -83,6 +124,7 @@ def save_preferences(value: dict[str, Any], config_dir: Path | None = None) -> P
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        _sync_directory(path.parent)
     except Exception:
         try:
             os.unlink(temporary)
@@ -94,12 +136,9 @@ def save_preferences(value: dict[str, Any], config_dir: Path | None = None) -> P
 def _read_lxqt_config(path: Path, *, global_section: bool = False) -> configparser.ConfigParser:
     parser = configparser.ConfigParser(interpolation=None, strict=True)
     parser.optionxform = str
-    if path.is_symlink() or path.parent.is_symlink():
-        raise PreferencesError(f'refusing symbolic-link LXQt configuration: {path}')
+    _reject_symlinked_components(path)
     if path.exists():
-        raw = path.read_bytes()
-        if len(raw) > MAX_LXQT_CONFIG_BYTES:
-            raise PreferencesError(f'LXQt configuration exceeds size limit: {path}')
+        raw = _read_bounded_regular_file(path, MAX_LXQT_CONFIG_BYTES)
         try:
             source = raw.decode('utf-8')
             parser.read_string(('[General]\n' + source) if global_section else source)
@@ -110,8 +149,7 @@ def _read_lxqt_config(path: Path, *, global_section: bool = False) -> configpars
 def _atomic_write_config(path: Path, parser: configparser.ConfigParser, *, global_section: bool = False) -> None:
     from io import StringIO
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if path.is_symlink() or path.parent.is_symlink():
-        raise PreferencesError(f'refusing symbolic-link LXQt configuration: {path}')
+    _reject_symlinked_components(path)
     output = StringIO()
     parser.write(output)
     rendered = output.getvalue()
@@ -128,6 +166,7 @@ def _atomic_write_config(path: Path, parser: configparser.ConfigParser, *, globa
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        _sync_directory(path.parent)
     except Exception:
         try:
             os.unlink(temporary)
