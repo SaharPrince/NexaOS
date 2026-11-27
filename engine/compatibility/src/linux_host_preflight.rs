@@ -121,7 +121,7 @@ pub fn probe_current_linux_host() -> LinuxHostPreflight {
 
     let release_text = read_bounded("/proc/sys/kernel/osrelease")
         .ok()
-        .and_then(|value| value.trim().to_owned().into());
+        .map(|value| value.trim().to_owned());
     let kernel_release = release_text
         .as_deref()
         .and_then(|value| match KernelRelease::parse(value) {

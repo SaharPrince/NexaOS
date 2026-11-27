@@ -21,6 +21,8 @@ mod archive_policy;
 mod runtime_selection;
 mod sandbox_policy;
 mod linux_host_preflight;
+mod runtime_invocation;
+mod supervisor_lifecycle;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_policy::{
