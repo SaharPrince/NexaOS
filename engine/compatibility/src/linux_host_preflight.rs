@@ -140,26 +140,21 @@ pub fn probe_current_linux_host() -> LinuxHostPreflight {
     let mut missing_cgroup_controllers = Vec::new();
     match controllers {
         Ok(value) => {
-            for required in ["cpu", "memory", "pids"] {
-                if !value.split_ascii_whitespace().any(|item| item == required) {
-                    missing_cgroup_controllers.push(required);
-                }
-            }
+            missing_cgroup_controllers = missing_required_controllers(&value);
         }
         Err(_) => probe_errors.push("cgroup v2 controller list"),
     }
 
     let seccomp_filter_interface_present = read_bounded("/proc/sys/kernel/seccomp/actions_avail")
-        .map(|value| value.split_ascii_whitespace().any(|item| item == "kill_process"))
+        .map(|value| seccomp_filter_available(&value))
         .unwrap_or(false);
     if !seccomp_filter_interface_present {
         probe_errors.push("seccomp action list");
     }
 
     let user_namespaces_configured = read_bounded("/proc/sys/user/max_user_namespaces")
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .is_some_and(|maximum| maximum > 0);
+        .map(|value| user_namespaces_available(&value))
+        .unwrap_or(false);
     if !user_namespaces_configured {
         probe_errors.push("user namespace configuration");
     }
@@ -173,6 +168,21 @@ pub fn probe_current_linux_host() -> LinuxHostPreflight {
         user_namespaces_configured,
         probe_errors,
     }
+}
+
+fn missing_required_controllers(value: &str) -> Vec<&'static str> {
+    ["cpu", "memory", "pids"]
+        .into_iter()
+        .filter(|required| !value.split_ascii_whitespace().any(|item| item == *required))
+        .collect()
+}
+
+fn seccomp_filter_available(value: &str) -> bool {
+    value.split_ascii_whitespace().any(|item| item == "kill_process")
+}
+
+fn user_namespaces_available(value: &str) -> bool {
+    value.trim().parse::<u64>().is_ok_and(|maximum| maximum > 0)
 }
 
 fn read_bounded(path: &str) -> io::Result<String> {
@@ -221,6 +231,38 @@ mod tests {
         assert!(KernelRelease { major: 6, minor: 6, patch: 0 }.meets_minimum());
         assert!(KernelRelease { major: 6, minor: 6, patch: 1 }.meets_minimum());
         assert!(KernelRelease { major: 7, minor: 0, patch: 0 }.meets_minimum());
+    }
+
+    #[test]
+    fn parses_required_cgroup_controllers_exactly() {
+        assert!(missing_required_controllers("cpu memory pids").is_empty());
+        assert_eq!(
+            missing_required_controllers("cpu memory"),
+            vec!["pids"]
+        );
+        assert_eq!(
+            missing_required_controllers("cpu_extra memory pids_extra"),
+            vec!["cpu", "pids"]
+        );
+        assert_eq!(
+            missing_required_controllers("   "),
+            vec!["cpu", "memory", "pids"]
+        );
+    }
+
+    #[test]
+    fn detects_seccomp_filter_action_without_substring_matches() {
+        assert!(seccomp_filter_available("kill_thread kill_process trap"));
+        assert!(!seccomp_filter_available("kill_process_extra trap"));
+        assert!(!seccomp_filter_available(""));
+    }
+
+    #[test]
+    fn validates_user_namespace_limit_as_a_positive_integer() {
+        assert!(user_namespaces_available("  65536\n"));
+        assert!(!user_namespaces_available("0"));
+        assert!(!user_namespaces_available("-1"));
+        assert!(!user_namespaces_available("unlimited"));
     }
 
     #[test]
