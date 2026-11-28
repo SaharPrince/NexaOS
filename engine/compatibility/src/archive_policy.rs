@@ -6,7 +6,7 @@
 //! operate beneath a trusted directory descriptor and refuse symlinks and
 //! mount-point escapes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 pub const MAX_ARCHIVE_MEMBER_PATH_BYTES: usize = 4096;
