@@ -1,11 +1,12 @@
 //! Archive-member path policy for future signed update/package extraction.
 //!
-//! This validates names and entry kinds only. It does not extract archives,
-//! resolve filesystem races, create files, or replace descriptor-relative
-//! extraction. The production extractor must operate beneath a trusted
-//! directory descriptor and refuse symlinks and mount-point escapes.
+//! This validates names, entry kinds, and archive-internal path topology only.
+//! It does not extract archives, resolve filesystem races, create files, or
+//! replace descriptor-relative extraction. The production extractor must
+//! operate beneath a trusted directory descriptor and refuse symlinks and
+//! mount-point escapes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub const MAX_ARCHIVE_MEMBER_PATH_BYTES: usize = 4096;
@@ -33,6 +34,8 @@ pub enum ArchivePathError {
     UnsupportedEntryKind,
     DuplicatePath,
     CaseInsensitivePathCollision,
+    ParentNotDirectory,
+    PathKindConflict,
 }
 
 impl fmt::Display for ArchivePathError {
@@ -47,22 +50,36 @@ impl fmt::Display for ArchivePathError {
             Self::UnsupportedEntryKind => "archive member type is not permitted",
             Self::DuplicatePath => "archive contains a duplicate member path",
             Self::CaseInsensitivePathCollision => "archive contains a case-insensitive path collision",
+            Self::ParentNotDirectory => "archive member has a parent path that is not a directory",
+            Self::PathKindConflict => "archive member conflicts with an existing file or directory path",
         };
         f.write_str(message)
     }
 }
 impl std::error::Error for ArchivePathError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RegisteredNodeKind {
+    /// A parent directory implied by a previously registered descendant.
+    ImplicitDirectory,
+    ExplicitDirectory,
+    RegularFile,
+}
+
 #[derive(Debug, Default)]
 pub struct ArchivePathRegistry {
-    exact: BTreeSet<String>,
-    folded: BTreeSet<String>,
+    /// Exact path to node kind, including implicit parent directories.
+    exact: BTreeMap<String, RegisteredNodeKind>,
+    /// Lowercased path to exact spelling; checks case collisions at every level.
+    folded: BTreeMap<String, String>,
 }
 
 impl ArchivePathRegistry {
     /// Validate and register one archive member before extraction.
-    /// Directory entries may be repeated only if the archive format adapter
-    /// deliberately normalizes them before calling this function.
+    ///
+    /// Parent directories may be implicit. A later explicit directory entry
+    /// may confirm an implicit parent once; duplicate explicit entries remain
+    /// rejected. Registration is atomic: a rejected member changes no state.
     pub fn register(
         &mut self,
         path: &str,
@@ -71,16 +88,64 @@ impl ArchivePathRegistry {
         if !matches!(kind, ArchiveMemberKind::RegularFile | ArchiveMemberKind::Directory) {
             return Err(ArchivePathError::UnsupportedEntryKind);
         }
+
         let normalized = validate_archive_member_path(path)?;
-        let folded = normalized.to_lowercase();
-        if self.exact.contains(&normalized) {
-            return Err(ArchivePathError::DuplicatePath);
+        let components = normalized.split('/').collect::<Vec<_>>();
+        let mut prefixes = Vec::with_capacity(components.len());
+        let mut current = String::new();
+        for (index, component) in components.iter().enumerate() {
+            if index > 0 {
+                current.push('/');
+            }
+            current.push_str(component);
+            prefixes.push((current.clone(), index + 1 == components.len()));
         }
-        if self.folded.contains(&folded) {
-            return Err(ArchivePathError::CaseInsensitivePathCollision);
+
+        // Preflight every path prefix before mutating either registry map.
+        for (prefix, is_final) in &prefixes {
+            let folded = prefix.to_lowercase();
+            if let Some(existing_spelling) = self.folded.get(&folded) {
+                if existing_spelling != prefix {
+                    return Err(ArchivePathError::CaseInsensitivePathCollision);
+                }
+            }
+
+            match self.exact.get(prefix) {
+                Some(RegisteredNodeKind::RegularFile) if !is_final => {
+                    return Err(ArchivePathError::ParentNotDirectory);
+                }
+                Some(RegisteredNodeKind::ImplicitDirectory) if *is_final => {
+                    if kind == ArchiveMemberKind::RegularFile {
+                        return Err(ArchivePathError::PathKindConflict);
+                    }
+                }
+                Some(_) if *is_final => return Err(ArchivePathError::DuplicatePath),
+                _ => {}
+            }
         }
-        self.exact.insert(normalized);
-        self.folded.insert(folded);
+
+        // All checks passed; now commit the complete set of implicit parents
+        // and the explicit member. No partial registration is possible.
+        for (prefix, is_final) in prefixes {
+            let node_kind = if is_final {
+                match kind {
+                    ArchiveMemberKind::RegularFile => RegisteredNodeKind::RegularFile,
+                    ArchiveMemberKind::Directory => RegisteredNodeKind::ExplicitDirectory,
+                    _ => unreachable!("entry kind was validated above"),
+                }
+            } else {
+                RegisteredNodeKind::ImplicitDirectory
+            };
+
+            if is_final {
+                self.exact.insert(prefix.clone(), node_kind);
+            } else {
+                self.exact
+                    .entry(prefix.clone())
+                    .or_insert(RegisteredNodeKind::ImplicitDirectory);
+            }
+            self.folded.entry(prefix.to_lowercase()).or_insert(prefix);
+        }
         Ok(())
     }
 }
@@ -140,7 +205,7 @@ mod tests {
             "../etc/passwd",
             "usr/../../etc/shadow",
             "/etc/passwd",
-            "\\server\\share\\file",
+            "\\\\server\\share\\file",
             "C:/Windows/system.ini",
             "usr\\lib\\payload.so",
             "usr/file:stream",
@@ -165,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn registry_rejects_duplicate_and_case_colliding_paths() {
+    fn registry_rejects_duplicate_and_case_colliding_paths_at_any_depth() {
         let mut registry = ArchivePathRegistry::default();
         registry.register("usr/lib/Nexa.so", ArchiveMemberKind::RegularFile).unwrap();
         assert_eq!(
@@ -174,6 +239,13 @@ mod tests {
         );
         assert_eq!(
             registry.register("usr/lib/nexa.so", ArchiveMemberKind::RegularFile),
+            Err(ArchivePathError::CaseInsensitivePathCollision)
+        );
+
+        let mut parents = ArchivePathRegistry::default();
+        parents.register("Share/one.dat", ArchiveMemberKind::RegularFile).unwrap();
+        assert_eq!(
+            parents.register("share/two.dat", ArchiveMemberKind::RegularFile),
             Err(ArchivePathError::CaseInsensitivePathCollision)
         );
     }
@@ -193,5 +265,56 @@ mod tests {
                 Err(ArchivePathError::UnsupportedEntryKind)
             );
         }
+    }
+
+    #[test]
+    fn rejects_file_as_parent_and_file_directory_conflicts() {
+        let mut registry = ArchivePathRegistry::default();
+        registry.register("opt/runtime", ArchiveMemberKind::RegularFile).unwrap();
+        assert_eq!(
+            registry.register("opt/runtime/payload.so", ArchiveMemberKind::RegularFile),
+            Err(ArchivePathError::ParentNotDirectory)
+        );
+
+        let mut reverse_order = ArchivePathRegistry::default();
+        reverse_order
+            .register("opt/runtime/payload.so", ArchiveMemberKind::RegularFile)
+            .unwrap();
+        assert_eq!(
+            reverse_order.register("opt/runtime", ArchiveMemberKind::RegularFile),
+            Err(ArchivePathError::PathKindConflict)
+        );
+        assert_eq!(
+            reverse_order.register("opt/runtime", ArchiveMemberKind::Directory),
+            Err(ArchivePathError::DuplicatePath)
+        );
+    }
+
+    #[test]
+    fn explicit_directory_can_confirm_implicit_parent_once() {
+        let mut registry = ArchivePathRegistry::default();
+        registry
+            .register("usr/share/nexaos/data.bin", ArchiveMemberKind::RegularFile)
+            .unwrap();
+        registry
+            .register("usr/share/nexaos", ArchiveMemberKind::Directory)
+            .unwrap();
+        assert_eq!(
+            registry.register("usr/share/nexaos", ArchiveMemberKind::Directory),
+            Err(ArchivePathError::DuplicatePath)
+        );
+    }
+
+    #[test]
+    fn rejected_registration_does_not_leave_partial_parent_entries() {
+        let mut registry = ArchivePathRegistry::default();
+        registry.register("opt/item", ArchiveMemberKind::RegularFile).unwrap();
+        assert_eq!(
+            registry.register("opt/item/child", ArchiveMemberKind::RegularFile),
+            Err(ArchivePathError::ParentNotDirectory)
+        );
+        // The failed registration must not have created a conflicting "opt"
+        // prefix or otherwise poisoned subsequent valid members.
+        assert!(registry.register("opt/other", ArchiveMemberKind::RegularFile).is_ok());
     }
 }
