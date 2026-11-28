@@ -284,6 +284,9 @@ mod tests {
             reverse_order.register("opt/runtime", ArchiveMemberKind::RegularFile),
             Err(ArchivePathError::PathKindConflict)
         );
+        assert!(reverse_order
+            .register("opt/runtime", ArchiveMemberKind::Directory)
+            .is_ok());
         assert_eq!(
             reverse_order.register("opt/runtime", ArchiveMemberKind::Directory),
             Err(ArchivePathError::DuplicatePath)
