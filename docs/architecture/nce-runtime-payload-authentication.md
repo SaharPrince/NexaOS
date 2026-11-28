@@ -4,13 +4,13 @@
 
 **No cryptographic verifier or trusted runtime installer is implemented.** The compatibility planner can select metadata records and expose expected SHA-256 strings, but those strings are not verified against runtime bytes. A manifest's `redistribution=approved` field is metadata, not legal evidence or cryptographic trust. No Wine or Proton payload is currently authenticated or launched by this system.
 
-This contract defines the trust boundary for bundled runtime components. It does not authorize downloading or executing a runtime.
+This contract defines the trust boundary for bundled runtime components. It does not authorize downloading or executing a runtime. The repository's supply-chain architecture decision in [nce-runtime-supply-chain-trust.md](nce-runtime-supply-chain-trust.md) is authoritative for update metadata: use TUF role metadata to authorize targets and bind their sizes/digests. Do not invent a second, standalone release-signature protocol for the same purpose. The release-manifest JSON is a target payload, not the root of trust.
 
 ## Trust chain
 
 A runtime payload is trusted only when all of the following links succeed:
 
-1. A release manifest is parsed within strict bounds and its exact signed representation is verified using a pinned NexaOS public trust anchor.
+1. TUF root, timestamp, snapshot, and targets metadata are verified against the bootstrapped NexaOS trust state, including role thresholds, version/expiration checks, and rollback protection. The release manifest is then parsed within strict bounds as a TUF-authorized target payload.
 2. The signing key is valid for the requested product, channel, architecture, release sequence and security epoch; it is not revoked and its key-usage policy permits runtime releases.
 3. The signed manifest binds the exact component ID, version, architecture, byte length, SHA-256 digest, source revision, patch inventory, build provenance, SBOM and notice bundle.
 4. The payload is copied into a bounded staging area and its observed byte length and SHA-256 digest match the authenticated manifest exactly.
@@ -23,15 +23,9 @@ A failure at any step rejects the component. There is no fallback to an unverifi
 
 ## Signature format and canonicalization
 
-The implementation must choose one reviewed, maintained cryptographic library and a precise signed-message format before code is accepted. The current metadata parser's JSON struct is not itself a canonical signed representation: JSON whitespace, key ordering, escaping and duplicate-field behavior can produce ambiguity if implementations sign arbitrary serialized text.
+The updater must use a reviewed, maintained TUF client implementation for repository metadata. Do not hand-roll canonical JSON, role thresholds, root rotation, delegation, or signed-message framing. The current release-manifest parser's JSON struct is not itself a canonical signed representation; do not treat serializing that struct and signing arbitrary JSON bytes as a replacement for TUF.
 
-The format must therefore define either:
-- a deterministic canonical encoding with strict duplicate-key rejection and a documented canonicalization test suite; or
-- a detached signature over a separately specified exact byte sequence whose digest and framing are unambiguous.
-
-The signed statement must domain-separate NexaOS release metadata from other uses of the same key. It must include the schema version and intended product/channel so a valid signature cannot be replayed across products or channels. Reject unsupported algorithms, key IDs, signature encodings, lengths and critical extensions. Never permit an algorithm downgrade selected by untrusted input.
-
-Trust anchors are public keys shipped through a separately authenticated OS trust-root process. Private signing keys never belong in this repository, client image, build artifacts, application process or ordinary CI secrets. Development keys must not authorize stable releases.
+TUF's own metadata format and verification rules govern repository authorization. The release-manifest parser should validate payload semantics only; a future schema revision should remove the misleading embedded signature envelope or explicitly define it as a separate, additional attestation that cannot override TUF policy. Trust anchors are public keys shipped through a separately authenticated OS trust-root process. Private signing keys never belong in this repository, client image, build artifacts, application process or ordinary CI secrets. Development keys must not authorize stable releases.
 
 ## Payload digest and byte handling
 
@@ -84,3 +78,8 @@ Cryptographic authenticity does not establish redistribution rights, and an SPDX
 ## Exit criteria
 
 Runtime authentication remains open until signature verification, trust-anchor lifecycle, payload hashing, safe staging/extraction, immutable installation, anti-rollback, revocation and descriptor-safe launch binding are implemented and independently reviewed. Metadata parsing, unit tests over fake digests, and a successful Wine/Proton version lookup do not close this gate.
+
+
+## Related architecture decision
+
+See [NCE runtime and update supply-chain trust architecture](nce-runtime-supply-chain-trust.md) for the authoritative TUF/SLSA/Sigstore role split, metadata verification order, anti-rollback, provenance expectations, and implementation gates.

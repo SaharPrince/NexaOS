@@ -18,7 +18,7 @@
 
 ### Release metadata
 
-The signed top-level release statement must bind:
+TUF repository metadata (root, targets, snapshot, timestamp, and any constrained delegated targets roles) authorizes the release target and binds its exact length and digest. The release-manifest payload must bind:
 - schema version and release sequence;
 - product, channel, architecture, and supported installation layout;
 - minimum updater version and minimum accepted security epoch;
@@ -37,7 +37,7 @@ The parser must be bounded, reject unknown critical fields, reject duplicate ide
 - Require a documented multi-person approval process for production key use.
 - Define key rotation with an overlap period and a signed transition statement authorized by the currently trusted root and the new root.
 - Define emergency revocation and recovery if a key is compromised.
-- The client ships only public trust anchors and policy; trust-anchor updates require a separately authenticated transition.
+- The client ships only public trust anchors and policy; trust-anchor updates require the TUF root-rotation procedure. The release-manifest payload is not a substitute for root/targets/snapshot/timestamp metadata.
 - Record signing algorithm, key ID, signature format, and cryptographic library version. Select maintained implementations after a focused security review.
 
 ### Anti-rollback
@@ -105,3 +105,8 @@ The NCE crate now contains a strict release-manifest metadata parser, a pure tra
 ## Release gate
 
 NCE-007F remains open until an implementation, independent key-management review, interrupted-update tests, rollback tests, offline recovery exercise, and supported-device trust-chain statement are accepted. No production update or installer claim is permitted before then.
+
+
+## Supply-chain architecture reference
+
+Use [NCE runtime and update supply-chain trust architecture](../architecture/nce-runtime-supply-chain-trust.md) as the integration decision for TUF repository metadata, SLSA provenance verification, Sigstore identity/transparency, payload binding, and trust-role separation.
