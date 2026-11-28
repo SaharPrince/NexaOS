@@ -1,5 +1,38 @@
 # NCE archive-member extraction policy
 
-The compatibility crate now provides a bounded archive-member path validator and registry for future OS/runtime package extraction. It rejects absolute paths, traversal components, empty/dot components, backslash and drive/stream syntax, control characters, excessive path length/depth, duplicate names, case-insensitive collisions, symlinks, hard links, and special device/FIFO/socket entries.
+The compatibility crate provides a bounded archive-member path validator and registry for future OS/runtime package extraction.
 
-This is a validation primitive only. It does not extract files or make path-string checks race-free. A production extractor must use a trusted destination directory descriptor, descriptor-relative creation (for example openat2 with restrictive resolution flags where supported), no-follow semantics, safe ownership/modes, bounded expanded size/file count, and atomic staging. It must reject links and mount escapes at the filesystem boundary even if this validator accepted a name.
+## Checks performed before extraction
+
+The path validator rejects:
+
+- Absolute paths, traversal components, empty/dot components, backslash and drive/stream syntax, and control characters.
+- Excessive path length or component depth.
+- Symlinks, hard links, devices, FIFOs, sockets, and all entry kinds other than regular files and directories.
+
+The registry additionally tracks implicit parent directories and rejects:
+
+- Duplicate explicit members.
+- Case-insensitive path collisions at every path depth, including parent-directory spelling.
+- A regular file used as a parent directory.
+- A regular file replacing a directory implied by an earlier descendant.
+- File/directory kind conflicts.
+- Partial registry mutation when a candidate member is rejected.
+
+An archive may list a parent directory explicitly after a descendant has implied it; that explicit directory entry confirms the parent once. Repeating it is still a duplicate. This accommodates common archive ordering without permitting a file/directory collision.
+
+## Security boundary
+
+This is a validation primitive only. It does not extract files, authenticate an archive, verify payload digests, or make path-string checks race-free. A production extractor must still:
+
+- Operate beneath a trusted destination directory descriptor.
+- Use descriptor-relative creation (for example, `openat2` with restrictive resolution flags where supported) and no-follow semantics.
+- Reject symlinks and mount escapes at the filesystem boundary even if this validator accepted a name.
+- Enforce bounded expanded size, member count, per-file size, and total extraction time.
+- Apply safe ownership and modes; do not preserve untrusted archive ownership, setuid/setgid bits, or special permissions.
+- Extract into a private staging directory and publish atomically only after complete verification.
+- Verify the signed manifest and every payload digest before installation.
+
+The registry's case-collision check uses Rust lowercase conversion; it is a conservative archive consistency check, not a substitute for the target filesystem's own name-resolution rules. The extractor must still use a single well-defined target filesystem and validate actual destination behavior.
+
+No archive extraction or runtime installation is enabled by this change.
