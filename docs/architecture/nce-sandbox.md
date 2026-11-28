@@ -39,3 +39,11 @@ Use a local Unix-domain socket with restrictive ownership and permissions, authe
 ## Exit criteria
 
 NCE-007B remains open until the adapter is implemented, independently reviewed, run on every supported kernel baseline, and passes adversarial tests. Policy unit tests alone do not close this gate. NCE-007C authenticated IPC, NCE-007D privacy canaries and NCE-007E execution review remain separate mandatory gates.
+
+## Cgroup-v2 setup transaction
+
+The compatibility crate now defines a backend-neutral setup transaction. It checks that the cpu, memory and pids controllers are already available in the delegated parent, creates an empty per-app group, writes each planned limit, and reads every value back before returning a prepared-group token. A mismatch or write/read error triggers removal of the still-empty group; if cleanup also fails, both errors are retained.
+
+Process attachment is a separate operation and is permitted only after the backend confirms that the target process is still held. The adapter never resumes it. The caller must keep the process behind a supervisor-controlled launch gate until all other isolation, runtime-authentication and authorization checks have passed. RLIMIT_NOFILE remains a separate pre-exec process limit, not a cgroup controller.
+
+This code is an orchestration contract with a fake backend test suite, not a Linux implementation. No cgroup files are opened or written. A production backend remains blocked until it uses trusted pre-opened directory descriptors, race-resistant descriptor-relative operations, verifies cgroup-v2 mount identity and delegation, prevents parent-controller changes, and proves cleanup under process-exit and partial-failure races. A plain path-based std::fs implementation is not an acceptable substitute.
