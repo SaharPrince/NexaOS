@@ -169,8 +169,9 @@ fn apply_and_verify<B: CgroupV2Backend>(
     Ok(())
 }
 
-/// Attaches only a process that the trusted supervisor confirms is still held.
-/// This function never releases or resumes it.
+/// Requests attachment through one serialized backend operation. The trusted
+/// supervisor must retain exclusive control of the child's stop/resume lifecycle
+/// until this call returns. This function never releases or resumes the child.
 pub fn attach_held_process<B: CgroupV2Backend>(
     backend: &mut B,
     prepared: &PreparedCgroup,
