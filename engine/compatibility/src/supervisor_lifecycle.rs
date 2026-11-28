@@ -2,8 +2,8 @@
 //!
 //! This module does not create, authenticate, signal, or reap operating-system
 //! processes. Events are assertions from a future trusted adapter, not proof.
-//! It must not be used as a substitute for kernel-enforced isolation or launch
-//! authorization.
+//! In particular, a failed running process is not considered terminal until
+//! the adapter confirms that the child has exited and been reaped.
 
 use std::fmt;
 
@@ -16,6 +16,7 @@ pub enum SupervisorPhase {
     Ready,
     Running,
     Stopping,
+    Terminating,
     Exited,
     Failed,
 }
@@ -28,6 +29,7 @@ pub enum SupervisorEvent {
     AuthorizeLaunch,
     ProcessStarted,
     StopRequested,
+    TerminationRequested,
     ProcessExited,
     Fail,
 }
@@ -51,14 +53,22 @@ impl fmt::Display for SupervisorTransitionError {
 impl std::error::Error for SupervisorTransitionError {}
 
 /// Monotonic, fail-closed lifecycle state. This is a pure state model only.
+///
+/// `ProcessExited` means the trusted adapter has observed termination and
+/// completed the platform-specific wait/reap operation. A termination request
+/// is never treated as proof that the process is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SupervisorLifecycle {
     phase: SupervisorPhase,
+    failure_pending: bool,
 }
 
 impl SupervisorLifecycle {
     pub const fn new() -> Self {
-        Self { phase: SupervisorPhase::Prepared }
+        Self {
+            phase: SupervisorPhase::Prepared,
+            failure_pending: false,
+        }
     }
 
     pub const fn phase(&self) -> SupervisorPhase {
@@ -67,6 +77,10 @@ impl SupervisorLifecycle {
 
     pub const fn is_terminal(&self) -> bool {
         matches!(self.phase, SupervisorPhase::Exited | SupervisorPhase::Failed)
+    }
+
+    pub const fn failure_pending(&self) -> bool {
+        self.failure_pending
     }
 
     pub fn apply(
@@ -83,8 +97,25 @@ impl SupervisorLifecycle {
             (P::RuntimeAuthenticated, E::AuthorizeLaunch) => P::Ready,
             (P::Ready, E::ProcessStarted) => P::Running,
             (P::Running, E::StopRequested) => P::Stopping,
-            (P::Stopping, E::ProcessExited) => P::Exited,
-            (phase, E::Fail) if !matches!(phase, P::Exited | P::Failed) => P::Failed,
+            (P::Running | P::Stopping, E::TerminationRequested) => P::Terminating,
+            (P::Running | P::Stopping, E::ProcessExited) => P::Exited,
+            (P::Terminating, E::ProcessExited) => {
+                if self.failure_pending { P::Failed } else { P::Exited }
+            }
+            (P::Terminating, E::Fail) => {
+                self.failure_pending = true;
+                P::Terminating
+            }
+            (phase, E::Fail)
+                if !matches!(phase, P::Exited | P::Failed | P::Terminating) =>
+            {
+                if matches!(phase, P::Running | P::Stopping) {
+                    self.failure_pending = true;
+                    P::Terminating
+                } else {
+                    P::Failed
+                }
+            }
             _ => {
                 return Err(SupervisorTransitionError {
                     phase: self.phase,
@@ -154,22 +185,61 @@ mod tests {
     }
 
     #[test]
-    fn failure_is_terminal_from_every_nonterminal_phase() {
+    fn preparation_failure_is_terminal_before_a_child_exists() {
         let mut lifecycle = SupervisorLifecycle::new();
         assert_eq!(lifecycle.apply(SupervisorEvent::Fail), Ok(SupervisorPhase::Failed));
         assert!(lifecycle.is_terminal());
         assert!(lifecycle.apply(SupervisorEvent::BindProcessIdentity).is_err());
-
-        let mut running = reach_running();
-        assert_eq!(running.apply(SupervisorEvent::Fail), Ok(SupervisorPhase::Failed));
-        assert!(running.apply(SupervisorEvent::ProcessExited).is_err());
     }
 
     #[test]
-    fn process_cannot_be_marked_exited_without_stop_request() {
+    fn running_failure_requires_termination_and_reap_before_terminal_state() {
         let mut lifecycle = reach_running();
-        assert!(lifecycle.apply(SupervisorEvent::ProcessExited).is_err());
-        assert_eq!(lifecycle.phase(), SupervisorPhase::Running);
+        assert_eq!(lifecycle.apply(SupervisorEvent::Fail), Ok(SupervisorPhase::Terminating));
+        assert!(lifecycle.failure_pending());
+        assert!(!lifecycle.is_terminal());
+        assert!(lifecycle.apply(SupervisorEvent::ProcessStarted).is_err());
+
+        assert_eq!(lifecycle.apply(SupervisorEvent::ProcessExited), Ok(SupervisorPhase::Failed));
+        assert!(lifecycle.is_terminal());
+    }
+
+    #[test]
+    fn termination_request_is_not_proof_of_process_exit() {
+        let mut lifecycle = reach_running();
+        assert_eq!(
+            lifecycle.apply(SupervisorEvent::TerminationRequested),
+            Ok(SupervisorPhase::Terminating)
+        );
+        assert!(!lifecycle.is_terminal());
+        assert_eq!(
+            lifecycle.apply(SupervisorEvent::ProcessExited),
+            Ok(SupervisorPhase::Exited)
+        );
+        assert!(lifecycle.is_terminal());
+    }
+
+    #[test]
+    fn failure_during_termination_is_retained_until_reap() {
+        let mut lifecycle = reach_running();
+        lifecycle.apply(SupervisorEvent::TerminationRequested).unwrap();
+        assert_eq!(lifecycle.apply(SupervisorEvent::Fail), Ok(SupervisorPhase::Terminating));
+        assert!(lifecycle.failure_pending());
+        assert!(!lifecycle.is_terminal());
+        assert_eq!(lifecycle.apply(SupervisorEvent::ProcessExited), Ok(SupervisorPhase::Failed));
+    }
+
+    #[test]
+    fn process_cannot_be_marked_exited_from_preparation_or_ready() {
+        for phase_event in [
+            (SupervisorLifecycle::new(), SupervisorEvent::ProcessExited),
+        ] {
+            let mut lifecycle = phase_event.0;
+            assert!(lifecycle.apply(phase_event.1).is_err());
+        }
+        let mut ready = reach_running();
+        ready.phase = SupervisorPhase::Ready;
+        assert!(ready.apply(SupervisorEvent::ProcessExited).is_err());
     }
 
     #[test]
