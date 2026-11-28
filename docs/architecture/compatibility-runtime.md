@@ -44,6 +44,15 @@ No dependency is approved for redistribution merely because its source is public
 
 The planner is intentionally incapable of executing a PE. It now attaches evidence only when app version, architecture, backend, host, execution mode, and graphics driver all match exactly; partial, blocked, untested, and missing records remain distinct. Its unconditional runtime-not-integrated blocker must remain until a separate runtime implementation and review are complete.
 
+The planner also groups selected statically imported DLL names into conservative hints
+for common runtime families such as Visual C++/UCRT, .NET bootstrap, Direct3D,
+DirectX input/audio, Windows multimedia, COM/shell integration, and Windows core
+APIs. These hints are not dependency resolution: an import does not prove a DLL
+will be loaded, a runtime is absent, a package is safe to install, or an app will
+run. Dynamically loaded DLLs and runtime behavior require separate analysis and
+controlled testing. Unknown imports are retained by the PE inspector but are not
+guessed into a dependency family.
+
 ## Double-click launch sequence
 
 1. **User intent:** the desktop receives a structured file-open event. It never builds a shell command from a file path.
