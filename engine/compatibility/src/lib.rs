@@ -10,6 +10,7 @@ use nexa_inspect::{inspect, PeError, PeReport};
 use std::fmt;
 
 mod broker_policy;
+mod dependency_hints;
 mod broker_protocol;
 mod catalogue;
 mod launch_coordinator;
@@ -27,6 +28,7 @@ mod runtime_invocation;
 mod supervisor_lifecycle;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
+pub use dependency_hints::{classify_import_hints, DependencyHint};
 pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
     NetworkEndpoint, PolicyInputError,
@@ -109,6 +111,8 @@ pub struct LaunchPlan {
     pub catalogue_status: Option<CompatibilityStatus>,
     pub catalogue_evidence: Vec<String>,
     pub catalogue_limitations: Vec<String>,
+    /// Conservative hints from the PE's static DLL import table; not proof of missing runtimes.
+    pub dependency_hints: Vec<DependencyHint>,
     pub execution_attempted: bool,
 }
 
@@ -277,6 +281,7 @@ fn plan_report(report: &PeReport, security_gates: SecurityGates) -> LaunchPlan {
         catalogue_status: None,
         catalogue_evidence: Vec::new(),
         catalogue_limitations: Vec::new(),
+        dependency_hints: classify_import_hints(&report.imports),
         execution_attempted: false,
     }
 }

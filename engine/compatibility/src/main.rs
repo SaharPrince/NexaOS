@@ -104,6 +104,11 @@ fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
             "catalogue_status": plan.catalogue_status.map(|status| format!("{status:?}")),
             "catalogue_evidence": plan.catalogue_evidence,
             "catalogue_limitations": plan.catalogue_limitations,
+            "dependency_hints": plan.dependency_hints.iter().map(|hint| serde_json::json!({
+                "family": hint.family,
+                "libraries": &hint.libraries,
+                "note": hint.note
+            })).collect::<Vec<_>>(),
             "blockers": plan.blockers,
             "execution_attempted": plan.execution_attempted,
             "execution_enabled": false,
@@ -142,6 +147,11 @@ fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
     println!("Runtime profile: {:?}", plan.runtime_profile);
     println!("Disposition: {:?}", plan.disposition);
     println!("Execution: DISABLED (planning only)");
+    println!("Static import hints (not proof of missing dependencies):");
+    for hint in &plan.dependency_hints {
+        println!("  {}: {}", hint.family, hint.libraries.join(", "));
+        println!("    {}", hint.note);
+    }
     println!("Linux host preflight (informational only):");
     println!("  Kernel: {:?}", host.kernel_release);
     println!("  Kernel baseline supported: {}", host.kernel_release_supported);
