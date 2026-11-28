@@ -47,6 +47,7 @@ fn classify_library(name: &str) -> Option<&'static str> {
         return Some(".NET runtime bootstrap");
     }
     if versioned_dll(&normalized, "d3d")
+        || versioned_dll(&normalized, "d3dcompiler_")
         || versioned_dll(&normalized, "d3dx")
         || matches!(normalized.as_str(), "dxgi.dll" | "dxcore.dll")
     {
