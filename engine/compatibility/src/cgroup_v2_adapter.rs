@@ -61,6 +61,23 @@ impl fmt::Display for CgroupSetupError {
 }
 impl std::error::Error for CgroupSetupError {}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachProcessError {
+    NotHeld,
+    Backend(String),
+}
+
+impl fmt::Display for AttachProcessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotHeld => f.write_str("process is not held by the trusted supervisor"),
+            Self::Backend(message) => write!(f, "cgroup backend failed: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for AttachProcessError {}
+
 /// Minimal capability boundary for a trusted cgroup-v2 backend.
 ///
 /// Implementations must bind operations to a pre-opened delegated cgroup
@@ -71,8 +88,15 @@ pub trait CgroupV2Backend {
     fn create_group(&mut self, identity: &CgroupIdentity) -> Result<(), String>;
     fn write_control(&mut self, identity: &CgroupIdentity, setting: &CgroupV2Setting) -> Result<(), String>;
     fn read_control(&mut self, identity: &CgroupIdentity, filename: &'static str) -> Result<String, String>;
-    fn process_is_held(&mut self, process_id: u32) -> Result<bool, String>;
-    fn attach_held_process(&mut self, identity: &CgroupIdentity, process_id: u32) -> Result<(), String>;
+    /// Verify supervisor ownership/held state and attach the process as one
+    /// serialized backend operation. The supervisor must retain exclusive
+    /// control of the child's stop/resume lifecycle across this call; checking
+    /// state in one call and attaching in another creates a resume race.
+    fn attach_process_if_held(
+        &mut self,
+        identity: &CgroupIdentity,
+        process_id: u32,
+    ) -> Result<(), AttachProcessError>;
     fn remove_empty_group(&mut self, identity: &CgroupIdentity) -> Result<(), String>;
 }
 
@@ -155,13 +179,12 @@ pub fn attach_held_process<B: CgroupV2Backend>(
     if process_id == 0 {
         return Err(CgroupSetupError::InvalidProcessId);
     }
-    let held = backend.process_is_held(process_id).map_err(CgroupSetupError::Backend)?;
-    if !held {
-        return Err(CgroupSetupError::ProcessNotHeld);
-    }
     backend
-        .attach_held_process(&prepared.identity, process_id)
-        .map_err(CgroupSetupError::Backend)
+        .attach_process_if_held(&prepared.identity, process_id)
+        .map_err(|error| match error {
+            AttachProcessError::NotHeld => CgroupSetupError::ProcessNotHeld,
+            AttachProcessError::Backend(message) => CgroupSetupError::Backend(message),
+        })
 }
 
 #[cfg(test)]
@@ -211,10 +234,14 @@ mod tests {
             }
             Ok(value)
         }
-        fn process_is_held(&mut self, _: u32) -> Result<bool, String> {
-            Ok(self.held)
-        }
-        fn attach_held_process(&mut self, _: &CgroupIdentity, _: u32) -> Result<(), String> {
+        fn attach_process_if_held(
+            &mut self,
+            _: &CgroupIdentity,
+            _: u32,
+        ) -> Result<(), AttachProcessError> {
+            if !self.held {
+                return Err(AttachProcessError::NotHeld);
+            }
             self.attached = true;
             Ok(())
         }
