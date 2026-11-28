@@ -18,16 +18,25 @@ pub struct DependencyHint {
 
 const STATIC_IMPORT_NOTE: &str = "Static import hint only; this does not prove a missing dependency or runtime compatibility.";
 
+fn versioned_dll(name: &str, prefix: &str) -> bool {
+    name.starts_with(prefix)
+        && name.ends_with(".dll")
+        && name[prefix.len()..]
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_digit())
+}
+
 fn classify_library(name: &str) -> Option<&'static str> {
     let normalized = name.to_ascii_lowercase();
 
     if normalized == "ucrtbase.dll" || normalized.starts_with("api-ms-win-crt-") {
         return Some("Universal C Runtime");
     }
-    if normalized.starts_with("msvcr")
-        || normalized.starts_with("msvcp")
-        || normalized.starts_with("vcruntime")
-        || normalized.starts_with("concrt")
+    if versioned_dll(&normalized, "msvcr")
+        || versioned_dll(&normalized, "msvcp")
+        || versioned_dll(&normalized, "vcruntime")
+        || versioned_dll(&normalized, "concrt")
     {
         return Some("Visual C++ Runtime");
     }
@@ -37,14 +46,16 @@ fn classify_library(name: &str) -> Option<&'static str> {
     ) {
         return Some(".NET runtime bootstrap");
     }
-    if normalized.starts_with("d3d")
-        || matches!(normalized.as_str(), "dxgi.dll" | "dxcore.dll" | "d3dcompiler_47.dll")
+    if versioned_dll(&normalized, "d3d")
+        || versioned_dll(&normalized, "d3dx")
+        || matches!(normalized.as_str(), "dxgi.dll" | "dxcore.dll")
     {
         return Some("Direct3D / DXGI graphics");
     }
-    if normalized.starts_with("xinput")
-        || normalized.starts_with("xaudio")
-        || normalized.starts_with("xactengine")
+    if versioned_dll(&normalized, "xinput")
+        || normalized == "xinputuap.dll"
+        || versioned_dll(&normalized, "xaudio")
+        || versioned_dll(&normalized, "xactengine")
         || matches!(normalized.as_str(), "dinput8.dll" | "dsound.dll")
     {
         return Some("DirectX input / audio");
@@ -143,8 +154,14 @@ mod tests {
             library("xinput-custom.dll"),
         ]);
 
-        assert_eq!(hints.len(), 2);
-        assert!(hints.iter().any(|hint| hint.family == "Direct3D / DXGI graphics"));
-        assert!(hints.iter().any(|hint| hint.family == "DirectX input / audio"));
+        assert!(hints.is_empty());
+
+        let known = classify_import_hints(&[
+            library("d3dcompiler_47.dll"),
+            library("xinput1_4.dll"),
+        ]);
+        assert_eq!(known.len(), 2);
+        assert!(known.iter().any(|hint| hint.family == "Direct3D / DXGI graphics"));
+        assert!(known.iter().any(|hint| hint.family == "DirectX input / audio"));
     }
 }
