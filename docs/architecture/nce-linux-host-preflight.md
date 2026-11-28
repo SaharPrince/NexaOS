@@ -42,3 +42,19 @@ setup phase. Any failed or unavailable mandatory operation must abort launch.
 There must be no unsandboxed fallback. This preflight is informational input
 to that adapter only; it must never be used as a substitute for enforcement or
 the independent NCE-007B acceptance suite.
+
+## CLI visibility
+
+The `nexa-plan plan [--json] <file.exe>` command includes the read-only
+preflight summary alongside the PE assessment. JSON output exposes the detected
+kernel release, coarse cgroup/seccomp/user-namespace observations, missing
+controllers, probe errors, and explanatory blockers. It also emits an explicit
+`execution_authorized: false` field. Human-readable output labels these as
+informational host diagnostics and keeps host blockers separate from PE/runtime
+planning blockers.
+
+These fields are diagnostics, not a security decision. In particular, a
+positive coarse result does not prove that the current user can create the
+required namespaces, enforce cgroup controls, apply Landlock, or install the
+final seccomp policy. The actual enforcement adapter must perform those
+operations and abort on any mandatory failure.
