@@ -30,9 +30,63 @@ fn parse_args(args: &[String]) -> Option<(bool, &str)> {
     }
 }
 
+fn parse_host_check_args(args: &[String]) -> Option<bool> {
+    match args {
+        [command] if command == "host-check" => Some(false),
+        [command, flag] if command == "host-check" && flag == "--json" => Some(true),
+        _ => None,
+    }
+}
+
+fn print_host_check(json: bool) {
+    let host = probe_current_linux_host();
+    if json {
+        let value = serde_json::json!({
+            "command": "host-check",
+            "kernel_release": host.kernel_release.map(|release| serde_json::json!({
+                "major": release.major,
+                "minor": release.minor,
+                "patch": release.patch
+            })),
+            "kernel_release_supported": host.kernel_release_supported,
+            "cgroup_v2_present": host.cgroup_v2_present,
+            "missing_cgroup_controllers": &host.missing_cgroup_controllers,
+            "seccomp_filter_interface_present": host.seccomp_filter_interface_present,
+            "user_namespaces_configured": host.user_namespaces_configured,
+            "probe_errors": &host.probe_errors,
+            "coarse_prerequisites_present": host.coarse_prerequisites_present(),
+            "execution_authorized": host.grants_execution_authorization(),
+            "blockers": host.blockers()
+        });
+        match serde_json::to_string_pretty(&value) {
+            Ok(output) => println!("{output}"),
+            Err(error) => {
+                eprintln!("Unable to serialize host preflight: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+
+    println!("Nexa Linux Host Preflight (read-only)");
+    println!("Kernel: {:?}", host.kernel_release);
+    println!("Kernel baseline supported: {}", host.kernel_release_supported);
+    println!("cgroup v2 visible: {}", host.cgroup_v2_present);
+    println!("Missing cgroup controllers: {:?}", host.missing_cgroup_controllers);
+    println!("seccomp filter interface visible: {}", host.seccomp_filter_interface_present);
+    println!("User namespaces configured: {}", host.user_namespaces_configured);
+    println!("Coarse prerequisites present: {}", host.coarse_prerequisites_present());
+    println!("Execution authorized: {}", host.grants_execution_authorization());
+    println!("Notes:");
+    for blocker in host.blockers() {
+        println!("  - {blocker}");
+    }
+}
+
 fn usage() {
     eprintln!("Nexa Compatibility Planner — non-executing PE assessment");
     eprintln!("Usage: nexa-plan plan [--json] <file.exe>");
+    eprintln!("       nexa-plan host-check [--json]");
     eprintln!("Execution: DISABLED — inspection and planning only");
 }
 
@@ -113,6 +167,11 @@ fn main() {
         return;
     }
 
+    if let Some(json) = parse_host_check_args(&args) {
+        print_host_check(json);
+        return;
+    }
+
     let (json, path) = match parse_args(&args) {
         Some(parsed) => parsed,
         None => {
@@ -148,7 +207,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_args, read_limited};
+    use super::{parse_args, parse_host_check_args, read_limited};
     use std::io::{self, Cursor};
 
     fn strings(args: &[&str]) -> Vec<String> {
@@ -183,6 +242,14 @@ mod tests {
         ] {
             assert_eq!(parse_args(&args), None);
         }
+    }
+
+    #[test]
+    fn parses_host_check_arguments() {
+        assert_eq!(parse_host_check_args(&strings(&["host-check"])), Some(false));
+        assert_eq!(parse_host_check_args(&strings(&["host-check", "--json"])), Some(true));
+        assert_eq!(parse_host_check_args(&strings(&["host-check", "extra"])), None);
+        assert_eq!(parse_host_check_args(&strings(&["host-check", "--json", "extra"])), None);
     }
 
     #[test]
