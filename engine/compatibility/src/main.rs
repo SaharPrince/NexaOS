@@ -1,4 +1,4 @@
-use nexa_compatibility::{plan_executable, LaunchPlan, SecurityGates};
+use nexa_compatibility::{probe_current_linux_host, plan_executable, LaunchPlan, SecurityGates};
 use std::{
     env, fs,
     io::{self, Read},
@@ -50,7 +50,23 @@ fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
             "catalogue_limitations": plan.catalogue_limitations,
             "blockers": plan.blockers,
             "execution_attempted": plan.execution_attempted,
-            "execution_enabled": false
+            "execution_enabled": false,
+            "host_preflight": {
+                "kernel_release": host.kernel_release.map(|release| serde_json::json!({
+                    "major": release.major,
+                    "minor": release.minor,
+                    "patch": release.patch
+                })),
+                "kernel_release_supported": host.kernel_release_supported,
+                "cgroup_v2_present": host.cgroup_v2_present,
+                "missing_cgroup_controllers": host.missing_cgroup_controllers,
+                "seccomp_filter_interface_present": host.seccomp_filter_interface_present,
+                "user_namespaces_configured": host.user_namespaces_configured,
+                "probe_errors": host.probe_errors,
+                "coarse_prerequisites_present": host.coarse_prerequisites_present(),
+                "execution_authorized": host.grants_execution_authorization(),
+                "blockers": host.blockers()
+            }
         });
         match serde_json::to_string_pretty(&value) {
             Ok(output) => println!("{output}"),
@@ -70,7 +86,19 @@ fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
     println!("Runtime profile: {:?}", plan.runtime_profile);
     println!("Disposition: {:?}", plan.disposition);
     println!("Execution: DISABLED (planning only)");
-    println!("Blockers:");
+    println!("Linux host preflight (informational only):");
+    println!("  Kernel: {:?}", host.kernel_release);
+    println!("  Kernel baseline supported: {}", host.kernel_release_supported);
+    println!("  cgroup v2 visible: {}", host.cgroup_v2_present);
+    println!("  Missing cgroup controllers: {:?}", host.missing_cgroup_controllers);
+    println!("  seccomp interface visible: {}", host.seccomp_filter_interface_present);
+    println!("  User namespaces configured: {}", host.user_namespaces_configured);
+    println!("  Coarse prerequisites present: {}", host.coarse_prerequisites_present());
+    println!("  Execution authorized: {}", host.grants_execution_authorization());
+    for blocker in host.blockers() {
+        println!("  - Host: {blocker}");
+    }
+    println!("Plan blockers:");
     for blocker in &plan.blockers {
         println!("  - {blocker}");
     }
