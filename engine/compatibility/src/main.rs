@@ -37,6 +37,8 @@ fn usage() {
 }
 
 fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
+    // Read-only diagnostics; this report is never launch authorization.
+    let host = probe_current_linux_host();
     if json {
         let value = serde_json::json!({
             "file": path,
