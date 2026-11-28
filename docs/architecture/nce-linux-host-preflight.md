@@ -58,3 +58,18 @@ positive coarse result does not prove that the current user can create the
 required namespaces, enforce cgroup controls, apply Landlock, or install the
 final seccomp policy. The actual enforcement adapter must perform those
 operations and abort on any mandatory failure.
+
+## Standalone diagnostic command
+
+The compatibility planner also exposes:
+
+```text
+nexa-plan host-check
+nexa-plan host-check --json
+```
+
+This command runs the same read-only preflight without requiring a PE file.
+The JSON form is intended for future desktop integration and support bundles.
+Both forms explicitly report that execution is not authorized. They do not
+create namespaces, write cgroup controls, install filters, or change host
+configuration.
