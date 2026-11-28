@@ -59,10 +59,10 @@ fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
                 })),
                 "kernel_release_supported": host.kernel_release_supported,
                 "cgroup_v2_present": host.cgroup_v2_present,
-                "missing_cgroup_controllers": host.missing_cgroup_controllers,
+                "missing_cgroup_controllers": &host.missing_cgroup_controllers,
                 "seccomp_filter_interface_present": host.seccomp_filter_interface_present,
                 "user_namespaces_configured": host.user_namespaces_configured,
-                "probe_errors": host.probe_errors,
+                "probe_errors": &host.probe_errors,
                 "coarse_prerequisites_present": host.coarse_prerequisites_present(),
                 "execution_authorized": host.grants_execution_authorization(),
                 "blockers": host.blockers()
