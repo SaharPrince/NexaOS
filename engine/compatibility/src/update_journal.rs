@@ -5,7 +5,7 @@
 //! by storage that an unprivileged application cannot rewrite. The in-memory
 //! test backend is not suitable for production or anti-rollback protection.
 
-use crate::update_transaction::{UpdatePhase, UpdateTransaction, UPDATE_TRANSACTION_SCHEMA_VERSION};
+use crate::update_transaction::{valid_slot_id, UpdatePhase, UpdateTransaction, UPDATE_TRANSACTION_SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -182,14 +182,6 @@ fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJourn
         }
     }
     Ok(())
-}
-
-fn valid_slot_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_SLOT_ID_BYTES
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-        })
 }
 
 #[cfg(test)]

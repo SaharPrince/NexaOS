@@ -42,6 +42,7 @@ pub enum UpdateEvent {
 pub enum UpdateTransitionError {
     InvalidTransition { phase: UpdatePhase, event: UpdateEvent },
     BootAttemptLimitReached,
+    InvalidSlotIdentity,
     TerminalState,
 }
 
@@ -50,6 +51,7 @@ impl fmt::Display for UpdateTransitionError {
         match self {
             Self::InvalidTransition { phase, event } => write!(f, "event {event:?} is invalid during update phase {phase:?}"),
             Self::BootAttemptLimitReached => write!(f, "candidate boot attempt limit reached"),
+            Self::InvalidSlotIdentity => write!(f, "update slot identity is invalid"),
             Self::TerminalState => write!(f, "update transaction is already in a terminal state"),
         }
     }
@@ -76,7 +78,8 @@ impl UpdateTransaction {
         candidate_slot_id: String,
     ) -> Result<Self, UpdateTransitionError> {
         if release_sequence == 0 || security_epoch == 0
-            || previous_slot_id.is_empty() || candidate_slot_id.is_empty()
+            || !valid_slot_id(&previous_slot_id)
+            || !valid_slot_id(&candidate_slot_id)
             || previous_slot_id == candidate_slot_id
         {
             return Err(UpdateTransitionError::InvalidTransition {
@@ -138,6 +141,17 @@ impl UpdateTransaction {
     pub fn candidate_is_eligible_for_default_boot(&self) -> bool {
         matches!(self.phase, UpdatePhase::HealthAccepted)
     }
+}
+
+/// Validate a slot identifier as a single bounded ASCII inventory key.
+/// This deliberately excludes separators and path syntax; adapters must still
+/// resolve the key against their trusted slot inventory.
+pub(crate) fn valid_slot_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= crate::MAX_SLOT_ID_BYTES
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+        })
 }
 
 #[cfg(test)]
@@ -211,6 +225,16 @@ mod tests {
     fn rejects_invalid_slot_identity() {
         assert!(UpdateTransaction::new(1, 1, "same".into(), "same".into()).is_err());
         assert!(UpdateTransaction::new(0, 1, "a".into(), "b".into()).is_err());
+    }
+
+    #[test]
+    fn rejects_slot_ids_that_are_paths_or_exceed_the_limit() {
+        for invalid in ["../slot", "slot/a", "/dev/sda", "slot\\\\b", "", &"x".repeat(crate::MAX_SLOT_ID_BYTES + 1)] {
+            assert_eq!(
+                UpdateTransaction::new(1, 1, "slot-a".into(), invalid.into()),
+                Err(UpdateTransitionError::InvalidSlotIdentity),
+            );
+        }
     }
 
     #[test]
