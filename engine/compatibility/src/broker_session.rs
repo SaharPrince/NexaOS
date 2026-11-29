@@ -6,7 +6,7 @@
 //! or credentials. It prevents request replay and app-identity substitution
 //! within an already authenticated session.
 
-use crate::{AppId, BrokerDecision, BrokerPolicy, BrokerRequest};
+use crate::{AppId, BrokerDecision, BrokerLaunchIdentity, BrokerPeerBinding, BrokerPeerCredentials, BrokerPeerIdentityError, BrokerPolicy, BrokerRequest};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +30,7 @@ impl std::error::Error for BrokerSessionError {}
 #[derive(Debug, Clone)]
 pub struct BrokerSession {
     bound_app: AppId,
+    peer_binding: Option<BrokerPeerBinding>,
     last_request_id: u64,
 }
 
@@ -37,7 +38,27 @@ impl BrokerSession {
     /// The bound app must come from a trusted launch record after transport
     /// authentication. Never bind it from request JSON.
     pub fn new(bound_app: AppId) -> Self {
-        Self { bound_app, last_request_id: 0 }
+        Self { bound_app, peer_binding: None, last_request_id: 0 }
+    }
+
+    /// Build a session only after the trusted transport adapter has obtained
+    /// kernel credentials and matched them to the supervisor launch record.
+    /// The adapter must retain a stable process handle for the session lifetime.
+    pub fn from_peer_credentials(
+        credentials: BrokerPeerCredentials,
+        launch: &BrokerLaunchIdentity,
+    ) -> Result<Self, BrokerPeerIdentityError> {
+        let binding = BrokerPeerBinding::authenticate(credentials, launch)?;
+        Ok(Self {
+            bound_app: binding.app_id().clone(),
+            peer_binding: Some(binding),
+            last_request_id: 0,
+        })
+    }
+
+    /// Present only for sessions created from a validated peer binding.
+    pub fn peer_binding(&self) -> Option<&BrokerPeerBinding> {
+        self.peer_binding.as_ref()
     }
 
     pub fn bound_app(&self) -> &AppId {
@@ -225,4 +246,28 @@ mod tests {
         let mut session = BrokerSession::new(AppId::new("vendor.editor").unwrap());
         assert_eq!(session.accept(&parsed), Ok(()));
     }
+
+    #[test]
+    fn authenticated_constructor_binds_session_to_supervisor_app_identity() {
+        let credentials = BrokerPeerCredentials::from_kernel_report(4201, 1000, 1000).unwrap();
+        let launch = BrokerLaunchIdentity::from_supervisor_record(
+            AppId::new("vendor.editor").unwrap(), 4201, 1000, 1000,
+        ).unwrap();
+        let session = BrokerSession::from_peer_credentials(credentials, &launch).unwrap();
+        assert_eq!(session.bound_app().as_str(), "vendor.editor");
+        assert_eq!(session.peer_binding().unwrap().process_id(), 4201);
+    }
+
+    #[test]
+    fn authenticated_constructor_rejects_mismatched_kernel_identity() {
+        let credentials = BrokerPeerCredentials::from_kernel_report(4202, 1000, 1000).unwrap();
+        let launch = BrokerLaunchIdentity::from_supervisor_record(
+            AppId::new("vendor.editor").unwrap(), 4201, 1000, 1000,
+        ).unwrap();
+        assert_eq!(
+            BrokerSession::from_peer_credentials(credentials, &launch).unwrap_err(),
+            crate::BrokerPeerIdentityError::ProcessIdMismatch,
+        );
+    }
+
 }
