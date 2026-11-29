@@ -193,6 +193,15 @@ impl BrokerPolicy {
 }
 
 impl BrokerPolicy {
+    /// Return the exact user-approved Downloads roots in stable sorted order.
+    /// An OS adapter must resolve these roots beneath a trusted Downloads
+    /// directory descriptor; it must not concatenate them into host paths.
+    pub fn approved_download_paths<'a>(&'a self, app: &AppId) -> Vec<&'a str> {
+        self.applications.get(app).map(|grant| {
+            grant.download_paths.iter().map(String::as_str).collect()
+        }).unwrap_or_default()
+    }
+
     pub(crate) fn has_download_path_grants(&self, app: &AppId) -> bool {
         self.applications.get(app).is_some_and(|grant| !grant.download_paths.is_empty())
     }
@@ -351,6 +360,20 @@ mod tests {
     use super::*;
     fn app() -> AppId { AppId::new("publisher.product").unwrap() }
 
+
+    #[test]
+    fn approved_download_paths_are_returned_in_stable_order() {
+        let mut policy = BrokerPolicy::default();
+        let application = app();
+        policy.register_application(application.clone());
+        policy.grant_download_path(&application, "Zeta");
+        policy.grant_download_path(&application, "Alpha");
+        assert_eq!(
+            policy.approved_download_paths(&application),
+            vec!["Alpha", "Zeta"]
+        );
+        assert!(policy.approved_download_paths(&AppId::new("unknown.app").unwrap()).is_empty());
+    }
 
     #[test]
     fn downloads_require_an_explicit_directory_scope_and_separate_read_write_grants() {
