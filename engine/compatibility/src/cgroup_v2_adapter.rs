@@ -182,7 +182,15 @@ fn apply_and_verify<B: CgroupV2Backend>(
         // cgroup v2 control files expose one line terminated by a single
         // newline. Accept that kernel framing, but do not use trim(): accepting
         // arbitrary surrounding whitespace can hide malformed backend reads.
-        let observed = actual.strip_suffix('\n').unwrap_or(&actual);
+        // Require the kernel's single-line framing, not merely accept it when present.
+        // A backend that silently truncates or normalizes the read must fail closed.
+        let Some(observed) = actual.strip_suffix('\n') else {
+            return Err(CgroupSetupError::ReadbackMismatch {
+                control: setting.control.filename(),
+                expected: setting.value.clone(),
+                actual,
+            });
+        };
         if observed != setting.value || observed.contains('\n') || observed.contains('\r') {
             return Err(CgroupSetupError::ReadbackMismatch {
                 control: setting.control.filename(),
@@ -379,7 +387,7 @@ mod tests {
             }
         }
 
-        for malformed in ["536870912  \n", " 536870912\n", "536870912\n\n", "536870912\r\n"] {
+        for malformed in ["536870912", "536870912  \n", " 536870912\n", "536870912\n\n", "536870912\r\n"] {
             let mut backend = WhitespaceBackend(backend(), malformed.into());
             let result = prepare_cgroup(
                 &mut backend,
