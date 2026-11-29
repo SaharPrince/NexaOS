@@ -13,6 +13,7 @@ const MAX_HOST: usize = 253;
 pub const MAX_BROKER_POLICY_BYTES: usize = 64 * 1024;
 pub const MAX_POLICY_APPLICATIONS: usize = 2_048;
 pub const MAX_POLICY_ENDPOINTS_PER_APP: usize = 256;
+pub const MAX_DOWNLOAD_PATH_GRANTS_PER_APP: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyInputError {
@@ -82,7 +83,7 @@ pub enum BrokerOperation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenyReason {
-    UnknownApplication, CapabilityNotGranted, EndpointNotGranted,
+    UnknownApplication, CapabilityNotGranted, EndpointNotGranted, PathNotGranted,
     InvalidPath, InvalidEndpoint,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +94,7 @@ pub enum BrokerDecision { Allow(Capability), Deny(DenyReason) }
 struct AppGrant {
     capabilities: BTreeSet<Capability>,
     endpoints: BTreeSet<NetworkEndpoint>,
+    download_paths: BTreeSet<String>,
 }
 
 /// Pure policy evaluator. All permissions are explicit and independently scoped.
@@ -108,6 +110,8 @@ pub enum BrokerPolicySnapshotError {
     InvalidJson,
     TooManyApplications,
     TooManyEndpoints,
+    TooManyDownloadPathGrants,
+    InvalidDownloadPathGrant,
     InvalidApplicationId,
     InvalidEndpoint,
     EndpointWithoutNetworkCapability,
@@ -119,6 +123,8 @@ impl fmt::Display for BrokerPolicySnapshotError {
             Self::InvalidJson => write!(f, "broker policy snapshot is invalid"),
             Self::TooManyApplications => write!(f, "broker policy contains too many applications"),
             Self::TooManyEndpoints => write!(f, "broker policy contains too many endpoints"),
+            Self::TooManyDownloadPathGrants => write!(f, "broker policy contains too many download path grants"),
+            Self::InvalidDownloadPathGrant => write!(f, "broker policy contains an invalid download path grant"),
             Self::InvalidApplicationId => write!(f, "broker policy contains an invalid application identifier"),
             Self::InvalidEndpoint => write!(f, "broker policy contains an invalid network endpoint"),
             Self::EndpointWithoutNetworkCapability => write!(f, "network endpoint exists without the network capability"),
@@ -161,6 +167,12 @@ impl BrokerPolicy {
             if AppId::new(app.0.clone()).is_err() {
                 return Err(BrokerPolicySnapshotError::InvalidApplicationId);
             }
+            if grant.download_paths.len() > MAX_DOWNLOAD_PATH_GRANTS_PER_APP {
+                return Err(BrokerPolicySnapshotError::TooManyDownloadPathGrants);
+            }
+            if grant.download_paths.iter().any(|path| !valid_relative_path(path)) {
+                return Err(BrokerPolicySnapshotError::InvalidDownloadPathGrant);
+            }
             if grant.endpoints.len() > MAX_POLICY_ENDPOINTS_PER_APP {
                 return Err(BrokerPolicySnapshotError::TooManyEndpoints);
             }
@@ -183,6 +195,22 @@ impl BrokerPolicy {
     pub fn register_application(&mut self, app: AppId) {
         self.applications.entry(app).or_default();
     }
+    /// Grant one user-approved directory under the broker's Downloads root.
+    /// This does not grant read or write capability by itself.
+    pub fn grant_download_path(&mut self, app: &AppId, relative_root: impl Into<String>) -> bool {
+        let relative_root = relative_root.into();
+        if !valid_relative_path(&relative_root) { return false; }
+        let Some(grant) = self.applications.get_mut(app) else { return false };
+        if grant.download_paths.len() >= MAX_DOWNLOAD_PATH_GRANTS_PER_APP
+            && !grant.download_paths.contains(&relative_root) { return false; }
+        grant.download_paths.insert(relative_root)
+    }
+
+    pub fn revoke_download_path(&mut self, app: &AppId, relative_root: &str) -> bool {
+        self.applications.get_mut(app)
+            .is_some_and(|grant| grant.download_paths.remove(relative_root))
+    }
+
     /// Remove the application's complete grant set during uninstall or revocation.
     pub fn revoke_application(&mut self, app: &AppId) -> bool {
         self.applications.remove(app).is_some()
@@ -233,10 +261,16 @@ impl BrokerPolicy {
             }
             BrokerOperation::ReadDownloads { relative_path } => {
                 if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                if !download_path_granted(&grant.download_paths, relative_path) {
+                    return BrokerDecision::Deny(DenyReason::PathNotGranted);
+                }
                 Capability::ReadDownloads
             }
             BrokerOperation::WriteDownloads { relative_path } => {
                 if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                if !download_path_granted(&grant.download_paths, relative_path) {
+                    return BrokerDecision::Deny(DenyReason::PathNotGranted);
+                }
                 Capability::WriteDownloads
             }
             BrokerOperation::Connect { host, port } => {
@@ -266,6 +300,13 @@ impl BrokerPolicy {
 
 /// Lexical check only. The OS adapter must additionally prevent symlink and
 /// mount escapes using pre-opened directory descriptors and kernel resolution.
+fn download_path_granted(grants: &BTreeSet<String>, requested: &str) -> bool {
+    grants.iter().any(|root| {
+        requested == root
+            || requested.strip_prefix(root).is_some_and(|tail| tail.starts_with('/'))
+    })
+}
+
 pub(crate) fn valid_relative_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_PATH
@@ -298,6 +339,55 @@ mod tests {
     use super::*;
     fn app() -> AppId { AppId::new("publisher.product").unwrap() }
 
+
+    #[test]
+    fn downloads_require_an_explicit_directory_scope_and_separate_read_write_grants() {
+        let mut policy = BrokerPolicy::default();
+        let application = app();
+        policy.register_application(application.clone());
+        policy.grant_capability(&application, Capability::ReadDownloads);
+        policy.grant_capability(&application, Capability::WriteDownloads);
+        assert_eq!(
+            policy.authorize(&application, &BrokerOperation::ReadDownloads {
+                relative_path: "School/notes.pdf".into()
+            }),
+            BrokerDecision::Deny(DenyReason::PathNotGranted)
+        );
+        assert!(policy.grant_download_path(&application, "School"));
+        assert_eq!(
+            policy.authorize(&application, &BrokerOperation::ReadDownloads {
+                relative_path: "School/notes.pdf".into()
+            }),
+            BrokerDecision::Allow(Capability::ReadDownloads)
+        );
+        assert_eq!(
+            policy.authorize(&application, &BrokerOperation::WriteDownloads {
+                relative_path: "School/notes.pdf".into()
+            }),
+            BrokerDecision::Allow(Capability::WriteDownloads)
+        );
+        assert_eq!(
+            policy.authorize(&application, &BrokerOperation::ReadDownloads {
+                relative_path: "Schoolwork/notes.pdf".into()
+            }),
+            BrokerDecision::Deny(DenyReason::PathNotGranted)
+        );
+        assert!(policy.revoke_download_path(&application, "School"));
+        assert_eq!(
+            policy.authorize(&application, &BrokerOperation::ReadDownloads {
+                relative_path: "School/notes.pdf".into()
+            }),
+            BrokerDecision::Deny(DenyReason::PathNotGranted)
+        );
+    }
+
+    #[test]
+    fn download_path_grants_reject_traversal_and_unknown_applications() {
+        let mut policy = BrokerPolicy::default();
+        assert!(!policy.grant_download_path(&app(), "../outside"));
+        policy.register_application(app());
+        assert!(!policy.grant_download_path(&app(), "School/../outside"));
+    }
 
     #[test]
     fn policy_snapshot_round_trip_preserves_exact_grants() {

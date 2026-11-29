@@ -57,7 +57,7 @@ pub use broker_policy_store::{commit_broker_policy, encode_versioned_broker_poli
 pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
     NetworkEndpoint, PolicyInputError, BrokerPolicySnapshotError,
-    MAX_BROKER_POLICY_BYTES, MAX_POLICY_APPLICATIONS, MAX_POLICY_ENDPOINTS_PER_APP,
+    MAX_BROKER_POLICY_BYTES, MAX_POLICY_APPLICATIONS, MAX_POLICY_ENDPOINTS_PER_APP, MAX_DOWNLOAD_PATH_GRANTS_PER_APP,
 };
 pub use launch_environment::{build_launch_environment, LaunchEnvironmentError, LaunchEnvironmentInput, MAX_ENVIRONMENT_BYTES};
 pub use launch_coordinator::{
