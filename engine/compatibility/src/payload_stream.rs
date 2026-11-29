@@ -222,9 +222,11 @@ where
 /// A staging sink that can atomically publish verified bytes or discard them.
 ///
 /// Implementations must keep staged bytes private until commit succeeds. commit
-/// must publish atomically; discard must remove all staged bytes and leave no
-/// application-visible payload. A filesystem implementation should use a
-/// private same-filesystem temporary object and descriptor-relative operations.
+/// must publish atomically; if commit returns an error, the payload must remain
+/// unpublished so the wrapper can still discard it. discard must remove all
+/// staged bytes and leave no application-visible payload. A filesystem
+/// implementation should use a private same-filesystem temporary object and
+/// descriptor-relative operations.
 pub trait TransactionalPayloadSink: Write {
     /// Atomically publish the staged payload after verification succeeds.
     fn commit(&mut self) -> io::Result<()>;
@@ -395,6 +397,32 @@ mod tests {
         assert!(staging.committed);
         assert!(!staging.discarded);
         assert_eq!(staging.bytes, bytes);
+    }
+
+    #[test]
+    fn transactional_sink_discards_partial_bytes_after_truncation() {
+        let bytes = b"short payload";
+        let mut hasher = Sha256DigestAccumulator::new();
+        hasher.update(bytes);
+        let package = package(
+            bytes.len() as u64 + 1,
+            encode_lower_hex(&hasher.finalize()),
+        );
+        let mut source = Cursor::new(bytes);
+        let mut staging = TransactionalMemorySink::default();
+
+        assert!(matches!(
+            stream_verify_and_stage_transactional_sha256(
+                &mut source,
+                &mut staging,
+                &package,
+                1024,
+            ),
+            Err(PayloadStreamError::Truncated { .. })
+        ));
+        assert!(staging.discarded);
+        assert!(!staging.committed);
+        assert!(staging.bytes.is_empty());
     }
 
     #[test]
