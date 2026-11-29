@@ -5,7 +5,7 @@
 //! stale transactions fail rather than overwriting newer user consent.
 
 use crate::broker_policy::{
-    AppId, BrokerPolicy, BrokerPolicyChange, Capability, NetworkEndpoint,
+    AppId, BrokerPolicy, BrokerPolicyChange, BrokerPolicySnapshotError, Capability, NetworkEndpoint,
 };
 use crate::broker_policy_store::{
     commit_broker_policy, BrokerPolicyBackend, BrokerPolicyStoreError,
@@ -19,6 +19,8 @@ pub enum BrokerPolicyTransactionError {
     RevisionOverflow,
     InvalidPolicy(BrokerPolicySnapshotError),
     Persistence(BrokerPolicyStoreError),
+    ReviewRequired,
+    PreviewMismatch,
 }
 impl fmt::Display for BrokerPolicyTransactionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -27,6 +29,8 @@ impl fmt::Display for BrokerPolicyTransactionError {
             Self::RevisionOverflow => f.write_str("broker policy transaction revision overflow"),
             Self::InvalidPolicy(error) => write!(f, "broker policy transaction contains invalid grants: {error}"),
             Self::Persistence(error) => write!(f, "broker policy transaction could not commit: {error}"),
+            Self::ReviewRequired => f.write_str("broker policy transaction requires confirmation of its exact preview"),
+            Self::PreviewMismatch => f.write_str("confirmed broker policy preview does not match the current changes"),
         }
     }
 }
@@ -37,6 +41,7 @@ pub struct BrokerPolicyTransaction {
     base_revision: u64,
     base: BrokerPolicy,
     candidate: BrokerPolicy,
+    reviewed: bool,
 }
 
 impl BrokerPolicyTransaction {
@@ -50,25 +55,32 @@ impl BrokerPolicyTransaction {
             base_revision: snapshot.revision,
             base: snapshot.policy.clone(),
             candidate: snapshot.policy,
+            reviewed: false,
         })
     }
 
     pub fn register_application(&mut self, app: AppId) {
+        self.reviewed = false;
         self.candidate.register_application(app);
     }
     pub fn revoke_application(&mut self, app: &AppId) -> bool {
+        self.reviewed = false;
         self.candidate.revoke_application(app)
     }
     pub fn grant_capability(&mut self, app: &AppId, capability: Capability) -> bool {
+        self.reviewed = false;
         self.candidate.grant_capability(app, capability)
     }
     pub fn revoke_capability(&mut self, app: &AppId, capability: Capability) -> bool {
+        self.reviewed = false;
         self.candidate.revoke_capability(app, capability)
     }
     pub fn grant_network_endpoint(&mut self, app: &AppId, endpoint: NetworkEndpoint) -> bool {
+        self.reviewed = false;
         self.candidate.grant_network_endpoint(app, endpoint)
     }
     pub fn revoke_network_endpoint(&mut self, app: &AppId, endpoint: &NetworkEndpoint) -> bool {
+        self.reviewed = false;
         self.candidate.revoke_network_endpoint(app, endpoint)
     }
     pub fn grant_download_path(
@@ -76,9 +88,11 @@ impl BrokerPolicyTransaction {
         app: &AppId,
         relative_root: impl Into<String>,
     ) -> bool {
+        self.reviewed = false;
         self.candidate.grant_download_path(app, relative_root)
     }
     pub fn revoke_download_path(&mut self, app: &AppId, relative_root: &str) -> bool {
+        self.reviewed = false;
         self.candidate.revoke_download_path(app, relative_root)
     }
 
@@ -88,12 +102,29 @@ impl BrokerPolicyTransaction {
 
     pub fn candidate(&self) -> &BrokerPolicy { &self.candidate }
 
+    /// Confirm only the exact change list that the caller displayed for review.
+    /// This is a UI-flow guard, not proof of user identity or cryptographic consent.
+    pub fn confirm_preview(
+        &mut self,
+        displayed_changes: &[BrokerPolicyChange],
+    ) -> Result<(), BrokerPolicyTransactionError> {
+        if self.preview() != displayed_changes {
+            self.reviewed = false;
+            return Err(BrokerPolicyTransactionError::PreviewMismatch);
+        }
+        self.reviewed = true;
+        Ok(())
+    }
+
     /// Persist exactly base_revision + 1. The backend's atomic CAS rejects a
     /// stale transaction if another writer has already changed the policy.
     pub fn commit<B: BrokerPolicyBackend>(
         self,
         backend: &mut B,
     ) -> Result<VersionedBrokerPolicy, BrokerPolicyTransactionError> {
+        if !self.reviewed {
+            return Err(BrokerPolicyTransactionError::ReviewRequired);
+        }
         let revision = self.base_revision.checked_add(1)
             .ok_or(BrokerPolicyTransactionError::RevisionOverflow)?;
         let replacement = VersionedBrokerPolicy {
@@ -165,6 +196,8 @@ mod tests {
         let mut tx = BrokerPolicyTransaction::begin(base).unwrap();
         tx.grant_capability(&app(), Capability::ReadAppData);
         assert_eq!(tx.preview().len(), 1);
+        let displayed = tx.preview();
+        tx.confirm_preview(&displayed).unwrap();
         let saved = tx.commit(&mut backend).unwrap();
         assert_eq!(saved.revision, 2);
         assert_eq!(backend.0, Some(saved));
@@ -174,7 +207,9 @@ mod tests {
     fn stale_transaction_cannot_overwrite_a_newer_policy() {
         let base = snapshot(1);
         let mut backend = MemoryBackend(Some(snapshot(2)));
-        let tx = BrokerPolicyTransaction::begin(base).unwrap();
+        let mut tx = BrokerPolicyTransaction::begin(base).unwrap();
+        let displayed = tx.preview();
+        tx.confirm_preview(&displayed).unwrap();
         assert!(matches!(
             tx.commit(&mut backend),
             Err(BrokerPolicyTransactionError::Persistence(
@@ -182,6 +217,19 @@ mod tests {
             ))
         ));
         assert_eq!(backend.0.unwrap().revision, 2);
+    }
+
+    #[test]
+    fn commit_requires_exact_preview_confirmation() {
+        let mut tx = BrokerPolicyTransaction::begin(snapshot(1)).unwrap();
+        tx.grant_capability(&app(), Capability::ReadDownloads);
+        assert_eq!(tx.commit(&mut MemoryBackend(Some(snapshot(1)))).err(), Some(BrokerPolicyTransactionError::ReviewRequired));
+        let incorrect = Vec::new();
+        assert_eq!(tx.confirm_preview(&incorrect), Err(BrokerPolicyTransactionError::PreviewMismatch));
+        let displayed = tx.preview();
+        tx.confirm_preview(&displayed).unwrap();
+        tx.grant_capability(&app(), Capability::WriteAppData);
+        assert_eq!(tx.commit(&mut MemoryBackend(Some(snapshot(1)))).err(), Some(BrokerPolicyTransactionError::ReviewRequired));
     }
 
 }
