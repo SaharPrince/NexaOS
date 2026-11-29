@@ -177,7 +177,9 @@ mod tests {
     fn health_accepted_is_the_only_phase_that_selects_candidate_without_new_attempt() {
         let plan = plan_update_recovery(&snapshot(UpdatePhase::HealthAccepted, 1)).unwrap();
         assert_eq!(plan.boot_slot_id.as_deref(), Some("slot-b"));
-        assert!(plan.updated_snapshot.is_none());
+        let updated = plan.updated_snapshot.unwrap();
+        assert_eq!(updated.revision, 8);
+        assert_eq!(updated.transaction.unwrap().phase, UpdatePhase::HealthAccepted);
     }
 
     #[test]
@@ -185,7 +187,7 @@ mod tests {
         for phase in [UpdatePhase::Created, UpdatePhase::MetadataAuthenticated, UpdatePhase::PayloadsVerified, UpdatePhase::Staged] {
             let plan = plan_update_recovery(&snapshot(phase, 0)).unwrap();
             assert_eq!(plan.boot_slot_id.as_deref(), Some("slot-a"));
-            assert!(plan.updated_snapshot.is_none());
+            assert_eq!(plan.updated_snapshot.unwrap().revision, 8);
         }
     }
 }
