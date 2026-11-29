@@ -84,19 +84,40 @@ impl std::error::Error for AttachProcessError {}
 /// directory, reject symlinks/mount escapes, and avoid changing parent
 /// controller delegation. They must not resume a process during attachment.
 pub trait CgroupV2Backend {
+    /// Read controller availability from the trusted delegated parent cgroup,
+    /// not from a caller-selected path or an unrelated hierarchy.
     fn available_controllers(&mut self) -> Result<Vec<String>, String>;
+
+    /// Create a new group with exclusive creation. Never adopt or reconfigure
+    /// a pre-existing group. On error, the backend must guarantee that no
+    /// partially-created group remains.
     fn create_group(&mut self, identity: &CgroupIdentity) -> Result<(), String>;
+
+    /// Write one validated control through the already-open trusted group
+    /// directory; implementations must not resolve caller-built filesystem
+    /// paths or follow symlinks.
     fn write_control(&mut self, identity: &CgroupIdentity, setting: &CgroupV2Setting) -> Result<(), String>;
+
+    /// Read back the same control from the same trusted group identity after
+    /// the write, rather than reopening a path in an ambient namespace.
     fn read_control(&mut self, identity: &CgroupIdentity, filename: &'static str) -> Result<String, String>;
+
     /// Verify supervisor ownership/held state and attach the process as one
     /// serialized backend operation. The supervisor must retain exclusive
-    /// control of the child's stop/resume lifecycle across this call; checking
-    /// state in one call and attaching in another creates a resume race.
+    /// control of the child's stop/resume lifecycle across this call. A
+    /// numeric PID alone is not a stable process identity: the backend must
+    /// bind it to the supervisor-owned child handle (preferably a pidfd) and
+    /// reject PID reuse or a child that is no longer held. Checking state in
+    /// one call and attaching in another creates a resume/replacement race.
     fn attach_process_if_held(
         &mut self,
         identity: &CgroupIdentity,
         process_id: u32,
     ) -> Result<(), AttachProcessError>;
+
+    /// Remove only the empty group created by this setup transaction. Refuse
+    /// deletion if any process or child cgroup is present; never recursively
+    /// remove a group that may have been populated by another actor.
     fn remove_empty_group(&mut self, identity: &CgroupIdentity) -> Result<(), String>;
 }
 

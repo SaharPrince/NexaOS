@@ -124,3 +124,9 @@ The repository currently has declarative sandbox validation, a cgroup-v2 backend
 - cgroup v2: https://docs.kernel.org/admin-guide/cgroup-v2.html
 - seccomp filter documentation: https://docs.kernel.org/userspace-api/seccomp_filter.html
 - openat2: https://man7.org/linux/man-pages/man2/openat2.2.html
+
+## Cgroup backend identity and rollback requirements
+
+The cgroup adapter contract is intentionally stricter than a path-based helper. A production backend must read controller delegation from the trusted parent, create groups exclusively (never adopt an existing name), use pre-opened trusted directory descriptors for control writes/readbacks, and guarantee that a failed create leaves no partial group. Cleanup may remove only the empty group created by the current transaction and must refuse populated groups or nested cgroups.
+
+Process attachment must be bound to the supervisor-owned child identity, not merely a numeric PID that could be reused. The backend should retain/validate a pidfd or equivalent stable kernel process handle and perform the held-state check plus attachment as one serialized operation. The current Rust trait and fake tests specify this contract only; no production cgroup filesystem backend or pidfd integration exists.
