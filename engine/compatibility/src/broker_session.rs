@@ -61,6 +61,25 @@ impl BrokerSession {
         Ok(policy.authorize(&self.bound_app, &request.operation))
     }
 
+
+    /// Sequence and authorize a request, then append the outcome to a bounded
+    /// in-memory diagnostic log. If logging fails, the request ID remains
+    /// consumed; callers must not execute the operation without a returned
+    /// successful decision.
+    pub fn authorize_next_recorded(
+        &mut self,
+        request: &BrokerRequest,
+        policy: &BrokerPolicy,
+        log: &mut crate::BrokerDecisionLog,
+    ) -> Result<BrokerDecision, crate::BrokerRecordedAuthorizationError> {
+        self.accept(request)
+            .map_err(crate::BrokerRecordedAuthorizationError::Session)?;
+        let decision = policy.authorize(&self.bound_app, &request.operation);
+        log.record(self.bound_app.clone(), request.request_id, decision)
+            .map_err(crate::BrokerRecordedAuthorizationError::Log)?;
+        Ok(decision)
+    }
+
     /// Accept a request identity once. IDs must increase strictly; gaps are
     /// allowed so clients can recover from requests lost before transmission.
     ///

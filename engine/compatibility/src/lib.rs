@@ -13,6 +13,7 @@ mod broker_policy;
 mod dependency_hints;
 mod broker_protocol;
 mod broker_session;
+mod broker_decision_log;
 mod catalogue;
 mod launch_coordinator;
 mod launch_environment;
@@ -32,6 +33,22 @@ mod supervisor_lifecycle;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_session::{BrokerSession, BrokerSessionError};
+pub use broker_decision_log::{BrokerDecisionLog, BrokerDecisionLogError, BrokerDecisionRecord, MAX_BROKER_DECISION_LOG_CAPACITY};
+
+#[derive(Debug)]
+pub enum BrokerRecordedAuthorizationError {
+    Session(BrokerSessionError),
+    Log(BrokerDecisionLogError),
+}
+impl std::fmt::Display for BrokerRecordedAuthorizationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Session(error) => write!(f, "broker session rejected request: {error}"),
+            Self::Log(error) => write!(f, "broker decision could not be recorded: {error}"),
+        }
+    }
+}
+impl std::error::Error for BrokerRecordedAuthorizationError {}
 pub use dependency_hints::{classify_import_hints, DependencyHint};
 pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
