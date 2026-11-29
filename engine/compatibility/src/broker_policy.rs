@@ -202,6 +202,19 @@ impl BrokerPolicy {
         }).unwrap_or_default()
     }
 
+    /// Check one explicit capability without exposing the internal grant map.
+    pub fn has_capability(&self, app: &AppId, capability: Capability) -> bool {
+        self.applications.get(app)
+            .is_some_and(|grant| grant.capabilities.contains(&capability))
+    }
+
+    /// Return the exact host/port allowlist in deterministic order.
+    pub fn approved_network_endpoints(&self, app: &AppId) -> Vec<NetworkEndpoint> {
+        self.applications.get(app).map(|grant| {
+            grant.endpoints.iter().cloned().collect()
+        }).unwrap_or_default()
+    }
+
     pub(crate) fn has_download_path_grants(&self, app: &AppId) -> bool {
         self.applications.get(app).is_some_and(|grant| !grant.download_paths.is_empty())
     }
