@@ -422,6 +422,9 @@ pub struct ArchiveMemberStream<'a> {
 
 impl ArchiveMemberStream<'_> {
     pub fn record_compressed_bytes(&mut self, bytes: u64) -> Result<(), ArchiveResourceError> {
+        if self.budget.failed {
+            return Err(ArchiveResourceError::StreamAborted);
+        }
         let Some(next) = self.actual_compressed_bytes.checked_add(bytes) else {
             self.budget.failed = true;
             return Err(ArchiveResourceError::CounterOverflow);
@@ -435,6 +438,9 @@ impl ArchiveMemberStream<'_> {
     }
 
     pub fn record_uncompressed_bytes(&mut self, bytes: u64) -> Result<(), ArchiveResourceError> {
+        if self.budget.failed {
+            return Err(ArchiveResourceError::StreamAborted);
+        }
         let Some(member_next) = self.actual_uncompressed_bytes.checked_add(bytes) else {
             self.budget.failed = true;
             return Err(ArchiveResourceError::CounterOverflow);
