@@ -265,10 +265,10 @@ fn valid_spdx_expression(value: &str) -> bool {
 
 struct SpdxParser<'a> { tokens: &'a [String], position: usize }
 
-impl SpdxParser<'_> {
+impl<'a> SpdxParser<'a> {
     fn peek(&self) -> Option<&str> { self.tokens.get(self.position).map(String::as_str) }
-    fn take(&mut self) -> Option<&str> {
-        let token = self.peek()?;
+    fn take(&mut self) -> Option<&'a str> {
+        let token = self.tokens.get(self.position)?.as_str();
         self.position += 1;
         Some(token)
     }

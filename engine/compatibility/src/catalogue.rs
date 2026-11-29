@@ -484,7 +484,7 @@ mod tests {
             "fixture-host/1.0.0",
             ExecutionMode::Offline,
             None,
-        ).is_none());
+        ).unwrap().is_none());
     }
 
     #[test]

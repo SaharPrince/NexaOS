@@ -60,7 +60,7 @@ pub fn build_launch_environment(
         return Err(LaunchEnvironmentError::InvalidPrivateDirectory("overlapping HOME/TMPDIR"));
     }
 
-    let mut env = BTreeMap::new();
+    let mut env: BTreeMap<String, String> = BTreeMap::new();
     env.insert("HOME".into(), input.private_home.clone());
     env.insert("TMPDIR".into(), input.private_temp.clone());
     env.insert("TMP".into(), input.private_temp.clone());

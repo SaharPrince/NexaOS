@@ -5,6 +5,7 @@
 //! In particular, a failed running process is not considered terminal until
 //! the adapter confirms that the child has exited and been reaped.
 
+use crate::SupervisorEventLog;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

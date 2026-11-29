@@ -59,6 +59,7 @@ impl RuntimeInvocationPlan {
     ) -> Result<Self, RuntimeInvocationError> {
         let entrypoint = validate_absolute_path(entrypoint)?;
         let working_directory = validate_absolute_path(working_directory)?;
+        let executable_argument = executable.to_owned();
         let executable = validate_absolute_path(executable)?;
 
         if runtime_arguments.len() >= MAX_RUNTIME_ARGUMENTS {
@@ -68,7 +69,7 @@ impl RuntimeInvocationPlan {
         // execve accounts for each argument's terminating NUL byte. Include
         // those bytes so a vector exactly at the configured limit cannot exceed
         // the policy budget once the kernel receives it.
-        let mut total_bytes = executable.len().saturating_add(1);
+        let mut total_bytes = executable_argument.len().saturating_add(1);
         let mut arguments = Vec::with_capacity(runtime_arguments.len() + 1);
         for argument in runtime_arguments {
             if argument.as_bytes().contains(&0) {
@@ -83,7 +84,7 @@ impl RuntimeInvocationPlan {
         if total_bytes > MAX_RUNTIME_ARGUMENTS_BYTES {
             return Err(RuntimeInvocationError::ArgumentsTooLarge);
         }
-        arguments.push(executable.to_string_lossy().into_owned());
+        arguments.push(executable_argument);
 
         Ok(Self { entrypoint, working_directory, arguments })
     }
