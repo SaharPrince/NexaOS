@@ -31,6 +31,7 @@ mod sandbox_policy;
 mod sandbox_plan;
 mod resource_budget;
 mod runtime_admission;
+mod supervised_admission;
 mod cgroup_v2_plan;
 mod cgroup_v2_adapter;
 mod linux_host_preflight;
@@ -38,6 +39,7 @@ mod runtime_invocation;
 mod supervisor_lifecycle;
 mod supervisor_event_log;
 
+pub use supervised_admission::{SupervisedAdmissionController, SupervisedAdmissionError, SupervisedAdmissionEventError, SupervisedRuntimeAdmission};
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_session::{BrokerSession, BrokerSessionError};
 pub use broker_decision_log::{BrokerDecisionLog, BrokerDecisionLogError, BrokerDecisionRecord, MAX_BROKER_DECISION_LOG_CAPACITY};
