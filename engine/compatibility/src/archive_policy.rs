@@ -462,6 +462,10 @@ impl ArchiveMemberStream<'_> {
     /// Require exact agreement with both declared member sizes before the
     /// extractor may publish or retain this member in its private staging area.
     pub fn finish(mut self) -> Result<(), ArchiveResourceError> {
+        if self.budget.failed {
+            self.completed = true;
+            return Err(ArchiveResourceError::StreamAborted);
+        }
         if self.actual_compressed_bytes != self.declared_compressed_bytes
             || self.actual_uncompressed_bytes != self.declared_uncompressed_bytes
         {
