@@ -153,7 +153,7 @@ impl BrokerPolicy {
         Ok(policy)
     }
 
-    fn validate_snapshot(&self) -> Result<(), BrokerPolicySnapshotError> {
+    pub(crate) fn validate_snapshot(&self) -> Result<(), BrokerPolicySnapshotError> {
         if self.applications.len() > MAX_POLICY_APPLICATIONS {
             return Err(BrokerPolicySnapshotError::TooManyApplications);
         }
