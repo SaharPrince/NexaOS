@@ -32,7 +32,7 @@ impl std::error::Error for BrokerSessionError {}
 #[derive(Debug)]
 pub struct BrokerSession {
     bound_app: AppId,
-    peer_binding: Option<BrokerPeerBinding>,
+    peer_binding: BrokerPeerBinding,
     last_request_id: u64,
 }
 
@@ -41,7 +41,19 @@ impl BrokerSession {
     /// transport boundary. Production callers must use from_peer_credentials.
     #[cfg(test)]
     fn new(bound_app: AppId) -> Self {
-        Self { bound_app, peer_binding: None, last_request_id: 0 }
+        // Unit tests still construct a complete binding so the session type
+        // never represents an unauthenticated/unbound state.
+        let launch = BrokerLaunchIdentity::from_supervisor_record(
+            bound_app,
+            1,
+            0,
+            0,
+        )
+        .expect("test launch identity is valid");
+        let credentials = BrokerPeerCredentials::from_kernel_report(1, 0, 0)
+            .expect("test peer credentials are valid");
+        Self::from_peer_credentials(credentials, &launch)
+            .expect("test peer credentials match the launch identity")
     }
 
     /// Build a session only after the trusted transport adapter has obtained
@@ -54,14 +66,17 @@ impl BrokerSession {
         let binding = BrokerPeerBinding::authenticate(credentials, launch)?;
         Ok(Self {
             bound_app: binding.app_id().clone(),
-            peer_binding: Some(binding),
+            peer_binding: binding,
             last_request_id: 0,
         })
     }
 
-    /// Present only for sessions created from a validated peer binding.
-    pub fn peer_binding(&self) -> Option<&BrokerPeerBinding> {
-        self.peer_binding.as_ref()
+    /// The validated peer binding required by every session instance.
+    ///
+    /// This value reflects the adapter's assertion at construction time; it
+    /// does not itself prove kernel provenance or ongoing process liveness.
+    pub fn peer_binding(&self) -> &BrokerPeerBinding {
+        &self.peer_binding
     }
 
     pub fn bound_app(&self) -> &AppId {
@@ -258,7 +273,7 @@ mod tests {
         ).unwrap();
         let session = BrokerSession::from_peer_credentials(credentials, &launch).unwrap();
         assert_eq!(session.bound_app().as_str(), "vendor.editor");
-        assert_eq!(session.peer_binding().unwrap().process_id(), 4201);
+        assert_eq!(session.peer_binding().process_id(), 4201);
     }
 
     #[test]
