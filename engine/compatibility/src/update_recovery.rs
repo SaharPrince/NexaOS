@@ -58,17 +58,17 @@ pub fn plan_update_recovery(
         UpdatePhase::HealthAccepted => (
             transaction.candidate_slot_id.clone(),
             UpdateRecoveryReason::CandidateHealthAccepted,
-            true,
+            false,
         ),
         UpdatePhase::RolledBack | UpdatePhase::Failed => (
             transaction.previous_slot_id.clone(),
             UpdateRecoveryReason::PreviousSlotAfterFailure,
-            true,
+            false,
         ),
         UpdatePhase::Created | UpdatePhase::MetadataAuthenticated | UpdatePhase::PayloadsVerified | UpdatePhase::Staged => (
             transaction.previous_slot_id.clone(),
             UpdateRecoveryReason::PreviousSlotRetained,
-            true,
+            false,
         ),
     };
 
@@ -185,11 +185,24 @@ mod tests {
     }
 
     #[test]
-    fn preboot_phases_keep_previous_slot_and_advance_recovery_revision() {
+    fn preboot_phases_keep_previous_slot_without_rewriting_unchanged_journal() {
         for phase in [UpdatePhase::Created, UpdatePhase::MetadataAuthenticated, UpdatePhase::PayloadsVerified, UpdatePhase::Staged] {
             let plan = plan_update_recovery(&snapshot(phase, 0)).unwrap();
             assert_eq!(plan.boot_slot_id.as_deref(), Some("slot-a"));
-            assert_eq!(plan.updated_snapshot.unwrap().revision, 8);
+            assert!(plan.updated_snapshot.is_none());
+        }
+    }
+
+    #[test]
+    fn stable_terminal_and_health_accepted_phases_do_not_churn_journal_revisions() {
+        for (phase, attempts, expected_slot) in [
+            (UpdatePhase::HealthAccepted, 1, "slot-b"),
+            (UpdatePhase::RolledBack, crate::MAX_BOOT_ATTEMPTS, "slot-a"),
+            (UpdatePhase::Failed, 0, "slot-a"),
+        ] {
+            let plan = plan_update_recovery(&snapshot(phase, attempts)).unwrap();
+            assert_eq!(plan.boot_slot_id.as_deref(), Some(expected_slot));
+            assert!(plan.updated_snapshot.is_none());
         }
     }
     #[test]
