@@ -12,6 +12,7 @@ use std::fmt;
 mod broker_policy;
 mod dependency_hints;
 mod broker_protocol;
+mod broker_session;
 mod catalogue;
 mod launch_coordinator;
 mod launch_environment;
@@ -30,6 +31,7 @@ mod runtime_invocation;
 mod supervisor_lifecycle;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
+pub use broker_session::{BrokerSession, BrokerSessionError};
 pub use dependency_hints::{classify_import_hints, DependencyHint};
 pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
