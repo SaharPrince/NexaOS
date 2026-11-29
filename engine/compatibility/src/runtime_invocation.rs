@@ -65,7 +65,10 @@ impl RuntimeInvocationPlan {
             return Err(RuntimeInvocationError::TooManyArguments);
         }
 
-        let mut total_bytes = executable.len();
+        // execve accounts for each argument's terminating NUL byte. Include
+        // those bytes so a vector exactly at the configured limit cannot exceed
+        // the policy budget once the kernel receives it.
+        let mut total_bytes = executable.len().saturating_add(1);
         let mut arguments = Vec::with_capacity(runtime_arguments.len() + 1);
         for argument in runtime_arguments {
             if argument.as_bytes().contains(&0) {
@@ -74,7 +77,7 @@ impl RuntimeInvocationPlan {
             if argument.len() > MAX_RUNTIME_ARGUMENT_BYTES {
                 return Err(RuntimeInvocationError::ArgumentTooLong);
             }
-            total_bytes = total_bytes.saturating_add(argument.len());
+            total_bytes = total_bytes.saturating_add(argument.len()).saturating_add(1);
             arguments.push(argument.clone());
         }
         if total_bytes > MAX_RUNTIME_ARGUMENTS_BYTES {
@@ -179,6 +182,26 @@ mod tests {
         assert_eq!(
             make_plan(&vec!["bad\0argument".into()]),
             Err(RuntimeInvocationError::ArgumentContainsNul)
+        );
+    }
+
+    #[test]
+    fn argument_budget_includes_each_kernel_terminating_nul() {
+        let executable = "/home/user/Downloads/example.exe";
+        let mut args = vec!["x".repeat(MAX_RUNTIME_ARGUMENT_BYTES); 15];
+        let final_len = MAX_RUNTIME_ARGUMENTS_BYTES - executable.len() - 15 * MAX_RUNTIME_ARGUMENT_BYTES;
+        args.push("x".repeat(final_len));
+
+        // The string payload alone is exactly at the limit. The terminating
+        // NUL bytes make the actual exec argument payload exceed it.
+        assert_eq!(
+            RuntimeInvocationPlan::new(
+                "/usr/lib/nexa/runtime/wine",
+                "/var/lib/nexa/apps/example",
+                executable,
+                &args,
+            ),
+            Err(RuntimeInvocationError::ArgumentsTooLarge)
         );
     }
 
