@@ -37,6 +37,19 @@ TUF's own metadata format and verification rules govern repository authorization
 - Bound total expanded size, individual file size, entry count, path length, nesting depth, compression ratio, CPU time and temporary storage.
 - Do not invoke package hooks, shell scripts, dynamic loaders, or component code during validation.
 
+## Bounded streaming implementation boundary
+
+The compatibility crate now contains a generic bounded streaming-to-staging routine. It copies no more than the package's declared byte length, rejects early EOF and trailing bytes, feeds the exact copied bytes to a caller-supplied SHA-256 accumulator, compares the final digest, and flushes the staging sink only after a match.
+
+This is deliberately an integration boundary, not a complete cryptographic implementation:
+- the crate does not provide a SHA-256 implementation; production callers must supply one backed by a reviewed cryptographic dependency;
+- the release package expectation must come from a manifest that was authenticated as a TUF target;
+- the sink must be a newly created private staging object;
+- on any error, the caller must discard the entire staging object, because bytes may already have been written before the final digest comparison;
+- a successful digest check does not authenticate TUF metadata, validate filesystem identity, extract archives, or authorize installation.
+
+The stream buffer is fixed at 64 KiB, independent of payload size. This keeps transfer memory bounded for low-memory systems. The final installer must still perform descriptor-relative staging checks, durability operations, safe extraction, and atomic publication.
+
 ## Installed runtime immutability
 
 Runtime files must be owned by the system installer and not writable by the application identity, the broker's untrusted clients, or ordinary user sessions. The runtime tree must be mounted or otherwise enforced read-only for application execution. Per-app writable state belongs in a separate private directory.

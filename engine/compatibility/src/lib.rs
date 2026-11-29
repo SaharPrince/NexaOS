@@ -17,6 +17,7 @@ mod launch_coordinator;
 mod launch_environment;
 mod runtime_manifest;
 mod release_manifest;
+mod payload_stream;
 mod update_transaction;
 mod archive_policy;
 mod runtime_selection;
@@ -53,6 +54,7 @@ pub use supervisor_lifecycle::{SupervisorEvent, SupervisorLifecycle, SupervisorP
 pub use archive_policy::{validate_archive_member_path, ArchiveMemberKind, ArchivePathError, ArchivePathRegistry, MAX_ARCHIVE_MEMBER_PATH_BYTES, MAX_ARCHIVE_PATH_COMPONENTS};
 pub use update_transaction::{UpdateEvent, UpdatePhase, UpdateTransaction, UpdateTransitionError, MAX_BOOT_ATTEMPTS, UPDATE_TRANSACTION_SCHEMA_VERSION};
 pub use release_manifest::{parse_release_manifest_json, ReleaseArchitecture, ReleaseChannel, ReleaseManifest, ReleaseManifestError, ReleasePackage, ReleaseSignatureEnvelope, ReleasePolicy, MAX_RELEASE_MANIFEST_BYTES, RELEASE_MANIFEST_SCHEMA_VERSION};
+pub use payload_stream::{stream_verify_and_stage, PayloadStreamError, Sha256Accumulator, PAYLOAD_STREAM_BUFFER_BYTES};
 pub use runtime_manifest::{
     parse_runtime_manifest_json, RedistributionDecision, RuntimeComponent, RuntimeComponentKind,
     RuntimeManifest, RuntimeManifestError, MAX_RUNTIME_COMPONENTS, MAX_RUNTIME_MANIFEST_BYTES,
