@@ -228,7 +228,8 @@ mod tests {
 
     #[test]
     fn rejects_slot_ids_that_are_paths_or_exceed_the_limit() {
-        for invalid in ["../slot", "slot/a", "/dev/sda", "slot\\\\b", "", &"x".repeat(crate::MAX_SLOT_ID_BYTES + 1)] {
+        let too_long = "x".repeat(crate::MAX_SLOT_ID_BYTES + 1);
+        for invalid in ["../slot", "slot/a", "/dev/sda", r"slot\b", "", too_long.as_str()] {
             assert_eq!(
                 UpdateTransaction::new(1, 1, "slot-a".into(), invalid.into()),
                 Err(UpdateTransitionError::InvalidSlotIdentity),
