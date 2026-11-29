@@ -86,6 +86,21 @@ pub fn encode_versioned_broker_policy(
     Ok(encoded)
 }
 
+/// Load and validate a complete policy snapshot from the backend.
+///
+/// Backends are not trusted to return valid data merely because they implement
+/// this trait. Callers receive no policy if decoding, schema, revision, or grant
+/// validation fails; they must fail closed rather than fall back to stale grants.
+pub fn load_broker_policy<B: BrokerPolicyBackend>(
+    backend: &mut B,
+) -> Result<Option<VersionedBrokerPolicy>, BrokerPolicyStoreError> {
+    let snapshot = backend.load()?;
+    if let Some(snapshot) = snapshot.as_ref() {
+        validate(snapshot)?;
+    }
+    Ok(snapshot)
+}
+
 /// Commit exactly the next revision; concurrent writers and revision rollback
 /// are rejected before the backend's atomic compare-and-swap is attempted.
 pub fn commit_broker_policy<B: BrokerPolicyBackend>(
@@ -211,4 +226,28 @@ mod tests {
             Err(BrokerPolicyStoreError::UnsupportedSchema(2))
         );
     }
+    #[test]
+    fn load_validates_backend_snapshot_before_exposing_policy() {
+        let valid = snapshot(7);
+        let loaded = load_broker_policy(&mut MemoryBackend(Some(valid.clone()))).unwrap();
+        assert_eq!(loaded, Some(valid));
+
+        let invalid_revision = VersionedBrokerPolicy { revision: 0, ..snapshot(1) };
+        assert_eq!(
+            load_broker_policy(&mut MemoryBackend(Some(invalid_revision))),
+            Err(BrokerPolicyStoreError::InvalidRevision)
+        );
+
+        let unsupported = VersionedBrokerPolicy { schema_version: 9, ..snapshot(1) };
+        assert_eq!(
+            load_broker_policy(&mut MemoryBackend(Some(unsupported))),
+            Err(BrokerPolicyStoreError::UnsupportedSchema(9))
+        );
+    }
+
+    #[test]
+    fn missing_policy_is_distinct_from_invalid_policy() {
+        assert_eq!(load_broker_policy(&mut MemoryBackend(None)).unwrap(), None);
+    }
+
 }
