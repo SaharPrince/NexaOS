@@ -88,7 +88,7 @@ pub enum DenyReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrokerDecision { Allow(Capability), Deny(DenyReason) }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AppGrant {
     capabilities: BTreeSet<Capability>,
@@ -96,7 +96,7 @@ struct AppGrant {
 }
 
 /// Pure policy evaluator. All permissions are explicit and independently scoped.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrokerPolicy { applications: BTreeMap<AppId, AppGrant> }
 
