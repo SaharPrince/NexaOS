@@ -6,7 +6,7 @@
 //! or credentials. It prevents request replay and app-identity substitution
 //! within an already authenticated session.
 
-use crate::{AppId, BrokerRequest};
+use crate::{AppId, BrokerDecision, BrokerPolicy, BrokerRequest};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +46,19 @@ impl BrokerSession {
 
     pub fn last_request_id(&self) -> u64 {
         self.last_request_id
+    }
+
+    /// Sequence and authorize one parsed request. The request ID is
+    /// consumed before the policy decision, so denied operations cannot be
+    /// replayed. Peer authentication and transport integrity remain external
+    /// prerequisites; this method is not a substitute for them.
+    pub fn authorize_next(
+        &mut self,
+        request: &BrokerRequest,
+        policy: &BrokerPolicy,
+    ) -> Result<BrokerDecision, BrokerSessionError> {
+        self.accept(request)?;
+        Ok(policy.authorize(&self.bound_app, &request.operation))
     }
 
     /// Accept a request identity once. IDs must increase strictly; gaps are
@@ -113,6 +126,42 @@ mod tests {
             Err(BrokerSessionError::ApplicationIdentityMismatch)
         );
         assert_eq!(session.last_request_id(), 0);
+    }
+
+    #[test]
+    fn denied_operation_still_consumes_its_request_id() {
+        let app = AppId::new("vendor.editor").unwrap();
+        let mut session = BrokerSession::new(app.clone());
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app.clone());
+        let denied = request(12, "vendor.editor");
+        assert_eq!(
+            session.authorize_next(&denied, &policy),
+            Ok(crate::BrokerDecision::Deny(crate::DenyReason::CapabilityNotGranted))
+        );
+        assert_eq!(session.last_request_id(), 12);
+        assert!(matches!(
+            session.authorize_next(&denied, &policy),
+            Err(BrokerSessionError::ReplayedOrOutOfOrderRequest { .. })
+        ));
+    }
+
+    #[test]
+    fn authorized_operation_requires_an_explicit_capability_grant() {
+        let app = AppId::new("vendor.editor").unwrap();
+        let mut session = BrokerSession::new(app.clone());
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app.clone());
+        policy.grant_capability(&app, crate::Capability::ReadClipboard);
+        let request = BrokerRequest {
+            request_id: 1,
+            app_id: app,
+            operation: BrokerOperation::ReadClipboard,
+        };
+        assert_eq!(
+            session.authorize_next(&request, &policy),
+            Ok(crate::BrokerDecision::Allow(crate::Capability::ReadClipboard))
+        );
     }
 
     #[test]
