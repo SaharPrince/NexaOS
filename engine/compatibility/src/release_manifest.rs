@@ -76,6 +76,9 @@ pub enum ReleaseManifestError {
     UpdaterTooOld,
     RollbackDetected(&'static str),
     InvalidVersion(&'static str),
+    PayloadSizeMismatch { expected: u64, observed: u64 },
+    PayloadDigestMismatch,
+    InvalidObservedDigest,
 }
 
 impl fmt::Display for ReleaseManifestError {
@@ -96,6 +99,9 @@ impl fmt::Display for ReleaseManifestError {
             Self::UpdaterTooOld => write!(f, "installed updater is older than the release minimum"),
             Self::RollbackDetected(field) => write!(f, "release would roll back the trusted {field} floor"),
             Self::InvalidVersion(field) => write!(f, "invalid numeric version in {field}"),
+            Self::PayloadSizeMismatch { expected, observed } => write!(f, "payload size mismatch: expected {expected} bytes, observed {observed}"),
+            Self::PayloadDigestMismatch => write!(f, "payload SHA-256 digest does not match authenticated metadata"),
+            Self::InvalidObservedDigest => write!(f, "observed SHA-256 digest must be 64 lowercase hexadecimal characters"),
         }
     }
 }
@@ -151,6 +157,34 @@ fn numeric_version_at_least(current: &str, minimum: &str) -> Result<bool, Releas
     current.resize(width, 0);
     minimum.resize(width, 0);
     Ok(current >= minimum)
+}
+
+impl ReleasePackage {
+    /// Compare measurements produced by a trusted streaming SHA-256 reader
+    /// over the exact staged payload bytes. This method does not hash data;
+    /// callers must not pass a digest copied from the manifest or URL metadata.
+    /// A match is only one installation gate, not proof of TUF authorization.
+    pub fn validate_payload_measurements(
+        &self,
+        observed_size_bytes: u64,
+        observed_sha256: &str,
+    ) -> Result<(), ReleaseManifestError> {
+        if observed_sha256.len() != 64
+            || !observed_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(ReleaseManifestError::InvalidObservedDigest);
+        }
+        if observed_size_bytes != self.size_bytes {
+            return Err(ReleaseManifestError::PayloadSizeMismatch {
+                expected: self.size_bytes,
+                observed: observed_size_bytes,
+            });
+        }
+        if observed_sha256 != self.sha256 {
+            return Err(ReleaseManifestError::PayloadDigestMismatch);
+        }
+        Ok(())
+    }
 }
 
 impl ReleaseManifest {
@@ -383,6 +417,36 @@ mod tests {
                 signature: "A".repeat(88),
             },
         }
+    }
+
+    #[test]
+    fn payload_measurements_require_exact_size_and_digest_match() {
+        let package = &manifest().packages[0];
+        assert!(package.validate_payload_measurements(package.size_bytes, &package.sha256).is_ok());
+        assert_eq!(
+            package.validate_payload_measurements(package.size_bytes - 1, &package.sha256),
+            Err(ReleaseManifestError::PayloadSizeMismatch {
+                expected: package.size_bytes,
+                observed: package.size_bytes - 1,
+            })
+        );
+        assert_eq!(
+            package.validate_payload_measurements(package.size_bytes, &"0".repeat(64)),
+            Err(ReleaseManifestError::PayloadDigestMismatch)
+        );
+    }
+
+    #[test]
+    fn payload_measurements_reject_malformed_digest_text() {
+        let package = &manifest().packages[0];
+        assert_eq!(
+            package.validate_payload_measurements(package.size_bytes, "not-a-digest"),
+            Err(ReleaseManifestError::InvalidObservedDigest)
+        );
+        assert_eq!(
+            package.validate_payload_measurements(package.size_bytes, &"A".repeat(64)),
+            Err(ReleaseManifestError::InvalidObservedDigest)
+        );
     }
 
     #[test]
