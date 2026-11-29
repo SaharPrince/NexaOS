@@ -421,7 +421,8 @@ mod tests {
 
     #[test]
     fn payload_measurements_require_exact_size_and_digest_match() {
-        let package = &manifest().packages[0];
+        let release = manifest();
+        let package = &release.packages[0];
         assert!(package.validate_payload_measurements(package.size_bytes, &package.sha256).is_ok());
         assert_eq!(
             package.validate_payload_measurements(package.size_bytes - 1, &package.sha256),
