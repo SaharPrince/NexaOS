@@ -21,6 +21,7 @@ pub enum BrokerPolicyTransactionError {
     InvalidPolicy(BrokerPolicySnapshotError),
     Persistence(BrokerPolicyStoreError),
     ReviewRequired,
+    NoChanges,
     PreviewMismatch,
     Audit(PolicyAuditError),
 }
@@ -32,6 +33,7 @@ impl fmt::Display for BrokerPolicyTransactionError {
             Self::InvalidPolicy(error) => write!(f, "broker policy transaction contains invalid grants: {error}"),
             Self::Persistence(error) => write!(f, "broker policy transaction could not commit: {error}"),
             Self::ReviewRequired => f.write_str("broker policy transaction requires confirmation of its exact preview"),
+            Self::NoChanges => f.write_str("broker policy transaction contains no policy changes"),
             Self::PreviewMismatch => f.write_str("confirmed broker policy preview does not match the current changes"),
             Self::Audit(error) => write!(f, "broker policy audit could not record commit: {error}"),
         }
@@ -105,6 +107,8 @@ impl BrokerPolicyTransaction {
 
     pub fn candidate(&self) -> &BrokerPolicy { &self.candidate }
 
+    pub fn has_changes(&self) -> bool { !self.preview().is_empty() }
+
     /// Confirm only the exact change list that the caller displayed for review.
     /// This is a UI-flow guard, not proof of user identity or cryptographic consent.
     pub fn confirm_preview(
@@ -142,6 +146,9 @@ impl BrokerPolicyTransaction {
     ) -> Result<VersionedBrokerPolicy, BrokerPolicyTransactionError> {
         if !self.reviewed {
             return Err(BrokerPolicyTransactionError::ReviewRequired);
+        }
+        if self.preview().is_empty() {
+            return Err(BrokerPolicyTransactionError::NoChanges);
         }
         let revision = self.base_revision.checked_add(1)
             .ok_or(BrokerPolicyTransactionError::RevisionOverflow)?;
@@ -276,6 +283,33 @@ mod tests {
         tx.confirm_preview(&displayed).unwrap();
         assert!(tx.commit_with_audit(&mut backend, &mut audit).is_err());
         assert!(audit.records().is_empty());
+    }
+
+    #[test]
+    fn no_op_transaction_cannot_advance_revision_or_create_audit_entry() {
+        let base = snapshot(1);
+        let mut backend = MemoryBackend(Some(base.clone()));
+        let mut audit = PolicyAuditLog::new(4).unwrap();
+        let mut tx = BrokerPolicyTransaction::begin(base.clone()).unwrap();
+        assert!(!tx.has_changes());
+        let displayed = tx.preview();
+        tx.confirm_preview(&displayed).unwrap();
+        assert_eq!(
+            tx.commit_with_audit(&mut backend, &mut audit).err(),
+            Some(BrokerPolicyTransactionError::NoChanges)
+        );
+        assert_eq!(backend.0, Some(base));
+        assert!(audit.records().is_empty());
+    }
+
+    #[test]
+    fn idempotent_mutation_does_not_create_a_false_change() {
+        let mut base = snapshot(1);
+        let app = app();
+        base.policy.grant_capability(&app, Capability::ReadAppData);
+        let mut tx = BrokerPolicyTransaction::begin(base).unwrap();
+        assert!(!tx.grant_capability(&app, Capability::ReadAppData));
+        assert!(!tx.has_changes());
     }
 
 }

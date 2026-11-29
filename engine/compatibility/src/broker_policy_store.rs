@@ -51,6 +51,9 @@ impl From<BrokerPolicySnapshotError> for BrokerPolicyStoreError {
 
 /// The backend must atomically compare the expected revision, durably replace
 /// the complete snapshot, and restrict writes to a trusted broker identity.
+/// The implementation must also serialize concurrent writers across processes,
+/// fsync the replacement and containing directory before reporting success, and
+/// reject rollback using a protected monotonic anchor (not just the replaceable file).
 /// None means the store must still be empty. This interface alone provides no
 /// confidentiality, authenticity, anti-rollback, or filesystem enforcement.
 pub trait BrokerPolicyBackend {
