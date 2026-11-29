@@ -82,7 +82,7 @@ impl PolicyAuditLog {
     pub(crate) fn record_committed(
         &mut self, policy_revision: u64, changes: Vec<BrokerPolicyChange>,
     ) -> Result<(), PolicyAuditError> {
-        self.preflight(&changes)?;
+        self.preflight(policy_revision, &changes)?;
         while self.records.len() >= self.capacity
             || self.retained_changes.saturating_add(changes.len()) > MAX_POLICY_AUDIT_RETAINED_CHANGES
         {
@@ -112,6 +112,18 @@ mod tests {
         assert_eq!(PolicyAuditLog::new(0).err(), Some(PolicyAuditError::InvalidCapacity));
         assert_eq!(PolicyAuditLog::new(MAX_POLICY_AUDIT_RECORDS + 1).err(), Some(PolicyAuditError::InvalidCapacity));
     }
+    #[test]
+    fn committed_record_revalidates_its_revision_before_mutating_history() {
+        let mut log = PolicyAuditLog::new(4).unwrap();
+        log.record_committed(1, vec![change()]).unwrap();
+        assert_eq!(
+            log.record_committed(3, vec![change()]),
+            Err(PolicyAuditError::RevisionConflict)
+        );
+        assert_eq!(log.records().len(), 1);
+        assert_eq!(log.records()[0].policy_revision, 1);
+    }
+
     #[test]
     fn records_exact_changes_against_revision_in_sequence_order() {
         let mut log = PolicyAuditLog::new(4).unwrap();
