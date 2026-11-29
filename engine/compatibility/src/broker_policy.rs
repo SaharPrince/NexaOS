@@ -256,6 +256,14 @@ impl BrokerPolicy {
             // grants that become active if the capability is granted again.
             grant.endpoints.clear();
         }
+        if matches!(capability, Capability::ReadDownloads | Capability::WriteDownloads)
+            && !grant.capabilities.contains(&Capability::ReadDownloads)
+            && !grant.capabilities.contains(&Capability::WriteDownloads)
+        {
+            // Drop path scopes when the app no longer has either Downloads
+            // operation; regranting a capability then requires fresh consent.
+            grant.download_paths.clear();
+        }
         removed
     }
     pub fn revoke_network_endpoint(&mut self, app: &AppId, endpoint: &NetworkEndpoint) -> bool {
@@ -373,6 +381,34 @@ mod tests {
             vec!["Alpha", "Zeta"]
         );
         assert!(policy.approved_download_paths(&AppId::new("unknown.app").unwrap()).is_empty());
+    }
+
+    #[test]
+    fn revoking_last_download_capability_clears_dormant_path_scopes() {
+        let mut policy = BrokerPolicy::default();
+        let application = app();
+        policy.register_application(application.clone());
+        policy.grant_capability(&application, Capability::ReadDownloads);
+        policy.grant_capability(&application, Capability::WriteDownloads);
+        policy.grant_download_path(&application, "School");
+
+        assert!(policy.revoke_capability(&application, Capability::ReadDownloads));
+        assert_eq!(
+            policy.authorize(&application, &BrokerOperation::WriteDownloads {
+                relative_path: "School/notes.pdf".into()
+            }),
+            BrokerDecision::Allow(Capability::WriteDownloads)
+        );
+        assert!(policy.revoke_capability(&application, Capability::WriteDownloads));
+        assert!(policy.approved_download_paths(&application).is_empty());
+
+        policy.grant_capability(&application, Capability::ReadDownloads);
+        assert_eq!(
+            policy.authorize(&application, &BrokerOperation::ReadDownloads {
+                relative_path: "School/notes.pdf".into()
+            }),
+            BrokerDecision::Deny(DenyReason::PathNotGranted)
+        );
     }
 
     #[test]
