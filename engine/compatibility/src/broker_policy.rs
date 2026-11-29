@@ -5,10 +5,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use serde::{Deserialize, Serialize};
 
 const MAX_APP_ID: usize = 96;
 const MAX_PATH: usize = 1024;
 const MAX_HOST: usize = 253;
+pub const MAX_BROKER_POLICY_BYTES: usize = 64 * 1024;
+pub const MAX_POLICY_APPLICATIONS: usize = 2_048;
+pub const MAX_POLICY_ENDPOINTS_PER_APP: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyInputError {
@@ -28,7 +32,8 @@ impl fmt::Display for PolicyInputError {
 impl std::error::Error for PolicyInputError {}
 
 /// Stable opaque app identity; never a PID, user name, or filesystem path.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct AppId(String);
 impl AppId {
     pub fn new(value: impl Into<String>) -> Result<Self, PolicyInputError> {
@@ -44,13 +49,15 @@ impl AppId {
     pub fn as_str(&self) -> &str { &self.0 }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Capability {
     ReadAppData, WriteAppData, ReadDownloads, WriteDownloads,
     ReadClipboard, WriteClipboard, SendNotifications, NetworkClient,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NetworkEndpoint { host: String, port: u16 }
 impl NetworkEndpoint {
     pub fn new(host: impl Into<String>, port: u16) -> Result<Self, PolicyInputError> {
@@ -81,15 +88,96 @@ pub enum DenyReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrokerDecision { Allow(Capability), Deny(DenyReason) }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AppGrant {
     capabilities: BTreeSet<Capability>,
     endpoints: BTreeSet<NetworkEndpoint>,
 }
 
 /// Pure policy evaluator. All permissions are explicit and independently scoped.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BrokerPolicy { applications: BTreeMap<AppId, AppGrant> }
+
+
+/// Errors while encoding or loading a bounded broker permission snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrokerPolicySnapshotError {
+    TooLarge,
+    InvalidJson,
+    TooManyApplications,
+    TooManyEndpoints,
+    InvalidApplicationId,
+    InvalidEndpoint,
+    EndpointWithoutNetworkCapability,
+}
+impl fmt::Display for BrokerPolicySnapshotError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge => write!(f, "broker policy snapshot exceeds the size limit"),
+            Self::InvalidJson => write!(f, "broker policy snapshot is invalid"),
+            Self::TooManyApplications => write!(f, "broker policy contains too many applications"),
+            Self::TooManyEndpoints => write!(f, "broker policy contains too many endpoints"),
+            Self::InvalidApplicationId => write!(f, "broker policy contains an invalid application identifier"),
+            Self::InvalidEndpoint => write!(f, "broker policy contains an invalid network endpoint"),
+            Self::EndpointWithoutNetworkCapability => write!(f, "network endpoint exists without the network capability"),
+        }
+    }
+}
+impl std::error::Error for BrokerPolicySnapshotError {}
+
+impl BrokerPolicy {
+    /// Serialize the current grants as deterministic, bounded JSON.
+    ///
+    /// This is a data format only. The caller must store it using atomic,
+    /// access-controlled persistence and must not treat JSON as authenticated.
+    pub fn encode_snapshot(&self) -> Result<String, BrokerPolicySnapshotError> {
+        self.validate_snapshot()?;
+        let encoded = serde_json::to_string(self)
+            .map_err(|_| BrokerPolicySnapshotError::InvalidJson)?;
+        if encoded.len() > MAX_BROKER_POLICY_BYTES {
+            return Err(BrokerPolicySnapshotError::TooLarge);
+        }
+        Ok(encoded)
+    }
+
+    /// Parse an untrusted snapshot and revalidate all identifiers and grants.
+    pub fn parse_snapshot(input: &str) -> Result<Self, BrokerPolicySnapshotError> {
+        if input.len() > MAX_BROKER_POLICY_BYTES {
+            return Err(BrokerPolicySnapshotError::TooLarge);
+        }
+        let policy: Self = serde_json::from_str(input)
+            .map_err(|_| BrokerPolicySnapshotError::InvalidJson)?;
+        policy.validate_snapshot()?;
+        Ok(policy)
+    }
+
+    fn validate_snapshot(&self) -> Result<(), BrokerPolicySnapshotError> {
+        if self.applications.len() > MAX_POLICY_APPLICATIONS {
+            return Err(BrokerPolicySnapshotError::TooManyApplications);
+        }
+        for (app, grant) in &self.applications {
+            if AppId::new(app.0.clone()).is_err() {
+                return Err(BrokerPolicySnapshotError::InvalidApplicationId);
+            }
+            if grant.endpoints.len() > MAX_POLICY_ENDPOINTS_PER_APP {
+                return Err(BrokerPolicySnapshotError::TooManyEndpoints);
+            }
+            for endpoint in &grant.endpoints {
+                if NetworkEndpoint::new(endpoint.host.clone(), endpoint.port).is_err() {
+                    return Err(BrokerPolicySnapshotError::InvalidEndpoint);
+                }
+            }
+            if !grant.endpoints.is_empty()
+                && !grant.capabilities.contains(&Capability::NetworkClient)
+            {
+                return Err(BrokerPolicySnapshotError::EndpointWithoutNetworkCapability);
+            }
+        }
+        Ok(())
+    }
+}
 
 impl BrokerPolicy {
     pub fn register_application(&mut self, app: AppId) {
@@ -209,6 +297,58 @@ fn valid_host(host: &str) -> bool {
 mod tests {
     use super::*;
     fn app() -> AppId { AppId::new("publisher.product").unwrap() }
+
+
+    #[test]
+    fn policy_snapshot_round_trip_preserves_exact_grants() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        policy.grant_capability(&app(), Capability::ReadAppData);
+        policy.grant_network_endpoint(
+            &app(),
+            NetworkEndpoint::new("updates.example.com", 443).unwrap(),
+        );
+        let encoded = policy.encode_snapshot().unwrap();
+        let decoded = BrokerPolicy::parse_snapshot(&encoded).unwrap();
+        assert_eq!(decoded.authorize(&app(), &BrokerOperation::ReadAppData {
+            relative_path: "prefs.json".into()
+        }), BrokerDecision::Allow(Capability::ReadAppData));
+        assert_eq!(decoded.authorize(&app(), &BrokerOperation::Connect {
+            host: "updates.example.com".into(), port: 443
+        }), BrokerDecision::Allow(Capability::NetworkClient));
+        assert_eq!(decoded.authorize(&app(), &BrokerOperation::WriteAppData {
+            relative_path: "prefs.json".into()
+        }), BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+    }
+
+    #[test]
+    fn policy_snapshot_rejects_unknown_fields_and_malformed_json() {
+        assert_eq!(
+            BrokerPolicy::parse_snapshot(r#"{"applications":{},"unexpected":true}"#),
+            Err(BrokerPolicySnapshotError::InvalidJson)
+        );
+        assert_eq!(
+            BrokerPolicy::parse_snapshot("{"),
+            Err(BrokerPolicySnapshotError::InvalidJson)
+        );
+    }
+
+    #[test]
+    fn policy_snapshot_rejects_oversized_input_before_parsing() {
+        let input = " ".repeat(MAX_BROKER_POLICY_BYTES + 1);
+        assert_eq!(
+            BrokerPolicy::parse_snapshot(&input),
+            Err(BrokerPolicySnapshotError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn policy_snapshot_is_deterministic() {
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app());
+        policy.grant_capability(&app(), Capability::ReadClipboard);
+        assert_eq!(policy.encode_snapshot().unwrap(), policy.encode_snapshot().unwrap());
+    }
 
     #[test]
     fn unknown_apps_and_ungranted_capabilities_are_denied() {

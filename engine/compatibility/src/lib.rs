@@ -54,7 +54,8 @@ impl std::error::Error for BrokerRecordedAuthorizationError {}
 pub use dependency_hints::{classify_import_hints, DependencyHint};
 pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
-    NetworkEndpoint, PolicyInputError,
+    NetworkEndpoint, PolicyInputError, BrokerPolicySnapshotError,
+    MAX_BROKER_POLICY_BYTES, MAX_POLICY_APPLICATIONS, MAX_POLICY_ENDPOINTS_PER_APP,
 };
 pub use launch_environment::{build_launch_environment, LaunchEnvironmentError, LaunchEnvironmentInput, MAX_ENVIRONMENT_BYTES};
 pub use launch_coordinator::{
