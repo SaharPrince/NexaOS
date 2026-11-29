@@ -28,6 +28,7 @@ pub trait Sha256Accumulator {
 #[derive(Debug)]
 pub enum PayloadStreamError {
     InvalidExpectedDigest,
+    ExceedsConfiguredLimit { declared: u64, limit: u64 },
     Truncated { expected: u64, observed: u64 },
     TrailingBytes { expected: u64 },
     DigestMismatch,
@@ -38,6 +39,7 @@ impl fmt::Display for PayloadStreamError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidExpectedDigest => write!(formatter, "expected SHA-256 digest is not 64 lowercase hexadecimal characters"),
+            Self::ExceedsConfiguredLimit { declared, limit } => write!(formatter, "declared payload size {declared} exceeds configured limit {limit}"),
             Self::Truncated { expected, observed } => write!(formatter, "payload ended early: expected {expected} bytes, received {observed}"),
             Self::TrailingBytes { expected } => write!(formatter, "payload contains bytes beyond the authenticated length of {expected}"),
             Self::DigestMismatch => write!(formatter, "streamed payload SHA-256 does not match the authenticated release digest"),
@@ -78,6 +80,7 @@ pub fn stream_verify_and_stage<R, W, H>(
     source: &mut R,
     staging: &mut W,
     package: &ReleasePackage,
+    max_payload_bytes: u64,
     mut hasher: H,
 ) -> Result<u64, PayloadStreamError>
 where
@@ -86,6 +89,12 @@ where
     H: Sha256Accumulator,
 {
     validate_expected_digest(&package.sha256)?;
+    if package.size_bytes > max_payload_bytes {
+        return Err(PayloadStreamError::ExceedsConfiguredLimit {
+            declared: package.size_bytes,
+            limit: max_payload_bytes,
+        });
+    }
 
     let mut buffer = [0u8; PAYLOAD_STREAM_BUFFER_BYTES];
     let mut observed = 0u64;
@@ -93,7 +102,7 @@ where
     while observed < package.size_bytes {
         let remaining = package.size_bytes - observed;
         let request = remaining.min(buffer.len() as u64) as usize;
-        let count = source.read(&mut buffer[..request])?;
+        let count = read_retry(source, &mut buffer[..request])?;
         if count == 0 {
             return Err(PayloadStreamError::Truncated {
                 expected: package.size_bytes,
@@ -108,7 +117,7 @@ where
 
     // Do not silently accept a longer stream than the TUF-authorized target.
     let mut extra = [0u8; 1];
-    if source.read(&mut extra)? != 0 {
+    if read_retry(source, &mut extra)? != 0 {
         return Err(PayloadStreamError::TrailingBytes {
             expected: package.size_bytes,
         });
@@ -121,6 +130,16 @@ where
 
     staging.flush()?;
     Ok(observed)
+}
+
+
+fn read_retry<R: Read>(source: &mut R, buffer: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match source.read(buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
 }
 
 fn validate_expected_digest(value: &str) -> Result<(), PayloadStreamError> {
@@ -196,12 +215,13 @@ mod tests {
             &mut source,
             &mut staging,
             &package,
+            1024,
             TestAccumulator::default(),
         )
         .unwrap();
 
         assert_eq!(copied, bytes.len() as u64);
-        assert_eq!(staging, bytes);
+        assert_eq!(staging.as_slice(), &bytes[..]);
     }
 
     #[test]
@@ -215,6 +235,7 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
+                1024,
                 TestAccumulator::default()
             ),
             Err(PayloadStreamError::Truncated {
@@ -241,6 +262,31 @@ mod tests {
             ),
             Err(PayloadStreamError::TrailingBytes { expected: 7 })
         ));
+    }
+
+
+    #[test]
+    fn rejects_declared_size_above_configured_limit_before_reading() {
+        let bytes = b"payload";
+        let package = package(bytes.len() as u64, test_digest(bytes));
+        let mut source = Cursor::new(bytes.as_slice());
+        let mut staging = Vec::new();
+
+        assert!(matches!(
+            stream_verify_and_stage(
+                &mut source,
+                &mut staging,
+                &package,
+                3,
+                TestAccumulator::default()
+            ),
+            Err(PayloadStreamError::ExceedsConfiguredLimit {
+                declared: 7,
+                limit: 3
+            })
+        ));
+        assert!(staging.is_empty());
+        assert_eq!(source.position(), 0);
     }
 
     #[test]
