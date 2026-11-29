@@ -221,7 +221,9 @@ mod tests {
             &mut source,
             &mut staging,
             &package,
+
             1024,
+
             TestAccumulator::default(),
         )
         .unwrap();
@@ -241,7 +243,9 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
+
                 1024,
+
                 TestAccumulator::default()
             ),
             Err(PayloadStreamError::Truncated {
@@ -264,7 +268,9 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
+
                 1024,
+
                 TestAccumulator::default()
             ),
             Err(PayloadStreamError::TrailingBytes { expected: 7 })
@@ -308,13 +314,36 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-                                1024,
-TestAccumulator::default()
+
+                1024,
+
+                TestAccumulator::default()
             ),
             Err(PayloadStreamError::DigestMismatch)
         ));
         // Partial bytes can exist in the private sink; callers must discard it.
         assert_eq!(staging.as_slice(), &bytes[..]);
+    }
+
+
+    #[test]
+    fn rejects_empty_payload_before_reading() {
+        let package = package(0, "00".repeat(32));
+        let mut source = Cursor::new(b"x".as_slice());
+        let mut staging = Vec::new();
+
+        assert!(matches!(
+            stream_verify_and_stage(
+                &mut source,
+                &mut staging,
+                &package,
+                1024,
+                TestAccumulator::default()
+            ),
+            Err(PayloadStreamError::EmptyPayload)
+        ));
+        assert!(staging.is_empty());
+        assert_eq!(source.position(), 0);
     }
 
     #[test]
@@ -328,8 +357,10 @@ TestAccumulator::default()
                 &mut source,
                 &mut staging,
                 &package,
-                                1024,
-TestAccumulator::default()
+
+                1024,
+
+                TestAccumulator::default()
             ),
             Err(PayloadStreamError::InvalidExpectedDigest)
         ));
