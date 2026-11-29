@@ -39,7 +39,7 @@ TUF's own metadata format and verification rules govern repository authorization
 
 ## Bounded streaming implementation boundary
 
-The compatibility crate now contains a generic bounded streaming-to-staging routine. It copies no more than the package's declared byte length, rejects early EOF and trailing bytes, feeds the exact copied bytes to a caller-supplied SHA-256 accumulator, compares the final digest, and flushes the staging sink only after a match.
+The compatibility crate now contains a generic bounded streaming-to-staging routine. It enforces a caller-supplied local maximum before reading, copies no more than the package's declared byte length, retries interrupted reads, rejects zero-length packages, early EOF and trailing bytes, feeds the exact copied bytes to a caller-supplied SHA-256 accumulator, compares the final digest, and flushes the staging sink only after a match.
 
 This is deliberately an integration boundary, not a complete cryptographic implementation:
 - the crate does not provide a SHA-256 implementation; production callers must supply one backed by a reviewed cryptographic dependency;

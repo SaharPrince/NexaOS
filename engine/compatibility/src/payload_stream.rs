@@ -28,6 +28,7 @@ pub trait Sha256Accumulator {
 #[derive(Debug)]
 pub enum PayloadStreamError {
     InvalidExpectedDigest,
+    EmptyPayload,
     ExceedsConfiguredLimit { declared: u64, limit: u64 },
     Truncated { expected: u64, observed: u64 },
     TrailingBytes { expected: u64 },
@@ -39,6 +40,7 @@ impl fmt::Display for PayloadStreamError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidExpectedDigest => write!(formatter, "expected SHA-256 digest is not 64 lowercase hexadecimal characters"),
+            Self::EmptyPayload => write!(formatter, "zero-length payloads are not valid release packages"),
             Self::ExceedsConfiguredLimit { declared, limit } => write!(formatter, "declared payload size {declared} exceeds configured limit {limit}"),
             Self::Truncated { expected, observed } => write!(formatter, "payload ended early: expected {expected} bytes, received {observed}"),
             Self::TrailingBytes { expected } => write!(formatter, "payload contains bytes beyond the authenticated length of {expected}"),
@@ -67,8 +69,9 @@ impl From<io::Error> for PayloadStreamError {
 /// sink, calculate SHA-256 incrementally, and flush only after the digest matches.
 ///
 /// The package metadata MUST already have been authenticated through the
-/// TUF-authorized release-manifest target. The hasher MUST be backed by a reviewed
-/// SHA-256 implementation. The sink MUST be a newly created, private staging
+/// TUF-authorized release-manifest target. max_payload_bytes MUST come from
+/// trusted local product policy, not from the candidate package. The hasher MUST
+/// be backed by a reviewed SHA-256 implementation. The sink MUST be a newly created, private staging
 /// object that is not visible to applications or launch code.
 ///
 /// This function writes bytes before the final digest is known. If it returns
@@ -89,6 +92,9 @@ where
     H: Sha256Accumulator,
 {
     validate_expected_digest(&package.sha256)?;
+    if package.size_bytes == 0 {
+        return Err(PayloadStreamError::EmptyPayload);
+    }
     if package.size_bytes > max_payload_bytes {
         return Err(PayloadStreamError::ExceedsConfiguredLimit {
             declared: package.size_bytes,
