@@ -31,6 +31,7 @@ pub enum UpdateJournalError {
     InvalidRevision,
     InvalidFloor,
     InvalidSlotIdentity,
+    InvalidTransactionState,
     RollbackAttempt(&'static str),
     RevisionConflict,
     RevisionOverflow,
@@ -46,6 +47,7 @@ impl fmt::Display for UpdateJournalError {
             Self::InvalidRevision => f.write_str("update journal revision must be non-zero"),
             Self::InvalidFloor => f.write_str("trusted rollback floors must be non-zero"),
             Self::InvalidSlotIdentity => f.write_str("update journal contains an invalid slot identity"),
+            Self::InvalidTransactionState => f.write_str("update journal contains an impossible phase and boot-attempt combination"),
             Self::RollbackAttempt(field) => write!(f, "update journal attempted to decrease trusted {field}"),
             Self::RevisionConflict => f.write_str("update journal changed concurrently"),
             Self::RevisionOverflow => f.write_str("update journal revision overflow"),
@@ -148,6 +150,24 @@ fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJourn
             || transaction.boot_attempts > crate::update_transaction::MAX_BOOT_ATTEMPTS
         {
             return Err(UpdateJournalError::InvalidSlotIdentity);
+        }
+        let attempts_valid = match transaction.phase {
+            UpdatePhase::Created
+            | UpdatePhase::MetadataAuthenticated
+            | UpdatePhase::PayloadsVerified
+            | UpdatePhase::Staged => transaction.boot_attempts == 0,
+            UpdatePhase::AwaitingReboot => transaction.boot_attempts < crate::update_transaction::MAX_BOOT_ATTEMPTS,
+            UpdatePhase::BootingCandidate | UpdatePhase::HealthAccepted => {
+                transaction.boot_attempts > 0
+                    && transaction.boot_attempts <= crate::update_transaction::MAX_BOOT_ATTEMPTS
+            }
+            UpdatePhase::RolledBack => {
+                transaction.boot_attempts == crate::update_transaction::MAX_BOOT_ATTEMPTS
+            }
+            UpdatePhase::Failed => transaction.boot_attempts <= crate::update_transaction::MAX_BOOT_ATTEMPTS,
+        };
+        if !attempts_valid {
+            return Err(UpdateJournalError::InvalidTransactionState);
         }
         if transaction.release_sequence < snapshot.minimum_release_sequence
             || transaction.security_epoch < snapshot.minimum_security_epoch
@@ -279,6 +299,46 @@ mod tests {
             commit_update_journal(&mut backend, candidate),
             Err(UpdateJournalError::RollbackAttempt("transaction below trusted floor"))
         );
+    }
+
+    #[test]
+    fn rejects_impossible_phase_and_boot_attempt_combinations() {
+        let mut before_boot = snapshot(1, 10, 3);
+        before_boot.transaction.as_mut().unwrap().boot_attempts = 1;
+        let mut backend = MemoryBackend::default();
+        assert_eq!(
+            commit_update_journal(&mut backend, before_boot),
+            Err(UpdateJournalError::InvalidTransactionState)
+        );
+
+        let mut booting_without_attempt = snapshot(1, 10, 3);
+        booting_without_attempt.transaction.as_mut().unwrap().phase = UpdatePhase::BootingCandidate;
+        assert_eq!(
+            commit_update_journal(&mut backend, booting_without_attempt),
+            Err(UpdateJournalError::InvalidTransactionState)
+        );
+
+        let mut exhausted_but_pending = snapshot(1, 10, 3);
+        exhausted_but_pending.transaction.as_mut().unwrap().phase = UpdatePhase::AwaitingReboot;
+        exhausted_but_pending.transaction.as_mut().unwrap().boot_attempts = crate::update_transaction::MAX_BOOT_ATTEMPTS;
+        assert_eq!(
+            commit_update_journal(&mut backend, exhausted_but_pending),
+            Err(UpdateJournalError::InvalidTransactionState)
+        );
+    }
+
+    #[test]
+    fn accepts_valid_in_progress_and_terminal_attempt_counts() {
+        let mut backend = MemoryBackend::default();
+        let mut booting = snapshot(1, 10, 3);
+        booting.transaction.as_mut().unwrap().phase = UpdatePhase::BootingCandidate;
+        booting.transaction.as_mut().unwrap().boot_attempts = 1;
+        commit_update_journal(&mut backend, booting).unwrap();
+
+        let mut terminal = snapshot(2, 10, 3);
+        terminal.transaction.as_mut().unwrap().phase = UpdatePhase::RolledBack;
+        terminal.transaction.as_mut().unwrap().boot_attempts = crate::update_transaction::MAX_BOOT_ATTEMPTS;
+        commit_update_journal(&mut backend, terminal).unwrap();
     }
 
     #[test]
