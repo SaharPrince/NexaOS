@@ -69,9 +69,17 @@ where
 pub enum PayloadStreamError {
     InvalidExpectedDigest,
     EmptyPayload,
-    ExceedsConfiguredLimit { declared: u64, limit: u64 },
-    Truncated { expected: u64, observed: u64 },
-    TrailingBytes { expected: u64 },
+    ExceedsConfiguredLimit {
+        declared: u64,
+        limit: u64,
+    },
+    Truncated {
+        expected: u64,
+        observed: u64,
+    },
+    TrailingBytes {
+        expected: u64,
+    },
     DigestMismatch,
     Io(io::Error),
     StagingDiscardFailed {
@@ -373,26 +381,14 @@ mod tests {
     #[test]
     fn transactional_sink_commits_only_after_real_digest_verification() {
         let bytes = b"transactional release payload";
-        let package = package(
-            bytes.len() as u64,
-            "".to_string(),
-        );
-        let mut package = package;
-        package.sha256 = {
-            let mut hasher = Sha256DigestAccumulator::new();
-            hasher.update(bytes);
-            encode_lower_hex(&hasher.finalize())
-        };
+        let mut hasher = Sha256DigestAccumulator::new();
+        hasher.update(bytes);
+        let package = package(bytes.len() as u64, encode_lower_hex(&hasher.finalize()));
         let mut source = Cursor::new(bytes);
         let mut staging = TransactionalMemorySink::default();
 
         assert_eq!(
-            stream_verify_and_stage_transactional_sha256(
-                &mut source,
-                &mut staging,
-                &package,
-                1024,
-            )
+            stream_verify_and_stage_transactional_sha256(&mut source, &mut staging, &package, 1024,)
             .unwrap(),
             bytes.len() as u64
         );
@@ -409,12 +405,7 @@ mod tests {
         let mut staging = TransactionalMemorySink::default();
 
         assert!(matches!(
-            stream_verify_and_stage_transactional_sha256(
-                &mut source,
-                &mut staging,
-                &package,
-                1024,
-            ),
+            stream_verify_and_stage_transactional_sha256(&mut source, &mut staging, &package, 1024,),
             Err(PayloadStreamError::DigestMismatch)
         ));
         assert!(staging.discarded);
@@ -435,12 +426,7 @@ mod tests {
         };
 
         assert!(matches!(
-            stream_verify_and_stage_transactional_sha256(
-                &mut source,
-                &mut staging,
-                &package,
-                1024,
-            ),
+            stream_verify_and_stage_transactional_sha256(&mut source, &mut staging, &package, 1024,),
             Err(PayloadStreamError::Io(_))
         ));
         assert!(staging.discarded);
@@ -459,12 +445,7 @@ mod tests {
         };
 
         assert!(matches!(
-            stream_verify_and_stage_transactional_sha256(
-                &mut source,
-                &mut staging,
-                &package,
-                1024,
-            ),
+            stream_verify_and_stage_transactional_sha256(&mut source, &mut staging, &package, 1024,),
             Err(PayloadStreamError::StagingDiscardFailed {
                 operation,
                 ..
