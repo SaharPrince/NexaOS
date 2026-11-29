@@ -31,13 +31,9 @@ pub enum FocusPolicy { ClickToFocus, FocusFollowsPointer }
 #[serde(rename_all = "snake_case")]
 pub enum FileSortOrder { Name, Modified, Size, Type }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum FileSortDirection { Ascending, Descending }
-
-impl Default for FileSortDirection {
-    fn default() -> Self { Self::Ascending }
-}
+pub enum FileSortDirection { #[default] Ascending, Descending }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
