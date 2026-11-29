@@ -144,10 +144,13 @@ fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJourn
         if transaction.schema_version != UPDATE_TRANSACTION_SCHEMA_VERSION
             || transaction.release_sequence == 0
             || transaction.security_epoch == 0
-            || !valid_slot_id(&transaction.previous_slot_id)
+            || transaction.boot_attempts > crate::update_transaction::MAX_BOOT_ATTEMPTS
+        {
+            return Err(UpdateJournalError::InvalidTransactionState);
+        }
+        if !valid_slot_id(&transaction.previous_slot_id)
             || !valid_slot_id(&transaction.candidate_slot_id)
             || transaction.previous_slot_id == transaction.candidate_slot_id
-            || transaction.boot_attempts > crate::update_transaction::MAX_BOOT_ATTEMPTS
         {
             return Err(UpdateJournalError::InvalidSlotIdentity);
         }
@@ -223,6 +226,17 @@ mod tests {
                 "slot-b".into(),
             ).unwrap()),
         }
+    }
+
+    #[test]
+    fn distinguishes_invalid_slot_identity_from_invalid_transaction_state() {
+        let mut invalid_slot = snapshot(1, 10, 3);
+        invalid_slot.transaction.as_mut().unwrap().candidate_slot_id = "../slot".into();
+        assert_eq!(encode_update_journal_json(&invalid_slot), Err(UpdateJournalError::InvalidSlotIdentity));
+
+        let mut invalid_state = snapshot(1, 10, 3);
+        invalid_state.transaction.as_mut().unwrap().boot_attempts = crate::update_transaction::MAX_BOOT_ATTEMPTS + 1;
+        assert_eq!(encode_update_journal_json(&invalid_state), Err(UpdateJournalError::InvalidTransactionState));
     }
 
     #[test]
