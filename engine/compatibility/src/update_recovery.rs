@@ -204,6 +204,36 @@ mod tests {
             assert!(plan.updated_snapshot.is_none());
         }
     }
+    struct RejectingJournalBackend(Option<UpdateJournalSnapshot>);
+    impl crate::UpdateJournalBackend for RejectingJournalBackend {
+        fn load(&mut self) -> Result<Option<UpdateJournalSnapshot>, UpdateJournalError> {
+            Ok(self.0.clone())
+        }
+        fn compare_and_swap(
+            &mut self,
+            _expected: Option<u64>,
+            _replacement: &UpdateJournalSnapshot,
+        ) -> Result<(), UpdateJournalError> {
+            Err(UpdateJournalError::RevisionConflict)
+        }
+    }
+
+    #[test]
+    fn journal_commit_conflict_prevents_boot_slot_selection() {
+        let mut backend = RejectingJournalBackend(Some(snapshot(UpdatePhase::AwaitingReboot, 1)));
+        let mut boot = RecordingBootControl::default();
+
+        assert_eq!(
+            apply_update_recovery(&mut backend, &mut boot),
+            Err(UpdateRecoveryApplyError::Journal(UpdateJournalError::RevisionConflict))
+        );
+        assert!(boot.selected.is_none());
+        assert_eq!(
+            backend.0.as_ref().unwrap().transaction.as_ref().unwrap().phase,
+            UpdatePhase::AwaitingReboot
+        );
+    }
+
     #[test]
     fn boot_control_failure_does_not_undo_the_durable_attempt_record() {
         let mut backend = MemoryBackend(Some(snapshot(UpdatePhase::AwaitingReboot, 1)));
