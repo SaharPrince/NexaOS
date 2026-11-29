@@ -102,7 +102,7 @@ fn compiled_sandbox_plan_does_not_grant_execution_authorization() {
 
     assert_eq!(plan.app, app);
     assert_eq!(plan.network, NetworkMode::None);
-    assert!(plan.grants_execution_authorization() == false);
+    assert!(!plan.grants_execution_authorization());
 }
 
 #[test]
