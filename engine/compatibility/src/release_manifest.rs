@@ -222,9 +222,12 @@ impl ReleaseManifest {
                     let Some(count) = remaining_dependencies.get_mut(child) else {
                         return Err(ReleaseManifestError::InvalidPackage((*child).to_owned()));
                     };
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        ready.insert(child);
+                    let Some(next_count) = count.checked_sub(1) else {
+                        return Err(ReleaseManifestError::InvalidPackage((*child).to_owned()));
+                    };
+                    *count = next_count;
+                    if next_count == 0 {
+                        ready.insert(*child);
                     }
                 }
             }
