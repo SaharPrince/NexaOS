@@ -91,7 +91,7 @@ fn valid_private_directory(path: &str) -> bool {
         && path.starts_with('/')
         && path != "/"
         && !path.ends_with('/')
-        && !path.contains('\\\\')
+        && !path.contains('\\')
         && !path.contains(':')
         && !path.chars().any(char::is_control)
         && path.split('/').skip(1).all(|part| !part.is_empty() && part != "." && part != "..")
