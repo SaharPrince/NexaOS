@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn records_exact_changes_against_revision_in_sequence_order() {
-        let mut log = PolicyAuditLog::new(4).unwrap();
+        let mut log = PolicyAuditLog::with_baseline_revision(4, Some(1)).unwrap();
         log.record_committed(2, vec![change()]).unwrap();
         log.record_committed(3, Vec::new()).unwrap();
         assert_eq!(log.records()[0].sequence, 1);

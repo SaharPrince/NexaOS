@@ -88,9 +88,9 @@ pub use broker_policy_audit::{
     MAX_POLICY_AUDIT_RECORDS, MAX_POLICY_AUDIT_RETAINED_CHANGES,
 };
 pub use broker_policy_store::{
-    commit_broker_policy, encode_versioned_broker_policy, parse_versioned_broker_policy,
-    BrokerPolicyBackend, BrokerPolicyStoreError, VersionedBrokerPolicy,
-    BROKER_POLICY_SCHEMA_VERSION, MAX_VERSIONED_BROKER_POLICY_BYTES,
+    commit_broker_policy, encode_versioned_broker_policy, load_broker_policy,
+    parse_versioned_broker_policy, BrokerPolicyBackend, BrokerPolicyStoreError,
+    VersionedBrokerPolicy, BROKER_POLICY_SCHEMA_VERSION, MAX_VERSIONED_BROKER_POLICY_BYTES,
 };
 pub use broker_policy_transaction::{BrokerPolicyTransaction, BrokerPolicyTransactionError};
 pub use catalogue::{

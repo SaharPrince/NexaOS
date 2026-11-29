@@ -257,7 +257,7 @@ impl ReleaseManifest {
         if self.security_epoch < policy.minimum_security_epoch {
             return Err(ReleaseManifestError::RollbackDetected("security epoch"));
         }
-        if !numeric_version_at_least(&policy.updater_version, &self.minimum_updater_version)? {
+        if !numeric_version_at_least(policy.updater_version, &self.minimum_updater_version)? {
             return Err(ReleaseManifestError::UpdaterTooOld);
         }
         Ok(())
@@ -464,7 +464,7 @@ mod tests {
             architecture: ReleaseArchitecture::Amd64,
             release_sequence: 12,
             security_epoch: 4,
-            minimum_updater_version: "0.4.0".into(),
+            minimum_updater_version: "0.4.10".into(),
             packages: vec![
                 ReleasePackage {
                     id: "base-system".into(),

@@ -198,11 +198,11 @@ mod tests {
             Err(RuntimeInvocationError::TooManyArguments)
         );
         assert_eq!(
-            make_plan(&vec!["x".repeat(MAX_RUNTIME_ARGUMENT_BYTES + 1)]),
+            make_plan(&["x".repeat(MAX_RUNTIME_ARGUMENT_BYTES + 1)]),
             Err(RuntimeInvocationError::ArgumentTooLong)
         );
         assert_eq!(
-            make_plan(&vec!["bad\0argument".into()]),
+            make_plan(&["bad\0argument".into()]),
             Err(RuntimeInvocationError::ArgumentContainsNul)
         );
     }

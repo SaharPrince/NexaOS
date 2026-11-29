@@ -314,6 +314,7 @@ mod tests {
     fn accepted_transaction_must_be_reflected_in_trusted_floors() {
         let mut candidate = snapshot(1, 10, 3);
         candidate.transaction.as_mut().unwrap().phase = UpdatePhase::HealthAccepted;
+        candidate.transaction.as_mut().unwrap().boot_attempts = 1;
         candidate.minimum_release_sequence = 9;
         let mut backend = MemoryBackend::default();
         assert_eq!(

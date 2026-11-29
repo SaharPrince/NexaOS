@@ -150,7 +150,7 @@ mod tests {
         controller.admit(&app(), &profile(800), &broker).unwrap();
         let usage_before = controller.budget().usage();
         let result = controller.admit(&app(), &profile(1200), &broker);
-        assert!(matches!(result, Err(RuntimeAdmissionError::SandboxPlan(_))));
+        assert!(matches!(result, Err(RuntimeAdmissionError::ResourceBudget(_))));
         assert_eq!(controller.budget().usage(), usage_before);
     }
 

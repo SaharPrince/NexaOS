@@ -89,6 +89,12 @@ pub fn select_runtime_components<'a>(
         RuntimeWorkload::DesktopApplication => RuntimeComponentKind::Wine,
         RuntimeWorkload::Game => RuntimeComponentKind::Proton,
     };
+    if request.required_components.iter().any(|item| {
+        (item.kind == RuntimeComponentKind::Wine || item.kind == RuntimeComponentKind::Proton)
+            && item.kind != expected_backend
+    }) {
+        return Err(RuntimeSelectionError::WrongBackendComponent);
+    }
     if !request
         .required_components
         .iter()
@@ -108,13 +114,6 @@ pub fn select_runtime_components<'a>(
                 requirement.id.clone(),
             ));
         }
-        if (requirement.kind == RuntimeComponentKind::Wine
-            || requirement.kind == RuntimeComponentKind::Proton)
-            && requirement.kind != expected_backend
-        {
-            return Err(RuntimeSelectionError::WrongBackendComponent);
-        }
-
         let matches = manifest
             .components
             .iter()

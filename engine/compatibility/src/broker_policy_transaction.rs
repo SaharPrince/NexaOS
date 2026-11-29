@@ -143,7 +143,13 @@ impl BrokerPolicyTransaction {
         backend: &mut B,
         audit: &mut PolicyAuditLog,
     ) -> Result<VersionedBrokerPolicy, BrokerPolicyTransactionError> {
+        if !self.reviewed {
+            return Err(BrokerPolicyTransactionError::ReviewRequired);
+        }
         let changes = self.preview();
+        if changes.is_empty() {
+            return Err(BrokerPolicyTransactionError::NoChanges);
+        }
         let expected_revision = self
             .base_revision
             .checked_add(1)
@@ -272,7 +278,7 @@ mod tests {
     fn commit_requires_exact_preview_confirmation() {
         let mut tx = BrokerPolicyTransaction::begin(snapshot(1)).unwrap();
         tx.grant_capability(&app(), Capability::ReadDownloads);
-        let mut unreviewed = tx.clone();
+        let unreviewed = tx.clone();
         assert_eq!(
             unreviewed
                 .commit(&mut MemoryBackend(Some(snapshot(1))))
@@ -297,7 +303,7 @@ mod tests {
     fn reviewed_commit_is_correlated_with_policy_audit_revision() {
         let base = snapshot(1);
         let mut backend = MemoryBackend(Some(base.clone()));
-        let mut audit = PolicyAuditLog::new(4).unwrap();
+        let mut audit = PolicyAuditLog::with_baseline_revision(4, Some(1)).unwrap();
         let mut tx = BrokerPolicyTransaction::begin(base).unwrap();
         tx.grant_capability(&app(), Capability::ReadAppData);
         let displayed = tx.preview();

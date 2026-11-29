@@ -57,6 +57,10 @@ struct WireRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyOperation {}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum WireOperation {
     ReadAppData { relative_path: String },
@@ -64,9 +68,9 @@ enum WireOperation {
     ReadDownloads { relative_path: String },
     WriteDownloads { relative_path: String },
     Connect { host: String, port: u16 },
-    ReadClipboard,
-    WriteClipboard,
-    SendNotification,
+    ReadClipboard(EmptyOperation),
+    WriteClipboard(EmptyOperation),
+    SendNotification(EmptyOperation),
 }
 
 /// Parse one complete JSON frame. Stream framing and peer authentication are
@@ -114,9 +118,9 @@ pub fn parse_broker_request(input: &[u8]) -> Result<BrokerRequest, BrokerProtoco
                 port: endpoint.port(),
             }
         }
-        WireOperation::ReadClipboard => BrokerOperation::ReadClipboard,
-        WireOperation::WriteClipboard => BrokerOperation::WriteClipboard,
-        WireOperation::SendNotification => BrokerOperation::SendNotification,
+        WireOperation::ReadClipboard(_) => BrokerOperation::ReadClipboard,
+        WireOperation::WriteClipboard(_) => BrokerOperation::WriteClipboard,
+        WireOperation::SendNotification(_) => BrokerOperation::SendNotification,
     };
 
     Ok(BrokerRequest {

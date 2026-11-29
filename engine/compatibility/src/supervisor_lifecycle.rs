@@ -345,10 +345,8 @@ mod tests {
 
     #[test]
     fn process_cannot_be_marked_exited_from_preparation_or_ready() {
-        for phase_event in [(SupervisorLifecycle::new(), SupervisorEvent::ProcessExited)] {
-            let mut lifecycle = phase_event.0;
-            assert!(lifecycle.apply(phase_event.1).is_err());
-        }
+        let mut preparing = SupervisorLifecycle::new();
+        assert!(preparing.apply(SupervisorEvent::ProcessExited).is_err());
         let mut ready = reach_running();
         ready.phase = SupervisorPhase::Ready;
         assert!(ready.apply(SupervisorEvent::ProcessExited).is_err());

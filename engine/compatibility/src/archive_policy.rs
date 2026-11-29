@@ -684,15 +684,13 @@ mod resource_budget_tests {
         first.record_uncompressed_bytes(6).unwrap();
         first.finish().unwrap();
 
-        let mut second = budget.begin_member(1, 5).unwrap();
-        second.record_compressed_bytes(1).unwrap();
-        assert_eq!(
-            second.record_uncompressed_bytes(5),
+        assert!(matches!(
+            budget.begin_member(1, 5),
             Err(ArchiveResourceError::TotalSizeLimitExceeded {
                 declared: 11,
                 limit: 10
             })
-        );
+        ));
     }
 
     #[test]
@@ -761,8 +759,7 @@ mod tests {
             validate_archive_member_path(&"a".repeat(MAX_ARCHIVE_MEMBER_PATH_BYTES + 1)),
             Err(ArchivePathError::PathTooLong)
         );
-        let deep = std::iter::repeat("x")
-            .take(MAX_ARCHIVE_PATH_COMPONENTS + 1)
+        let deep = std::iter::repeat_n("x", MAX_ARCHIVE_PATH_COMPONENTS + 1)
             .collect::<Vec<_>>()
             .join("/");
         assert_eq!(
