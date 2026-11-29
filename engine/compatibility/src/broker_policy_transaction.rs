@@ -4,6 +4,7 @@
 //! persistence. Commit uses the existing backend compare-and-swap contract;
 //! stale transactions fail rather than overwriting newer user consent.
 
+use crate::broker_policy_audit::{PolicyAuditError, PolicyAuditLog};
 use crate::broker_policy::{
     AppId, BrokerPolicy, BrokerPolicyChange, BrokerPolicySnapshotError, Capability, NetworkEndpoint,
 };
@@ -21,6 +22,7 @@ pub enum BrokerPolicyTransactionError {
     Persistence(BrokerPolicyStoreError),
     ReviewRequired,
     PreviewMismatch,
+    Audit(PolicyAuditError),
 }
 impl fmt::Display for BrokerPolicyTransactionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -31,6 +33,7 @@ impl fmt::Display for BrokerPolicyTransactionError {
             Self::Persistence(error) => write!(f, "broker policy transaction could not commit: {error}"),
             Self::ReviewRequired => f.write_str("broker policy transaction requires confirmation of its exact preview"),
             Self::PreviewMismatch => f.write_str("confirmed broker policy preview does not match the current changes"),
+            Self::Audit(error) => write!(f, "broker policy audit could not record commit: {error}"),
         }
     }
 }
@@ -114,6 +117,21 @@ impl BrokerPolicyTransaction {
         }
         self.reviewed = true;
         Ok(())
+    }
+
+    /// Commit a reviewed change and correlate it with the resulting policy revision.
+    /// Audit capacity is checked before the policy CAS.
+    pub fn commit_with_audit<B: BrokerPolicyBackend>(
+        self,
+        backend: &mut B,
+        audit: &mut PolicyAuditLog,
+    ) -> Result<VersionedBrokerPolicy, BrokerPolicyTransactionError> {
+        let changes = self.preview();
+        audit.preflight(&changes).map_err(BrokerPolicyTransactionError::Audit)?;
+        let saved = self.commit(backend)?;
+        audit.record_committed(saved.revision, changes)
+            .map_err(BrokerPolicyTransactionError::Audit)?;
+        Ok(saved)
     }
 
     /// Persist exactly base_revision + 1. The backend's atomic CAS rejects a
@@ -231,6 +249,33 @@ mod tests {
         tx.confirm_preview(&displayed).unwrap();
         tx.grant_capability(&app(), Capability::WriteAppData);
         assert_eq!(tx.commit(&mut MemoryBackend(Some(snapshot(1)))).err(), Some(BrokerPolicyTransactionError::ReviewRequired));
+    }
+
+    #[test]
+    fn reviewed_commit_is_correlated_with_policy_audit_revision() {
+        let base = snapshot(1);
+        let mut backend = MemoryBackend(Some(base.clone()));
+        let mut audit = PolicyAuditLog::new(4).unwrap();
+        let mut tx = BrokerPolicyTransaction::begin(base).unwrap();
+        tx.grant_capability(&app(), Capability::ReadAppData);
+        let displayed = tx.preview();
+        tx.confirm_preview(&displayed).unwrap();
+        let saved = tx.commit_with_audit(&mut backend, &mut audit).unwrap();
+        assert_eq!(saved.revision, 2);
+        assert_eq!(audit.records().len(), 1);
+        assert_eq!(audit.records()[0].policy_revision, saved.revision);
+        assert_eq!(audit.records()[0].changes, displayed);
+    }
+    #[test]
+    fn failed_policy_commit_does_not_create_audit_record() {
+        let base = snapshot(1);
+        let mut backend = MemoryBackend(Some(snapshot(2)));
+        let mut audit = PolicyAuditLog::new(4).unwrap();
+        let mut tx = BrokerPolicyTransaction::begin(base).unwrap();
+        let displayed = tx.preview();
+        tx.confirm_preview(&displayed).unwrap();
+        assert!(tx.commit_with_audit(&mut backend, &mut audit).is_err());
+        assert!(audit.records().is_empty());
     }
 
 }

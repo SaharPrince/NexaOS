@@ -12,6 +12,7 @@ use std::fmt;
 mod broker_policy;
 mod broker_policy_store;
 mod broker_policy_transaction;
+mod broker_policy_audit;
 mod dependency_hints;
 mod broker_protocol;
 mod broker_session;
@@ -59,6 +60,7 @@ impl std::fmt::Display for BrokerRecordedAuthorizationError {
 }
 impl std::error::Error for BrokerRecordedAuthorizationError {}
 pub use dependency_hints::{classify_import_hints, DependencyHint};
+pub use broker_policy_audit::{PolicyAuditError, PolicyAuditLog, PolicyAuditRecord, MAX_POLICY_AUDIT_CHANGES_PER_RECORD, MAX_POLICY_AUDIT_RECORDS, MAX_POLICY_AUDIT_RETAINED_CHANGES};
 pub use broker_policy_transaction::{BrokerPolicyTransaction, BrokerPolicyTransactionError};
 pub use broker_policy_store::{commit_broker_policy, encode_versioned_broker_policy, parse_versioned_broker_policy, BrokerPolicyBackend, BrokerPolicyStoreError, VersionedBrokerPolicy, BROKER_POLICY_SCHEMA_VERSION, MAX_VERSIONED_BROKER_POLICY_BYTES};
 pub use broker_policy::{
