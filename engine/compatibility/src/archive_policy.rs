@@ -596,6 +596,7 @@ mod resource_budget_tests {
         let mut failed_budget = ArchiveStreamBudget::new(limits).unwrap();
         let mut failed = failed_budget.begin_member(1, 1).unwrap();
         assert_eq!(failed.record_uncompressed_bytes(2), Err(ArchiveResourceError::StreamSizeExceeded));
+        drop(failed);
         assert!(matches!(
             failed_budget.begin_member(1, 1),
             Err(ArchiveResourceError::StreamAborted)
