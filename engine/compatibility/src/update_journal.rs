@@ -149,11 +149,16 @@ fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJourn
         {
             return Err(UpdateJournalError::InvalidSlotIdentity);
         }
-        if transaction.phase == UpdatePhase::HealthAccepted
-            && (transaction.release_sequence < snapshot.minimum_release_sequence
-                || transaction.security_epoch < snapshot.minimum_security_epoch)
+        if transaction.release_sequence < snapshot.minimum_release_sequence
+            || transaction.security_epoch < snapshot.minimum_security_epoch
         {
-            return Err(UpdateJournalError::RollbackAttempt("accepted transaction"));
+            return Err(UpdateJournalError::RollbackAttempt("transaction below trusted floor"));
+        }
+        if transaction.phase == UpdatePhase::HealthAccepted
+            && (snapshot.minimum_release_sequence < transaction.release_sequence
+                || snapshot.minimum_security_epoch < transaction.security_epoch)
+        {
+            return Err(UpdateJournalError::RollbackAttempt("accepted transaction floor"));
         }
     }
     Ok(())
@@ -249,6 +254,30 @@ mod tests {
         assert_eq!(
             commit_update_journal(&mut backend, snapshot(1, 10, 3)),
             Err(UpdateJournalError::RevisionConflict)
+        );
+    }
+
+    #[test]
+    fn accepted_transaction_must_be_reflected_in_trusted_floors() {
+        let mut candidate = snapshot(1, 10, 3);
+        candidate.transaction.as_mut().unwrap().phase = UpdatePhase::HealthAccepted;
+        candidate.minimum_release_sequence = 9;
+        let mut backend = MemoryBackend::default();
+        assert_eq!(
+            commit_update_journal(&mut backend, candidate),
+            Err(UpdateJournalError::RollbackAttempt("accepted transaction floor"))
+        );
+    }
+
+    #[test]
+    fn pending_transaction_cannot_be_older_than_trusted_floors() {
+        let mut candidate = snapshot(1, 9, 2);
+        candidate.minimum_release_sequence = 10;
+        candidate.minimum_security_epoch = 3;
+        let mut backend = MemoryBackend::default();
+        assert_eq!(
+            commit_update_journal(&mut backend, candidate),
+            Err(UpdateJournalError::RollbackAttempt("transaction below trusted floor"))
         );
     }
 
