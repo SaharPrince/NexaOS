@@ -65,3 +65,10 @@ On child exit or revocation, stop accepting requests for the record, cancel in-f
 ## Exit criteria
 
 NCE-007C remains open until the transport, kernel peer authentication, supervisor launch-record binding, replay controls, point-of-use authorization, revocation, lifecycle cleanup, and adversarial tests are implemented and independently reviewed on every supported kernel baseline. Parser and policy unit tests do not close this gate.
+
+
+## Implemented pure identity-binding model (not transport authentication)
+
+The planner now has a pure BrokerPeerCredentials value, a supervisor-owned BrokerLaunchIdentity, and exact PID/UID/GID comparison producing a BrokerPeerBinding. BrokerSession::from_peer_credentials consumes that binding and derives the session app ID from the launch record. The previous direct BrokerSession::new(app_id) constructor is now test-only, so production callers cannot create a broker session by supplying an app ID alone.
+
+This narrows the API but does not establish credential provenance: only a future Linux adapter can prove that the credential tuple came directly from the kernel. It must also retain a pidfd or equivalent stable process handle and revoke the session when that process exits. Until that adapter exists, the NCE-007C gate remains open and no broker operation may be exposed to an untrusted process.

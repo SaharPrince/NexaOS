@@ -35,9 +35,10 @@ pub struct BrokerSession {
 }
 
 impl BrokerSession {
-    /// The bound app must come from a trusted launch record after transport
-    /// authentication. Never bind it from request JSON.
-    pub fn new(bound_app: AppId) -> Self {
+    /// Test-only constructor for exercising sequencing independently of the
+    /// transport boundary. Production callers must use from_peer_credentials.
+    #[cfg(test)]
+    fn new(bound_app: AppId) -> Self {
         Self { bound_app, peer_binding: None, last_request_id: 0 }
     }
 
