@@ -263,6 +263,7 @@ mod tests {
         let base = snapshot(1);
         let mut backend = MemoryBackend(Some(snapshot(2)));
         let mut tx = BrokerPolicyTransaction::begin(base).unwrap();
+        tx.grant_capability(&app(), Capability::ReadAppData);
         let displayed = tx.preview();
         tx.confirm_preview(&displayed).unwrap();
         assert!(matches!(

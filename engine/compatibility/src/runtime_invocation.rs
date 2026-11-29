@@ -60,7 +60,7 @@ impl RuntimeInvocationPlan {
         let entrypoint = validate_absolute_path(entrypoint)?;
         let working_directory = validate_absolute_path(working_directory)?;
         let executable_argument = executable.to_owned();
-        let executable = validate_absolute_path(executable)?;
+        validate_absolute_path(executable)?;
 
         if runtime_arguments.len() >= MAX_RUNTIME_ARGUMENTS {
             return Err(RuntimeInvocationError::TooManyArguments);
