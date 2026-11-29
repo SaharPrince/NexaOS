@@ -184,6 +184,40 @@ mod tests {
     }
 
     #[test]
+    fn recorded_authorization_logs_both_allow_and_deny_outcomes() {
+        let app = AppId::new("vendor.editor").unwrap();
+        let mut session = BrokerSession::new(app.clone());
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app.clone());
+        policy.grant_capability(&app, crate::Capability::ReadClipboard);
+        let mut log = crate::BrokerDecisionLog::new(8).unwrap();
+
+        let allowed = request(1, "vendor.editor");
+        assert_eq!(session.authorize_next_recorded(&allowed, &policy, &mut log),
+            Ok(crate::BrokerDecision::Allow(crate::Capability::ReadClipboard)));
+        let denied = BrokerRequest { request_id: 2, app_id: app.clone(), operation: BrokerOperation::WriteClipboard };
+        assert_eq!(session.authorize_next_recorded(&denied, &policy, &mut log),
+            Ok(crate::BrokerDecision::Deny(crate::DenyReason::CapabilityNotGranted)));
+        assert_eq!(log.records().len(), 2);
+        assert_eq!(log.records()[0].request_id, 1);
+        assert_eq!(log.records()[1].request_id, 2);
+        assert_eq!(log.records()[0].decision, crate::BrokerDecision::Allow(crate::Capability::ReadClipboard));
+        assert_eq!(log.records()[1].decision, crate::BrokerDecision::Deny(crate::DenyReason::CapabilityNotGranted));
+    }
+
+    #[test]
+    fn recorded_authorization_rejects_replay_without_creating_a_second_record() {
+        let app = AppId::new("vendor.editor").unwrap();
+        let mut session = BrokerSession::new(app.clone());
+        let policy = BrokerPolicy::default();
+        let mut log = crate::BrokerDecisionLog::new(4).unwrap();
+        let req = request(5, "vendor.editor");
+        assert!(session.authorize_next_recorded(&req, &policy, &mut log).is_ok());
+        assert!(matches!(session.authorize_next_recorded(&req, &policy, &mut log),
+            Err(crate::BrokerRecordedAuthorizationError::Session(BrokerSessionError::ReplayedOrOutOfOrderRequest { .. }))));
+        assert_eq!(log.records().len(), 1);
+    }
+    #[test]
     fn accepts_only_already_parsed_typed_requests() {
         let parsed = parse_broker_request(
             br#"{"protocol_version":1,"request_id":3,"app_id":"vendor.editor","operation":{"op":"read_clipboard"}}"#,

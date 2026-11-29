@@ -89,3 +89,22 @@ invalid relative paths, and malformed endpoints. It does not authenticate the
 request's app ID or perform I/O. Production transport requirements and the
 remaining NCE-007C gate are documented in
 `nce-broker-protocol.md`.
+
+## Bounded decision diagnostics
+
+The compatibility crate now offers an optional in-memory decision log. A
+record contains only a monotonic local sequence, stable app ID, broker request
+ID, and the typed allow/deny result. It intentionally excludes paths, clipboard
+data, notification bodies, credentials, and network payloads.
+
+The log has a caller-selected capacity bounded to 4,096 records. When full, it
+evicts the oldest record and increments an eviction counter. This makes memory
+use predictable, but means it is diagnostic telemetry rather than a durable
+or complete security audit trail. Production audit requirements still need a
+separately reviewed protected persistence adapter, explicit retention policy,
+tamper-evidence, and failure handling.
+
+The recorded authorization path consumes the request sequence before policy
+evaluation and records both allow and deny decisions. A replay is rejected
+before another record is created. If recording fails, the method returns an
+error and callers must not perform the requested operation.
