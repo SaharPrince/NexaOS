@@ -119,8 +119,8 @@ pub use linux_host_preflight::{
     MAX_PROC_VALUE_BYTES, MINIMUM_KERNEL_MAJOR, MINIMUM_KERNEL_MINOR,
 };
 pub use payload_stream::{
-    stream_verify_and_stage, stream_verify_and_stage_sha256, PayloadStreamError,
-    Sha256Accumulator, Sha256DigestAccumulator, PAYLOAD_STREAM_BUFFER_BYTES,
+    stream_verify_and_stage, stream_verify_and_stage_sha256, PayloadStreamError, Sha256Accumulator,
+    Sha256DigestAccumulator, PAYLOAD_STREAM_BUFFER_BYTES,
 };
 pub use release_manifest::{
     parse_release_manifest_json, ReleaseArchitecture, ReleaseChannel, ReleaseManifest,

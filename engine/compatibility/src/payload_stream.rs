@@ -7,8 +7,8 @@
 //! the caller must discard that staging object; it must never be promoted.
 
 use crate::release_manifest::ReleasePackage;
-use std::fmt;
 use sha2::{Digest, Sha256};
+use std::fmt;
 use std::io::{self, Read, Write};
 
 /// Fixed upper bound on memory used for streaming payload transfer.
