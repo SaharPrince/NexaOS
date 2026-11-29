@@ -27,7 +27,9 @@ impl std::error::Error for BrokerSessionError {}
 
 /// Monotonic request guard for one authenticated transport session.
 /// A new instance is required for each newly authenticated peer connection.
-#[derive(Debug, Clone)]
+/// This type is intentionally not Clone: copying the sequence counter would
+/// create two independent sessions capable of accepting the same request ID.
+#[derive(Debug)]
 pub struct BrokerSession {
     bound_app: AppId,
     peer_binding: Option<BrokerPeerBinding>,
