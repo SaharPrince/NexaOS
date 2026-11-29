@@ -98,6 +98,24 @@ struct AppGrant {
     download_paths: BTreeSet<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BrokerPolicyChangeKind {
+    ApplicationRegistered,
+    ApplicationRemoved,
+    CapabilityGranted(Capability),
+    CapabilityRevoked(Capability),
+    NetworkEndpointGranted(NetworkEndpoint),
+    NetworkEndpointRevoked(NetworkEndpoint),
+    DownloadsPathGranted(String),
+    DownloadsPathRevoked(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BrokerPolicyChange {
+    pub app: AppId,
+    pub kind: BrokerPolicyChangeKind,
+}
+
 /// Pure policy evaluator. All permissions are explicit and independently scoped.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,6 +153,72 @@ impl fmt::Display for BrokerPolicySnapshotError {
 impl std::error::Error for BrokerPolicySnapshotError {}
 
 impl BrokerPolicy {
+    /// Produce a deterministic, exact diff suitable for a consent/review UI.
+    /// The diff describes policy data only and does not apply any changes.
+    pub fn changes_to(&self, candidate: &BrokerPolicy) -> Vec<BrokerPolicyChange> {
+        let app_ids = self.applications.keys()
+            .chain(candidate.applications.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let mut changes = BTreeSet::new();
+        for app in app_ids {
+            match (self.applications.get(&app), candidate.applications.get(&app)) {
+                (None, Some(_)) => {
+                    changes.insert(BrokerPolicyChange {
+                        app,
+                        kind: BrokerPolicyChangeKind::ApplicationRegistered,
+                    });
+                }
+                (Some(_), None) => {
+                    changes.insert(BrokerPolicyChange {
+                        app,
+                        kind: BrokerPolicyChangeKind::ApplicationRemoved,
+                    });
+                }
+                (Some(before), Some(after)) => {
+                    for capability in before.capabilities.difference(&after.capabilities) {
+                        changes.insert(BrokerPolicyChange {
+                            app: app.clone(),
+                            kind: BrokerPolicyChangeKind::CapabilityRevoked(*capability),
+                        });
+                    }
+                    for capability in after.capabilities.difference(&before.capabilities) {
+                        changes.insert(BrokerPolicyChange {
+                            app: app.clone(),
+                            kind: BrokerPolicyChangeKind::CapabilityGranted(*capability),
+                        });
+                    }
+                    for endpoint in before.endpoints.difference(&after.endpoints) {
+                        changes.insert(BrokerPolicyChange {
+                            app: app.clone(),
+                            kind: BrokerPolicyChangeKind::NetworkEndpointRevoked(endpoint.clone()),
+                        });
+                    }
+                    for endpoint in after.endpoints.difference(&before.endpoints) {
+                        changes.insert(BrokerPolicyChange {
+                            app: app.clone(),
+                            kind: BrokerPolicyChangeKind::NetworkEndpointGranted(endpoint.clone()),
+                        });
+                    }
+                    for path in before.download_paths.difference(&after.download_paths) {
+                        changes.insert(BrokerPolicyChange {
+                            app: app.clone(),
+                            kind: BrokerPolicyChangeKind::DownloadsPathRevoked(path.clone()),
+                        });
+                    }
+                    for path in after.download_paths.difference(&before.download_paths) {
+                        changes.insert(BrokerPolicyChange {
+                            app: app.clone(),
+                            kind: BrokerPolicyChangeKind::DownloadsPathGranted(path.clone()),
+                        });
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        changes.into_iter().collect()
+    }
+
     /// Serialize the current grants as deterministic, bounded JSON.
     ///
     /// This is a data format only. The caller must store it using atomic,

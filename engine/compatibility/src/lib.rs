@@ -11,6 +11,7 @@ use std::fmt;
 
 mod broker_policy;
 mod broker_policy_store;
+mod broker_policy_transaction;
 mod dependency_hints;
 mod broker_protocol;
 mod broker_session;
@@ -56,10 +57,11 @@ impl std::fmt::Display for BrokerRecordedAuthorizationError {
 }
 impl std::error::Error for BrokerRecordedAuthorizationError {}
 pub use dependency_hints::{classify_import_hints, DependencyHint};
+pub use broker_policy_transaction::{BrokerPolicyTransaction, BrokerPolicyTransactionError};
 pub use broker_policy_store::{commit_broker_policy, encode_versioned_broker_policy, parse_versioned_broker_policy, BrokerPolicyBackend, BrokerPolicyStoreError, VersionedBrokerPolicy, BROKER_POLICY_SCHEMA_VERSION, MAX_VERSIONED_BROKER_POLICY_BYTES};
 pub use broker_policy::{
     AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
-    NetworkEndpoint, PolicyInputError, BrokerPolicySnapshotError,
+    NetworkEndpoint, PolicyInputError, BrokerPolicySnapshotError, BrokerPolicyChange, BrokerPolicyChangeKind,
     MAX_BROKER_POLICY_BYTES, MAX_POLICY_APPLICATIONS, MAX_POLICY_ENDPOINTS_PER_APP, MAX_DOWNLOAD_PATH_GRANTS_PER_APP,
 };
 pub use launch_environment::{build_launch_environment, LaunchEnvironmentError, LaunchEnvironmentInput, MAX_ENVIRONMENT_BYTES};
