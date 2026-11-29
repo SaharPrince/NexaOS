@@ -124,7 +124,7 @@ impl UpdateTransaction {
                     P::AwaitingReboot
                 }
             }
-            (P::Created | P::MetadataAuthenticated | P::PayloadsVerified | P::Staged, E::Abort) => P::Failed,
+            (P::Created | P::MetadataAuthenticated | P::PayloadsVerified | P::Staged | P::AwaitingReboot, E::Abort) => P::Failed,
             (phase, event) => return Err(UpdateTransitionError::InvalidTransition { phase, event }),
         };
         self.phase = next;
@@ -211,6 +211,16 @@ mod tests {
     fn rejects_invalid_slot_identity() {
         assert!(UpdateTransaction::new(1, 1, "same".into(), "same".into()).is_err());
         assert!(UpdateTransaction::new(0, 1, "a".into(), "b".into()).is_err());
+    }
+
+    #[test]
+    fn can_abort_before_candidate_boot_without_invalidating_previous_slot() {
+        let mut tx = transaction();
+        prepare_to_boot(&mut tx);
+        tx.apply(UpdateEvent::Abort).unwrap();
+        assert_eq!(tx.phase, UpdatePhase::Failed);
+        assert!(tx.previous_slot_must_remain_bootable());
+        assert!(!tx.candidate_is_eligible_for_default_boot());
     }
 
     #[test]

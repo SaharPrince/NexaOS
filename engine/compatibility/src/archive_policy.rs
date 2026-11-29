@@ -89,6 +89,9 @@ impl ArchivePathRegistry {
             return Err(ArchivePathError::UnsupportedEntryKind);
         }
 
+        if kind == ArchiveMemberKind::RegularFile && path.ends_with('/') {
+            return Err(ArchivePathError::InvalidComponent);
+        }
         let normalized = validate_archive_member_path(path)?;
         let components = normalized.split('/').collect::<Vec<_>>();
         let mut prefixes = Vec::with_capacity(components.len());
@@ -399,6 +402,16 @@ mod resource_budget_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_directory_marker_on_regular_file_entries() {
+        let mut registry = ArchivePathRegistry::default();
+        assert_eq!(
+            registry.register("usr/bin/tool/", ArchiveMemberKind::RegularFile),
+            Err(ArchivePathError::InvalidComponent)
+        );
+        assert_eq!(registry.register("usr/bin/tool/", ArchiveMemberKind::Directory), Ok(()));
+    }
 
     #[test]
     fn accepts_safe_relative_paths() {
