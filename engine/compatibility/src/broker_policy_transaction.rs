@@ -131,7 +131,9 @@ impl BrokerPolicyTransaction {
         audit: &mut PolicyAuditLog,
     ) -> Result<VersionedBrokerPolicy, BrokerPolicyTransactionError> {
         let changes = self.preview();
-        audit.preflight(&changes).map_err(BrokerPolicyTransactionError::Audit)?;
+        let expected_revision = self.base_revision.checked_add(1)
+            .ok_or(BrokerPolicyTransactionError::RevisionOverflow)?;
+        audit.preflight(expected_revision, &changes).map_err(BrokerPolicyTransactionError::Audit)?;
         let saved = self.commit(backend)?;
         audit.record_committed(saved.revision, changes)
             .map_err(BrokerPolicyTransactionError::Audit)?;
