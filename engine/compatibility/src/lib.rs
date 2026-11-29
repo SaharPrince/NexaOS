@@ -101,7 +101,7 @@ pub use supervisor_event_log::{
     SupervisorEventLog, SupervisorEventLogError, SupervisorEventRecord,
     MAX_SUPERVISOR_EVENT_LOG_CAPACITY,
 };
-pub use archive_policy::{validate_archive_member_path, ArchiveMemberKind, ArchivePathError, ArchivePathRegistry, ArchiveResourceError, ArchiveResourceLimits, ArchiveValidationState, MAX_ARCHIVE_MEMBER_PATH_BYTES, MAX_ARCHIVE_PATH_COMPONENTS};
+pub use archive_policy::{validate_archive_member_path, ArchiveMemberKind, ArchivePathError, ArchivePathRegistry, ArchiveResourceError, ArchiveResourceLimits, ArchiveValidationState, ArchiveStreamBudget, ArchiveMemberStream, MAX_ARCHIVE_MEMBER_PATH_BYTES, MAX_ARCHIVE_PATH_COMPONENTS};
 pub use update_transaction::{UpdateEvent, UpdatePhase, UpdateTransaction, UpdateTransitionError, MAX_BOOT_ATTEMPTS, UPDATE_TRANSACTION_SCHEMA_VERSION};
 pub use update_journal::{commit_update_journal, encode_update_journal_json, parse_update_journal_json, UpdateJournalBackend, UpdateJournalError, UpdateJournalSnapshot, MAX_SLOT_ID_BYTES, MAX_UPDATE_JOURNAL_BYTES, UPDATE_JOURNAL_SCHEMA_VERSION};
 pub use update_recovery::{apply_update_recovery, plan_update_recovery, UpdateBootControl, UpdateRecoveryApplyError, UpdateRecoveryPlan, UpdateRecoveryReason};

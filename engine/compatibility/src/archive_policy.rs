@@ -217,6 +217,8 @@ pub enum ArchiveResourceError {
     InvalidSizeMetadata,
     CompressionRatioExceeded,
     CounterOverflow,
+    StreamSizeExceeded,
+    StreamSizeMismatch,
     Path(ArchivePathError),
 }
 
@@ -230,6 +232,8 @@ impl fmt::Display for ArchiveResourceError {
             Self::InvalidSizeMetadata => f.write_str("archive directory or file size metadata is invalid"),
             Self::CompressionRatioExceeded => f.write_str("archive member compression ratio exceeds the configured limit"),
             Self::CounterOverflow => f.write_str("archive resource accounting overflowed"),
+            Self::StreamSizeExceeded => f.write_str("archive member stream exceeded its declared size"),
+            Self::StreamSizeMismatch => f.write_str("archive member stream did not match its declared size"),
             Self::Path(error) => write!(f, "archive path validation failed: {error}"),
         }
     }
@@ -332,6 +336,124 @@ impl ArchiveValidationState {
     }
 }
 
+/// Actual-byte accounting for one archive extraction operation.
+///
+/// The decoder adapter must report member payload bytes (excluding container
+/// headers). This guard checks observed compressed and expanded byte counts
+/// against the untrusted header declarations and a trusted aggregate limit.
+/// It does not decompress, write files, or make the staging destination safe.
+#[derive(Debug)]
+pub struct ArchiveStreamBudget {
+    limits: ArchiveResourceLimits,
+    actual_uncompressed_bytes: u64,
+}
+
+impl ArchiveStreamBudget {
+    pub fn new(limits: ArchiveResourceLimits) -> Result<Self, ArchiveResourceError> {
+        ArchiveValidationState::new(limits)?;
+        Ok(Self { limits, actual_uncompressed_bytes: 0 })
+    }
+
+    /// Begin accounting one regular-file member after its path has passed
+    /// ArchiveValidationState::register_member.
+    pub fn begin_member(
+        &mut self,
+        declared_compressed_bytes: u64,
+        declared_uncompressed_bytes: u64,
+    ) -> Result<ArchiveMemberStream<'_>, ArchiveResourceError> {
+        if declared_uncompressed_bytes > self.limits.max_single_file_bytes {
+            return Err(ArchiveResourceError::SingleFileLimitExceeded {
+                declared: declared_uncompressed_bytes,
+                limit: self.limits.max_single_file_bytes,
+            });
+        }
+        if declared_uncompressed_bytes > 0 {
+            if declared_compressed_bytes == 0 {
+                return Err(ArchiveResourceError::InvalidSizeMetadata);
+            }
+            if declared_uncompressed_bytes
+                > declared_compressed_bytes.saturating_mul(self.limits.max_compression_ratio)
+            {
+                return Err(ArchiveResourceError::CompressionRatioExceeded);
+            }
+        }
+        let projected = self.actual_uncompressed_bytes
+            .checked_add(declared_uncompressed_bytes)
+            .ok_or(ArchiveResourceError::CounterOverflow)?;
+        if projected > self.limits.max_total_uncompressed_bytes {
+            return Err(ArchiveResourceError::TotalSizeLimitExceeded {
+                declared: projected,
+                limit: self.limits.max_total_uncompressed_bytes,
+            });
+        }
+
+        Ok(ArchiveMemberStream {
+            budget: self,
+            declared_compressed_bytes,
+            declared_uncompressed_bytes,
+            actual_compressed_bytes: 0,
+            actual_uncompressed_bytes: 0,
+        })
+    }
+
+    pub fn actual_uncompressed_bytes(&self) -> u64 {
+        self.actual_uncompressed_bytes
+    }
+}
+
+/// A single member's observed stream counters. The mutable borrow ensures
+/// members are accounted sequentially and prevents concurrent budget bypass.
+#[derive(Debug)]
+pub struct ArchiveMemberStream<'a> {
+    budget: &'a mut ArchiveStreamBudget,
+    declared_compressed_bytes: u64,
+    declared_uncompressed_bytes: u64,
+    actual_compressed_bytes: u64,
+    actual_uncompressed_bytes: u64,
+}
+
+impl ArchiveMemberStream<'_> {
+    pub fn record_compressed_bytes(&mut self, bytes: u64) -> Result<(), ArchiveResourceError> {
+        let next = self.actual_compressed_bytes.checked_add(bytes)
+            .ok_or(ArchiveResourceError::CounterOverflow)?;
+        if next > self.declared_compressed_bytes {
+            return Err(ArchiveResourceError::StreamSizeExceeded);
+        }
+        self.actual_compressed_bytes = next;
+        Ok(())
+    }
+
+    pub fn record_uncompressed_bytes(&mut self, bytes: u64) -> Result<(), ArchiveResourceError> {
+        let member_next = self.actual_uncompressed_bytes.checked_add(bytes)
+            .ok_or(ArchiveResourceError::CounterOverflow)?;
+        if member_next > self.declared_uncompressed_bytes {
+            return Err(ArchiveResourceError::StreamSizeExceeded);
+        }
+        let total_next = self.budget.actual_uncompressed_bytes.checked_add(bytes)
+            .ok_or(ArchiveResourceError::CounterOverflow)?;
+        if total_next > self.budget.limits.max_total_uncompressed_bytes {
+            return Err(ArchiveResourceError::TotalSizeLimitExceeded {
+                declared: total_next,
+                limit: self.budget.limits.max_total_uncompressed_bytes,
+            });
+        }
+        self.actual_uncompressed_bytes = member_next;
+        self.budget.actual_uncompressed_bytes = total_next;
+        Ok(())
+    }
+
+    /// Require exact agreement with both declared member sizes before the
+    /// extractor may publish or retain this member in its private staging area.
+    pub fn finish(self) -> Result<(), ArchiveResourceError> {
+        if self.actual_compressed_bytes != self.declared_compressed_bytes
+            || self.actual_uncompressed_bytes != self.declared_uncompressed_bytes
+        {
+            return Err(ArchiveResourceError::StreamSizeMismatch);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod resource_budget_tests {
     use super::*;
@@ -386,6 +508,63 @@ mod resource_budget_tests {
         ));
         assert_eq!(state.entries_seen(), 1);
         assert_eq!(state.total_uncompressed_bytes(), 4);
+    }
+
+    #[test]
+    fn actual_member_stream_must_match_declared_compressed_and_expanded_sizes() {
+        let mut budget = ArchiveStreamBudget::new(ArchiveResourceLimits {
+            max_entries: 4,
+            max_single_file_bytes: 16,
+            max_total_uncompressed_bytes: 24,
+            max_compression_ratio: 8,
+        }).unwrap();
+        let mut member = budget.begin_member(4, 12).unwrap();
+        member.record_compressed_bytes(2).unwrap();
+        member.record_compressed_bytes(2).unwrap();
+        member.record_uncompressed_bytes(5).unwrap();
+        member.record_uncompressed_bytes(7).unwrap();
+        member.finish().unwrap();
+        assert_eq!(budget.actual_uncompressed_bytes(), 12);
+    }
+
+    #[test]
+    fn actual_stream_overrun_and_truncation_fail_closed() {
+        let limits = ArchiveResourceLimits {
+            max_entries: 4,
+            max_single_file_bytes: 16,
+            max_total_uncompressed_bytes: 24,
+            max_compression_ratio: 8,
+        };
+        let mut overrun_budget = ArchiveStreamBudget::new(limits).unwrap();
+        let mut overrun = overrun_budget.begin_member(2, 8).unwrap();
+        assert_eq!(overrun.record_compressed_bytes(3), Err(ArchiveResourceError::StreamSizeExceeded));
+
+        let mut short_budget = ArchiveStreamBudget::new(limits).unwrap();
+        let mut short = short_budget.begin_member(2, 8).unwrap();
+        short.record_compressed_bytes(2).unwrap();
+        short.record_uncompressed_bytes(7).unwrap();
+        assert_eq!(short.finish(), Err(ArchiveResourceError::StreamSizeMismatch));
+    }
+
+    #[test]
+    fn aggregate_actual_expansion_limit_is_enforced_across_members() {
+        let mut budget = ArchiveStreamBudget::new(ArchiveResourceLimits {
+            max_entries: 4,
+            max_single_file_bytes: 8,
+            max_total_uncompressed_bytes: 10,
+            max_compression_ratio: 8,
+        }).unwrap();
+        let mut first = budget.begin_member(2, 6).unwrap();
+        first.record_compressed_bytes(2).unwrap();
+        first.record_uncompressed_bytes(6).unwrap();
+        first.finish().unwrap();
+
+        let mut second = budget.begin_member(1, 5).unwrap();
+        second.record_compressed_bytes(1).unwrap();
+        assert_eq!(
+            second.record_uncompressed_bytes(5),
+            Err(ArchiveResourceError::TotalSizeLimitExceeded { declared: 11, limit: 10 })
+        );
     }
 
     #[test]
