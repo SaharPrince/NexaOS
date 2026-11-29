@@ -183,7 +183,7 @@ fn apply_and_verify<B: CgroupV2Backend>(
         // newline. Accept that kernel framing, but do not use trim(): accepting
         // arbitrary surrounding whitespace can hide malformed backend reads.
         let observed = actual.strip_suffix('\n').unwrap_or(&actual);
-        if observed != setting.value || observed.contains(['\n', '\r']) {
+        if observed != setting.value || observed.contains('\n') || observed.contains('\r') {
             return Err(CgroupSetupError::ReadbackMismatch {
                 control: setting.control.filename(),
                 expected: setting.value.clone(),
