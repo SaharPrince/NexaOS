@@ -5,12 +5,14 @@
 //! The production updater must persist transitions transactionally and bind
 //! every event to authenticated release metadata.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub const UPDATE_TRANSACTION_SCHEMA_VERSION: u32 = 1;
 pub const MAX_BOOT_ATTEMPTS: u8 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UpdatePhase {
     Created,
     MetadataAuthenticated,
@@ -54,7 +56,8 @@ impl fmt::Display for UpdateTransitionError {
 }
 impl std::error::Error for UpdateTransitionError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateTransaction {
     pub schema_version: u32,
     pub release_sequence: u64,

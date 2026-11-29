@@ -19,6 +19,7 @@ mod runtime_manifest;
 mod release_manifest;
 mod payload_stream;
 mod update_transaction;
+mod update_journal;
 mod archive_policy;
 mod runtime_selection;
 mod sandbox_policy;
@@ -53,6 +54,7 @@ pub use runtime_invocation::{RuntimeInvocationError, RuntimeInvocationPlan, MAX_
 pub use supervisor_lifecycle::{SupervisorEvent, SupervisorLifecycle, SupervisorPhase, SupervisorTransitionError};
 pub use archive_policy::{validate_archive_member_path, ArchiveMemberKind, ArchivePathError, ArchivePathRegistry, MAX_ARCHIVE_MEMBER_PATH_BYTES, MAX_ARCHIVE_PATH_COMPONENTS};
 pub use update_transaction::{UpdateEvent, UpdatePhase, UpdateTransaction, UpdateTransitionError, MAX_BOOT_ATTEMPTS, UPDATE_TRANSACTION_SCHEMA_VERSION};
+pub use update_journal::{commit_update_journal, encode_update_journal_json, parse_update_journal_json, UpdateJournalBackend, UpdateJournalError, UpdateJournalSnapshot, MAX_SLOT_ID_BYTES, MAX_UPDATE_JOURNAL_BYTES, UPDATE_JOURNAL_SCHEMA_VERSION};
 pub use release_manifest::{parse_release_manifest_json, ReleaseArchitecture, ReleaseChannel, ReleaseManifest, ReleaseManifestError, ReleasePackage, ReleaseSignatureEnvelope, ReleasePolicy, MAX_RELEASE_MANIFEST_BYTES, RELEASE_MANIFEST_SCHEMA_VERSION};
 pub use payload_stream::{stream_verify_and_stage, PayloadStreamError, Sha256Accumulator, PAYLOAD_STREAM_BUFFER_BYTES};
 pub use runtime_manifest::{
