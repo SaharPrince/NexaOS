@@ -420,6 +420,49 @@ mod tests {
     }
 
     #[test]
+    fn parser_rejects_duplicate_json_struct_fields() {
+        let input = r#"{
+            "schema_version":1,
+            "product":"nexaos",
+            "product":"attacker-product",
+            "channel":"stable",
+            "architecture":"amd64",
+            "release_sequence":12,
+            "security_epoch":4,
+            "minimum_updater_version":"0.4.0",
+            "packages":[{
+                "id":"runtime",
+                "version":"1.0.0",
+                "architecture":"amd64",
+                "size_bytes":1,
+                "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "dependencies":[],
+                "sbom_ref":"sbom.json",
+                "provenance_ref":"provenance.json"
+            }],
+            "signature":{"algorithm":"ed25519","key_id":"test-key","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
+        }"#;
+        assert_eq!(parse_release_manifest_json(input), Err(ReleaseManifestError::InvalidJson));
+    }
+
+    #[test]
+    fn parser_rejects_unknown_fields_in_release_and_package_objects() {
+        let mut input = serde_json::to_value(manifest()).unwrap();
+        input["unexpected"] = serde_json::json!("must not be ignored");
+        assert_eq!(
+            parse_release_manifest_json(&input.to_string()),
+            Err(ReleaseManifestError::InvalidJson)
+        );
+
+        let mut input = serde_json::to_value(manifest()).unwrap();
+        input["packages"][0]["unexpected"] = serde_json::json!(true);
+        assert_eq!(
+            parse_release_manifest_json(&input.to_string()),
+            Err(ReleaseManifestError::InvalidJson)
+        );
+    }
+
+    #[test]
     fn payload_measurements_require_exact_size_and_digest_match() {
         let release = manifest();
         let package = &release.packages[0];
