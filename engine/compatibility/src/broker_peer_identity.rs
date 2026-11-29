@@ -21,16 +21,30 @@ pub struct BrokerPeerCredentials {
 }
 
 impl BrokerPeerCredentials {
-    pub fn from_kernel_report(process_id: u32, user_id: u32, group_id: u32) -> Result<Self, BrokerPeerIdentityError> {
+    pub fn from_kernel_report(
+        process_id: u32,
+        user_id: u32,
+        group_id: u32,
+    ) -> Result<Self, BrokerPeerIdentityError> {
         if process_id == 0 {
             return Err(BrokerPeerIdentityError::InvalidProcessId);
         }
-        Ok(Self { process_id, user_id, group_id })
+        Ok(Self {
+            process_id,
+            user_id,
+            group_id,
+        })
     }
 
-    pub fn process_id(&self) -> u32 { self.process_id }
-    pub fn user_id(&self) -> u32 { self.user_id }
-    pub fn group_id(&self) -> u32 { self.group_id }
+    pub fn process_id(&self) -> u32 {
+        self.process_id
+    }
+    pub fn user_id(&self) -> u32 {
+        self.user_id
+    }
+    pub fn group_id(&self) -> u32 {
+        self.group_id
+    }
 }
 
 /// Supervisor-owned identity captured for one held child before broker access.
@@ -52,10 +66,17 @@ impl BrokerLaunchIdentity {
         if process_id == 0 {
             return Err(BrokerPeerIdentityError::InvalidProcessId);
         }
-        Ok(Self { app_id, process_id, user_id, group_id })
+        Ok(Self {
+            app_id,
+            process_id,
+            user_id,
+            group_id,
+        })
     }
 
-    pub fn app_id(&self) -> &AppId { &self.app_id }
+    pub fn app_id(&self) -> &AppId {
+        &self.app_id
+    }
 }
 
 /// Result of matching a kernel credential report to the supervisor launch record.
@@ -92,10 +113,18 @@ impl BrokerPeerBinding {
         })
     }
 
-    pub fn app_id(&self) -> &AppId { &self.app_id }
-    pub fn process_id(&self) -> u32 { self.process_id }
-    pub fn user_id(&self) -> u32 { self.user_id }
-    pub fn group_id(&self) -> u32 { self.group_id }
+    pub fn app_id(&self) -> &AppId {
+        &self.app_id
+    }
+    pub fn process_id(&self) -> u32 {
+        self.process_id
+    }
+    pub fn user_id(&self) -> u32 {
+        self.user_id
+    }
+    pub fn group_id(&self) -> u32 {
+        self.group_id
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,9 +139,15 @@ impl fmt::Display for BrokerPeerIdentityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidProcessId => f.write_str("broker peer process ID must be nonzero"),
-            Self::ProcessIdMismatch => f.write_str("kernel peer process ID does not match the supervisor launch record"),
-            Self::UserIdMismatch => f.write_str("kernel peer user ID does not match the supervisor launch record"),
-            Self::GroupIdMismatch => f.write_str("kernel peer group ID does not match the supervisor launch record"),
+            Self::ProcessIdMismatch => {
+                f.write_str("kernel peer process ID does not match the supervisor launch record")
+            }
+            Self::UserIdMismatch => {
+                f.write_str("kernel peer user ID does not match the supervisor launch record")
+            }
+            Self::GroupIdMismatch => {
+                f.write_str("kernel peer group ID does not match the supervisor launch record")
+            }
         }
     }
 }
@@ -124,8 +159,12 @@ mod tests {
 
     fn launch() -> BrokerLaunchIdentity {
         BrokerLaunchIdentity::from_supervisor_record(
-            AppId::new("vendor.editor").unwrap(), 4201, 1000, 1000,
-        ).unwrap()
+            AppId::new("vendor.editor").unwrap(),
+            4201,
+            1000,
+            1000,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -144,9 +183,18 @@ mod tests {
         let pid = BrokerPeerCredentials::from_kernel_report(4202, 1000, 1000).unwrap();
         let uid = BrokerPeerCredentials::from_kernel_report(4201, 1001, 1000).unwrap();
         let gid = BrokerPeerCredentials::from_kernel_report(4201, 1000, 1001).unwrap();
-        assert_eq!(BrokerPeerBinding::authenticate(pid, &record), Err(BrokerPeerIdentityError::ProcessIdMismatch));
-        assert_eq!(BrokerPeerBinding::authenticate(uid, &record), Err(BrokerPeerIdentityError::UserIdMismatch));
-        assert_eq!(BrokerPeerBinding::authenticate(gid, &record), Err(BrokerPeerIdentityError::GroupIdMismatch));
+        assert_eq!(
+            BrokerPeerBinding::authenticate(pid, &record),
+            Err(BrokerPeerIdentityError::ProcessIdMismatch)
+        );
+        assert_eq!(
+            BrokerPeerBinding::authenticate(uid, &record),
+            Err(BrokerPeerIdentityError::UserIdMismatch)
+        );
+        assert_eq!(
+            BrokerPeerBinding::authenticate(gid, &record),
+            Err(BrokerPeerIdentityError::GroupIdMismatch)
+        );
     }
 
     #[test]
@@ -157,7 +205,10 @@ mod tests {
         );
         assert_eq!(
             BrokerLaunchIdentity::from_supervisor_record(
-                AppId::new("vendor.editor").unwrap(), 0, 1000, 1000
+                AppId::new("vendor.editor").unwrap(),
+                0,
+                1000,
+                1000
             ),
             Err(BrokerPeerIdentityError::InvalidProcessId)
         );

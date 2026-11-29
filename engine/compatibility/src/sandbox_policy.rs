@@ -5,8 +5,8 @@
 //! Execution remains disabled until a separately reviewed Linux adapter
 //! enforces and verifies every requested control.
 
-use std::fmt;
 use crate::broker_policy::{AppId, BrokerPolicy};
+use std::fmt;
 
 pub const SANDBOX_POLICY_VERSION: u16 = 1;
 pub const MAX_SANDBOX_PATH_BYTES: usize = 1024;
@@ -18,13 +18,22 @@ pub const MAX_PROCESS_COUNT: u32 = 4_096;
 pub const MAX_OPEN_FILE_DESCRIPTORS: u32 = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NetworkMode { None, BrokerOnly }
+pub enum NetworkMode {
+    None,
+    BrokerOnly,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostEnvironmentMode { EmptyAllowlist }
+pub enum HostEnvironmentMode {
+    EmptyAllowlist,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FilesystemAccess { PrivateAppData, ReadOnlyRuntime, UserGrantedDownloads }
+pub enum FilesystemAccess {
+    PrivateAppData,
+    ReadOnlyRuntime,
+    UserGrantedDownloads,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceLimits {
@@ -63,11 +72,21 @@ impl fmt::Display for SandboxProfileError {
             Self::UnsupportedVersion => write!(f, "unsupported sandbox profile version"),
             Self::InvalidResourceLimit(name) => write!(f, "invalid sandbox resource limit: {name}"),
             Self::InvalidDirectory(name) => write!(f, "invalid sandbox directory: {name}"),
-            Self::OverlappingDirectories => write!(f, "app-data and runtime directories must not overlap"),
+            Self::OverlappingDirectories => {
+                write!(f, "app-data and runtime directories must not overlap")
+            }
             Self::DuplicateFilesystemAccess => write!(f, "duplicate filesystem access declaration"),
-            Self::MissingRequiredFilesystemAccess(name) => write!(f, "required filesystem access is missing: {name}"),
-            Self::MissingDownloadCapability => write!(f, "Downloads access requires an explicit broker read or write capability"),
-            Self::MissingDownloadPathGrant => write!(f, "Downloads access requires at least one user-approved path scope"),
+            Self::MissingRequiredFilesystemAccess(name) => {
+                write!(f, "required filesystem access is missing: {name}")
+            }
+            Self::MissingDownloadCapability => write!(
+                f,
+                "Downloads access requires an explicit broker read or write capability"
+            ),
+            Self::MissingDownloadPathGrant => write!(
+                f,
+                "Downloads access requires at least one user-approved path scope"
+            ),
         }
     }
 }
@@ -83,7 +102,10 @@ impl SandboxProfile {
         broker_policy: &BrokerPolicy,
     ) -> Result<(), SandboxProfileError> {
         self.validate()?;
-        if self.filesystem.contains(&FilesystemAccess::UserGrantedDownloads) {
+        if self
+            .filesystem
+            .contains(&FilesystemAccess::UserGrantedDownloads)
+        {
             if !broker_policy.has_download_capability(app) {
                 return Err(SandboxProfileError::MissingDownloadCapability);
             }
@@ -108,7 +130,9 @@ impl SandboxProfile {
             || limits.cpu_quota_micros > MAX_CPU_QUOTA_MICROS
             || limits.cpu_quota_micros > limits.cpu_period_micros.saturating_mul(1_000)
         {
-            return Err(SandboxProfileError::InvalidResourceLimit("cpu quota/period"));
+            return Err(SandboxProfileError::InvalidResourceLimit(
+                "cpu quota/period",
+            ));
         }
         if limits.process_count == 0 || limits.process_count > MAX_PROCESS_COUNT {
             return Err(SandboxProfileError::InvalidResourceLimit("process_count"));
@@ -116,7 +140,9 @@ impl SandboxProfile {
         if limits.open_file_descriptors < 3
             || limits.open_file_descriptors > MAX_OPEN_FILE_DESCRIPTORS
         {
-            return Err(SandboxProfileError::InvalidResourceLimit("open_file_descriptors"));
+            return Err(SandboxProfileError::InvalidResourceLimit(
+                "open_file_descriptors",
+            ));
         }
         if !valid_absolute_policy_path(&self.app_data_directory) {
             return Err(SandboxProfileError::InvalidDirectory("app_data_directory"));
@@ -133,10 +159,14 @@ impl SandboxProfile {
             }
         }
         if !self.filesystem.contains(&FilesystemAccess::PrivateAppData) {
-            return Err(SandboxProfileError::MissingRequiredFilesystemAccess("PrivateAppData"));
+            return Err(SandboxProfileError::MissingRequiredFilesystemAccess(
+                "PrivateAppData",
+            ));
         }
         if !self.filesystem.contains(&FilesystemAccess::ReadOnlyRuntime) {
-            return Err(SandboxProfileError::MissingRequiredFilesystemAccess("ReadOnlyRuntime"));
+            return Err(SandboxProfileError::MissingRequiredFilesystemAccess(
+                "ReadOnlyRuntime",
+            ));
         }
         Ok(())
     }
@@ -152,13 +182,20 @@ fn valid_absolute_policy_path(path: &str) -> bool {
         && !path.contains('\\')
         && !path.contains(':')
         && !path.chars().any(char::is_control)
-        && path.split('/').skip(1).all(|part| !part.is_empty() && part != "." && part != "..")
+        && path
+            .split('/')
+            .skip(1)
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn paths_overlap(left: &str, right: &str) -> bool {
     left == right
-        || left.strip_prefix(right).is_some_and(|tail| tail.starts_with('/'))
-        || right.strip_prefix(left).is_some_and(|tail| tail.starts_with('/'))
+        || left
+            .strip_prefix(right)
+            .is_some_and(|tail| tail.starts_with('/'))
+        || right
+            .strip_prefix(left)
+            .is_some_and(|tail| tail.starts_with('/'))
 }
 
 #[cfg(test)]
@@ -170,7 +207,10 @@ mod tests {
             version: SANDBOX_POLICY_VERSION,
             network: NetworkMode::None,
             environment: HostEnvironmentMode::EmptyAllowlist,
-            filesystem: vec![FilesystemAccess::PrivateAppData, FilesystemAccess::ReadOnlyRuntime],
+            filesystem: vec![
+                FilesystemAccess::PrivateAppData,
+                FilesystemAccess::ReadOnlyRuntime,
+            ],
             limits: ResourceLimits {
                 memory_bytes: 512 * 1024 * 1024,
                 cpu_quota_micros: 100_000,
@@ -182,7 +222,6 @@ mod tests {
             runtime_directory: "/usr/lib/nexa/runtime/wine".into(),
         }
     }
-
 
     #[test]
     fn downloads_mount_requires_broker_capability_and_user_path_scope() {
@@ -224,36 +263,72 @@ mod tests {
     }
 
     #[test]
-    fn restrictive_profile_validates() { assert!(profile().validate().is_ok()); }
+    fn restrictive_profile_validates() {
+        assert!(profile().validate().is_ok());
+    }
 
     #[test]
     fn rejects_zero_and_excessive_resource_limits() {
         let mut p = profile();
         p.limits.memory_bytes = 0;
-        assert_eq!(p.validate(), Err(SandboxProfileError::InvalidResourceLimit("memory_bytes")));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::InvalidResourceLimit("memory_bytes"))
+        );
         let mut p = profile();
         p.limits.memory_bytes = MAX_MEMORY_BYTES + 1;
-        assert_eq!(p.validate(), Err(SandboxProfileError::InvalidResourceLimit("memory_bytes")));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::InvalidResourceLimit("memory_bytes"))
+        );
         let mut p = profile();
         p.limits.cpu_quota_micros = 0;
-        assert_eq!(p.validate(), Err(SandboxProfileError::InvalidResourceLimit("cpu quota/period")));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::InvalidResourceLimit(
+                "cpu quota/period"
+            ))
+        );
         let mut p = profile();
         p.limits.cpu_period_micros = MAX_CPU_PERIOD_MICROS + 1;
-        assert_eq!(p.validate(), Err(SandboxProfileError::InvalidResourceLimit("cpu quota/period")));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::InvalidResourceLimit(
+                "cpu quota/period"
+            ))
+        );
         let mut p = profile();
         p.limits.process_count = MAX_PROCESS_COUNT + 1;
-        assert_eq!(p.validate(), Err(SandboxProfileError::InvalidResourceLimit("process_count")));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::InvalidResourceLimit("process_count"))
+        );
         let mut p = profile();
         p.limits.open_file_descriptors = MAX_OPEN_FILE_DESCRIPTORS + 1;
-        assert_eq!(p.validate(), Err(SandboxProfileError::InvalidResourceLimit("open_file_descriptors")));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::InvalidResourceLimit(
+                "open_file_descriptors"
+            ))
+        );
     }
 
     #[test]
     fn rejects_path_traversal_and_host_relative_paths() {
-        for path in ["/", "/var/../etc", "/var//lib", "var/lib/nexa", "/var/lib/./nexa", "/var\\lib"] {
+        for path in [
+            "/",
+            "/var/../etc",
+            "/var//lib",
+            "var/lib/nexa",
+            "/var/lib/./nexa",
+            "/var\\lib",
+        ] {
             let mut p = profile();
             p.app_data_directory = path.into();
-            assert!(matches!(p.validate(), Err(SandboxProfileError::InvalidDirectory(_))), "accepted {path}");
+            assert!(
+                matches!(p.validate(), Err(SandboxProfileError::InvalidDirectory(_))),
+                "accepted {path}"
+            );
         }
     }
 
@@ -261,33 +336,48 @@ mod tests {
     fn rejects_equal_or_nested_app_and_runtime_directories() {
         let mut p = profile();
         p.runtime_directory = p.app_data_directory.clone();
-        assert_eq!(p.validate(), Err(SandboxProfileError::OverlappingDirectories));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::OverlappingDirectories)
+        );
         let mut p = profile();
         p.runtime_directory = "/var/lib/nexa/apps/example/runtime".into();
-        assert_eq!(p.validate(), Err(SandboxProfileError::OverlappingDirectories));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::OverlappingDirectories)
+        );
     }
 
     #[test]
     fn rejects_duplicate_filesystem_permissions() {
         let mut p = profile();
         p.filesystem.push(FilesystemAccess::PrivateAppData);
-        assert_eq!(p.validate(), Err(SandboxProfileError::DuplicateFilesystemAccess));
+        assert_eq!(
+            p.validate(),
+            Err(SandboxProfileError::DuplicateFilesystemAccess)
+        );
     }
 
     #[test]
     fn rejects_profiles_missing_private_app_data_or_read_only_runtime() {
         let mut p = profile();
-        p.filesystem.retain(|item| *item != FilesystemAccess::PrivateAppData);
+        p.filesystem
+            .retain(|item| *item != FilesystemAccess::PrivateAppData);
         assert_eq!(
             p.validate(),
-            Err(SandboxProfileError::MissingRequiredFilesystemAccess("PrivateAppData"))
+            Err(SandboxProfileError::MissingRequiredFilesystemAccess(
+                "PrivateAppData"
+            ))
         );
 
         let mut p = profile();
-        p.filesystem.retain(|item| *item != FilesystemAccess::ReadOnlyRuntime);
+        p.filesystem
+            .retain(|item| *item != FilesystemAccess::ReadOnlyRuntime);
         assert_eq!(
             p.validate(),
-            Err(SandboxProfileError::MissingRequiredFilesystemAccess("ReadOnlyRuntime"))
+            Err(SandboxProfileError::MissingRequiredFilesystemAccess(
+                "ReadOnlyRuntime"
+            ))
         );
     }
 
@@ -297,10 +387,13 @@ mod tests {
         p.filesystem.push(FilesystemAccess::UserGrantedDownloads);
         assert!(p.validate().is_ok());
 
-        p.filesystem.retain(|item| *item != FilesystemAccess::PrivateAppData);
+        p.filesystem
+            .retain(|item| *item != FilesystemAccess::PrivateAppData);
         assert_eq!(
             p.validate(),
-            Err(SandboxProfileError::MissingRequiredFilesystemAccess("PrivateAppData"))
+            Err(SandboxProfileError::MissingRequiredFilesystemAccess(
+                "PrivateAppData"
+            ))
         );
     }
 }

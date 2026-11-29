@@ -1,7 +1,7 @@
 use nexa_compatibility::{
     build_launch_environment, compile_sandbox_plan, BrokerPolicy, FilesystemAccess,
-    HostEnvironmentMode, LaunchEnvironmentInput, LinuxHostPreflight, NetworkMode,
-    ResourceLimits, RuntimeInvocationPlan, SandboxProfile, SANDBOX_POLICY_VERSION,
+    HostEnvironmentMode, LaunchEnvironmentInput, LinuxHostPreflight, NetworkMode, ResourceLimits,
+    RuntimeInvocationPlan, SandboxProfile, SANDBOX_POLICY_VERSION,
 };
 
 fn sandbox_profile() -> SandboxProfile {
@@ -76,7 +76,9 @@ fn child_environment_contains_only_explicit_non_secret_values() {
     .expect("private environment should validate");
 
     let allowed = ["HOME", "TMPDIR", "TMP", "TEMP", "LANG", "TZ"];
-    assert!(environment.keys().all(|key| allowed.contains(&key.as_str())));
+    assert!(environment
+        .keys()
+        .all(|key| allowed.contains(&key.as_str())));
     for sensitive in [
         "SSH_AUTH_SOCK",
         "DBUS_SESSION_BUS_ADDRESS",
@@ -124,7 +126,6 @@ fn even_ideal_coarse_host_preflight_is_not_launch_authorization() {
     assert!(report.coarse_prerequisites_present());
     assert!(!report.grants_execution_authorization());
     assert!(report.blockers().iter().any(|blocker| {
-        blocker.contains("Landlock ABI")
-            || blocker.contains("not sandbox enforcement")
+        blocker.contains("Landlock ABI") || blocker.contains("not sandbox enforcement")
     }));
 }

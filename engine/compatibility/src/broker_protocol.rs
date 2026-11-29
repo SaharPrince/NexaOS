@@ -35,7 +35,9 @@ impl fmt::Display for BrokerProtocolError {
         match self {
             Self::FrameTooLarge => write!(f, "broker frame exceeds the size limit"),
             Self::InvalidJson(error) => write!(f, "invalid broker request JSON: {error}"),
-            Self::UnsupportedVersion(version) => write!(f, "unsupported broker protocol version: {version}"),
+            Self::UnsupportedVersion(version) => {
+                write!(f, "unsupported broker protocol version: {version}")
+            }
             Self::InvalidRequestId => write!(f, "broker request ID must be nonzero"),
             Self::InvalidAppId => write!(f, "invalid broker application identity"),
             Self::InvalidPath => write!(f, "invalid app-relative path"),
@@ -77,12 +79,15 @@ pub fn parse_broker_request(input: &[u8]) -> Result<BrokerRequest, BrokerProtoco
     let wire: WireRequest = serde_json::from_slice(input)
         .map_err(|error| BrokerProtocolError::InvalidJson(error.to_string()))?;
     if wire.protocol_version != BROKER_PROTOCOL_VERSION {
-        return Err(BrokerProtocolError::UnsupportedVersion(wire.protocol_version));
+        return Err(BrokerProtocolError::UnsupportedVersion(
+            wire.protocol_version,
+        ));
     }
     if wire.request_id == 0 {
         return Err(BrokerProtocolError::InvalidRequestId);
     }
-    let app_id = AppId::new(wire.app_id).map_err(|_: PolicyInputError| BrokerProtocolError::InvalidAppId)?;
+    let app_id =
+        AppId::new(wire.app_id).map_err(|_: PolicyInputError| BrokerProtocolError::InvalidAppId)?;
 
     let operation = match wire.operation {
         WireOperation::ReadAppData { relative_path } => {
@@ -114,7 +119,11 @@ pub fn parse_broker_request(input: &[u8]) -> Result<BrokerRequest, BrokerProtoco
         WireOperation::SendNotification => BrokerOperation::SendNotification,
     };
 
-    Ok(BrokerRequest { request_id: wire.request_id, app_id, operation })
+    Ok(BrokerRequest {
+        request_id: wire.request_id,
+        app_id,
+        operation,
+    })
 }
 
 fn validate_path(path: &str) -> Result<(), BrokerProtocolError> {
@@ -136,53 +145,92 @@ mod tests {
         ).unwrap();
         assert_eq!(request.request_id, 7);
         assert_eq!(request.app_id.as_str(), "vendor.editor");
-        assert_eq!(request.operation, BrokerOperation::ReadAppData {
-            relative_path: "settings.json".into()
-        });
+        assert_eq!(
+            request.operation,
+            BrokerOperation::ReadAppData {
+                relative_path: "settings.json".into()
+            }
+        );
     }
 
     #[test]
     fn rejects_unknown_fields_and_operations() {
         let unknown_field = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","extra":true,"operation":{"op":"read_clipboard"}}"#;
-        assert!(matches!(parse_broker_request(unknown_field), Err(BrokerProtocolError::InvalidJson(_))));
+        assert!(matches!(
+            parse_broker_request(unknown_field),
+            Err(BrokerProtocolError::InvalidJson(_))
+        ));
         let unknown_op = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"run_command","command":"id"}}"#;
-        assert!(matches!(parse_broker_request(unknown_op), Err(BrokerProtocolError::InvalidJson(_))));
+        assert!(matches!(
+            parse_broker_request(unknown_op),
+            Err(BrokerProtocolError::InvalidJson(_))
+        ));
         let extra_operation_field = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"read_clipboard","path":"/etc/passwd"}}"#;
-        assert!(matches!(parse_broker_request(extra_operation_field), Err(BrokerProtocolError::InvalidJson(_))));
+        assert!(matches!(
+            parse_broker_request(extra_operation_field),
+            Err(BrokerProtocolError::InvalidJson(_))
+        ));
     }
 
     #[test]
     fn rejects_unsupported_versions_and_zero_request_ids() {
         let version = br#"{"protocol_version":2,"request_id":1,"app_id":"vendor.editor","operation":{"op":"read_clipboard"}}"#;
-        assert_eq!(parse_broker_request(version), Err(BrokerProtocolError::UnsupportedVersion(2)));
+        assert_eq!(
+            parse_broker_request(version),
+            Err(BrokerProtocolError::UnsupportedVersion(2))
+        );
         let zero = br#"{"protocol_version":1,"request_id":0,"app_id":"vendor.editor","operation":{"op":"read_clipboard"}}"#;
-        assert_eq!(parse_broker_request(zero), Err(BrokerProtocolError::InvalidRequestId));
+        assert_eq!(
+            parse_broker_request(zero),
+            Err(BrokerProtocolError::InvalidRequestId)
+        );
     }
 
     #[test]
     fn rejects_invalid_app_ids_paths_and_network_endpoints() {
         let bad_app = br#"{"protocol_version":1,"request_id":1,"app_id":"../user","operation":{"op":"read_clipboard"}}"#;
-        assert_eq!(parse_broker_request(bad_app), Err(BrokerProtocolError::InvalidAppId));
+        assert_eq!(
+            parse_broker_request(bad_app),
+            Err(BrokerProtocolError::InvalidAppId)
+        );
         let bad_path = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"read_app_data","relative_path":"../../secret"}}"#;
-        assert_eq!(parse_broker_request(bad_path), Err(BrokerProtocolError::InvalidPath));
+        assert_eq!(
+            parse_broker_request(bad_path),
+            Err(BrokerProtocolError::InvalidPath)
+        );
         let bad_host = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"connect","host":"example.com/path","port":443}}"#;
-        assert_eq!(parse_broker_request(bad_host), Err(BrokerProtocolError::InvalidEndpoint));
+        assert_eq!(
+            parse_broker_request(bad_host),
+            Err(BrokerProtocolError::InvalidEndpoint)
+        );
         let zero_port = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"connect","host":"example.com","port":0}}"#;
-        assert_eq!(parse_broker_request(zero_port), Err(BrokerProtocolError::InvalidEndpoint));
+        assert_eq!(
+            parse_broker_request(zero_port),
+            Err(BrokerProtocolError::InvalidEndpoint)
+        );
         let backslash_path = br#"{"protocol_version":1,"request_id":1,"app_id":"vendor.editor","operation":{"op":"read_app_data","relative_path":"folder\\secret.txt"}}"#;
-        assert_eq!(parse_broker_request(backslash_path), Err(BrokerProtocolError::InvalidPath));
+        assert_eq!(
+            parse_broker_request(backslash_path),
+            Err(BrokerProtocolError::InvalidPath)
+        );
     }
 
     #[test]
     fn rejects_duplicate_json_fields() {
         let duplicate_id = br#"{"protocol_version":1,"request_id":1,"request_id":2,"app_id":"vendor.editor","operation":{"op":"read_clipboard"}}"#;
-        assert!(matches!(parse_broker_request(duplicate_id), Err(BrokerProtocolError::InvalidJson(_))));
+        assert!(matches!(
+            parse_broker_request(duplicate_id),
+            Err(BrokerProtocolError::InvalidJson(_))
+        ));
     }
 
     #[test]
     fn rejects_oversized_frames_before_json_parsing() {
         let frame = vec![b' '; MAX_BROKER_FRAME_BYTES + 1];
-        assert_eq!(parse_broker_request(&frame), Err(BrokerProtocolError::FrameTooLarge));
+        assert_eq!(
+            parse_broker_request(&frame),
+            Err(BrokerProtocolError::FrameTooLarge)
+        );
     }
 
     #[test]

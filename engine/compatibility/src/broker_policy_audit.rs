@@ -15,14 +15,25 @@ pub struct PolicyAuditRecord {
     pub changes: Vec<BrokerPolicyChange>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PolicyAuditError { InvalidCapacity, TooManyChanges, SequenceExhausted, RevisionConflict }
+pub enum PolicyAuditError {
+    InvalidCapacity,
+    TooManyChanges,
+    SequenceExhausted,
+    RevisionConflict,
+}
 impl fmt::Display for PolicyAuditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidCapacity => f.write_str("policy audit capacity is outside the supported range"),
-            Self::TooManyChanges => f.write_str("policy audit change set exceeds its bounded limit"),
+            Self::InvalidCapacity => {
+                f.write_str("policy audit capacity is outside the supported range")
+            }
+            Self::TooManyChanges => {
+                f.write_str("policy audit change set exceeds its bounded limit")
+            }
             Self::SequenceExhausted => f.write_str("policy audit sequence is exhausted"),
-            Self::RevisionConflict => f.write_str("policy audit revision is not the next expected revision"),
+            Self::RevisionConflict => {
+                f.write_str("policy audit revision is not the next expected revision")
+            }
         }
     }
 }
@@ -57,45 +68,80 @@ impl PolicyAuditLog {
             return Err(PolicyAuditError::RevisionConflict);
         }
         Ok(Self {
-            records: VecDeque::with_capacity(capacity), capacity, retained_changes: 0,
-            next_sequence: 1, last_revision: baseline_revision,
-            evicted_records: 0, evicted_changes: 0,
+            records: VecDeque::with_capacity(capacity),
+            capacity,
+            retained_changes: 0,
+            next_sequence: 1,
+            last_revision: baseline_revision,
+            evicted_records: 0,
+            evicted_changes: 0,
         })
     }
-    pub fn records(&self) -> &VecDeque<PolicyAuditRecord> { &self.records }
-    pub fn evicted_records(&self) -> u64 { self.evicted_records }
-    pub fn evicted_changes(&self) -> u64 { self.evicted_changes }
-    pub fn retained_changes(&self) -> usize { self.retained_changes }
+    pub fn records(&self) -> &VecDeque<PolicyAuditRecord> {
+        &self.records
+    }
+    pub fn evicted_records(&self) -> u64 {
+        self.evicted_records
+    }
+    pub fn evicted_changes(&self) -> u64 {
+        self.evicted_changes
+    }
+    pub fn retained_changes(&self) -> usize {
+        self.retained_changes
+    }
 
-    pub(crate) fn preflight(&self, policy_revision: u64, changes: &[BrokerPolicyChange]) -> Result<(), PolicyAuditError> {
+    pub(crate) fn preflight(
+        &self,
+        policy_revision: u64,
+        changes: &[BrokerPolicyChange],
+    ) -> Result<(), PolicyAuditError> {
         if changes.len() > MAX_POLICY_AUDIT_CHANGES_PER_RECORD {
             return Err(PolicyAuditError::TooManyChanges);
         }
-        self.next_sequence.checked_add(1).ok_or(PolicyAuditError::SequenceExhausted)?;
+        self.next_sequence
+            .checked_add(1)
+            .ok_or(PolicyAuditError::SequenceExhausted)?;
         let expected_revision = match self.last_revision {
-            Some(revision) => revision.checked_add(1).ok_or(PolicyAuditError::RevisionConflict)?,
+            Some(revision) => revision
+                .checked_add(1)
+                .ok_or(PolicyAuditError::RevisionConflict)?,
             None => 1,
         };
-        if policy_revision != expected_revision { return Err(PolicyAuditError::RevisionConflict); }
+        if policy_revision != expected_revision {
+            return Err(PolicyAuditError::RevisionConflict);
+        }
         Ok(())
     }
     pub(crate) fn record_committed(
-        &mut self, policy_revision: u64, changes: Vec<BrokerPolicyChange>,
+        &mut self,
+        policy_revision: u64,
+        changes: Vec<BrokerPolicyChange>,
     ) -> Result<(), PolicyAuditError> {
         self.preflight(policy_revision, &changes)?;
         while self.records.len() >= self.capacity
-            || self.retained_changes.saturating_add(changes.len()) > MAX_POLICY_AUDIT_RETAINED_CHANGES
+            || self.retained_changes.saturating_add(changes.len())
+                > MAX_POLICY_AUDIT_RETAINED_CHANGES
         {
-            let Some(oldest) = self.records.pop_front() else { break };
+            let Some(oldest) = self.records.pop_front() else {
+                break;
+            };
             self.retained_changes -= oldest.changes.len();
             self.evicted_records = self.evicted_records.saturating_add(1);
-            self.evicted_changes = self.evicted_changes.saturating_add(oldest.changes.len() as u64);
+            self.evicted_changes = self
+                .evicted_changes
+                .saturating_add(oldest.changes.len() as u64);
         }
         let sequence = self.next_sequence;
-        self.next_sequence = sequence.checked_add(1).ok_or(PolicyAuditError::SequenceExhausted)?;
+        self.next_sequence = sequence
+            .checked_add(1)
+            .ok_or(PolicyAuditError::SequenceExhausted)?;
         self.retained_changes += changes.len();
         self.last_revision = Some(policy_revision);
-        self.records.push_back(PolicyAuditRecord { sequence, policy_revision, changes });
+        self.records.push_back(PolicyAuditRecord {
+            sequence,
+            policy_revision,
+            changes,
+        });
         Ok(())
     }
 }
@@ -105,12 +151,21 @@ mod tests {
     use super::*;
     use crate::broker_policy::{AppId, BrokerPolicyChangeKind};
     fn change() -> BrokerPolicyChange {
-        BrokerPolicyChange { app: AppId::new("publisher.product").unwrap(), kind: BrokerPolicyChangeKind::ApplicationRegistered }
+        BrokerPolicyChange {
+            app: AppId::new("publisher.product").unwrap(),
+            kind: BrokerPolicyChangeKind::ApplicationRegistered,
+        }
     }
     #[test]
     fn rejects_invalid_capacity() {
-        assert_eq!(PolicyAuditLog::new(0).err(), Some(PolicyAuditError::InvalidCapacity));
-        assert_eq!(PolicyAuditLog::new(MAX_POLICY_AUDIT_RECORDS + 1).err(), Some(PolicyAuditError::InvalidCapacity));
+        assert_eq!(
+            PolicyAuditLog::new(0).err(),
+            Some(PolicyAuditError::InvalidCapacity)
+        );
+        assert_eq!(
+            PolicyAuditLog::new(MAX_POLICY_AUDIT_RECORDS + 1).err(),
+            Some(PolicyAuditError::InvalidCapacity)
+        );
     }
     #[test]
     fn committed_record_revalidates_its_revision_before_mutating_history() {
@@ -151,18 +206,30 @@ mod tests {
     fn oversized_record_is_rejected_without_mutation() {
         let mut log = PolicyAuditLog::new(2).unwrap();
         let changes = vec![change(); MAX_POLICY_AUDIT_CHANGES_PER_RECORD + 1];
-        assert_eq!(log.record_committed(1, changes), Err(PolicyAuditError::TooManyChanges));
+        assert_eq!(
+            log.record_committed(1, changes),
+            Err(PolicyAuditError::TooManyChanges)
+        );
         assert!(log.records().is_empty());
         assert_eq!(log.retained_changes(), 0);
     }
     #[test]
     fn rejects_revision_gaps_duplicates_and_rollback_without_mutation() {
         let mut log = PolicyAuditLog::new(4).unwrap();
-        assert_eq!(log.record_committed(2, vec![change()]), Err(PolicyAuditError::RevisionConflict));
+        assert_eq!(
+            log.record_committed(2, vec![change()]),
+            Err(PolicyAuditError::RevisionConflict)
+        );
         assert!(log.records().is_empty());
         log.record_committed(1, vec![change()]).unwrap();
-        assert_eq!(log.record_committed(1, vec![change()]), Err(PolicyAuditError::RevisionConflict));
-        assert_eq!(log.record_committed(3, vec![change()]), Err(PolicyAuditError::RevisionConflict));
+        assert_eq!(
+            log.record_committed(1, vec![change()]),
+            Err(PolicyAuditError::RevisionConflict)
+        );
+        assert_eq!(
+            log.record_committed(3, vec![change()]),
+            Err(PolicyAuditError::RevisionConflict)
+        );
         assert_eq!(log.records().len(), 1);
         assert_eq!(log.record_committed(2, vec![change()]), Ok(()));
     }
@@ -170,7 +237,10 @@ mod tests {
     #[test]
     fn can_continue_after_a_trusted_existing_policy_revision() {
         let mut log = PolicyAuditLog::with_baseline_revision(4, Some(17)).unwrap();
-        assert_eq!(log.record_committed(17, vec![change()]), Err(PolicyAuditError::RevisionConflict));
+        assert_eq!(
+            log.record_committed(17, vec![change()]),
+            Err(PolicyAuditError::RevisionConflict)
+        );
         log.record_committed(18, vec![change()]).unwrap();
         assert_eq!(log.records()[0].policy_revision, 18);
     }
@@ -182,5 +252,4 @@ mod tests {
             Some(PolicyAuditError::RevisionConflict)
         );
     }
-
 }

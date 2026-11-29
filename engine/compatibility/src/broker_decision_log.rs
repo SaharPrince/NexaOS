@@ -21,7 +21,9 @@ pub enum BrokerDecisionLogError {
 impl fmt::Display for BrokerDecisionLogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidCapacity => f.write_str("broker decision log capacity is outside the permitted range"),
+            Self::InvalidCapacity => {
+                f.write_str("broker decision log capacity is outside the permitted range")
+            }
             Self::SequenceExhausted => f.write_str("broker decision log sequence is exhausted"),
         }
     }
@@ -73,7 +75,9 @@ impl BrokerDecisionLog {
         request_id: u64,
         decision: BrokerDecision,
     ) -> Result<(), BrokerDecisionLogError> {
-        let following = self.next_sequence.checked_add(1)
+        let following = self
+            .next_sequence
+            .checked_add(1)
             .ok_or(BrokerDecisionLogError::SequenceExhausted)?;
         if self.records.len() == self.capacity {
             self.records.pop_front();
@@ -95,20 +99,39 @@ mod tests {
     use super::*;
     use crate::{Capability, DenyReason};
 
-    fn app() -> AppId { AppId::new("publisher.editor").unwrap() }
+    fn app() -> AppId {
+        AppId::new("publisher.editor").unwrap()
+    }
 
     #[test]
     fn rejects_zero_and_excessive_capacity() {
-        assert_eq!(BrokerDecisionLog::new(0).err(), Some(BrokerDecisionLogError::InvalidCapacity));
-        assert_eq!(BrokerDecisionLog::new(MAX_BROKER_DECISION_LOG_CAPACITY + 1).err(), Some(BrokerDecisionLogError::InvalidCapacity));
+        assert_eq!(
+            BrokerDecisionLog::new(0).err(),
+            Some(BrokerDecisionLogError::InvalidCapacity)
+        );
+        assert_eq!(
+            BrokerDecisionLog::new(MAX_BROKER_DECISION_LOG_CAPACITY + 1).err(),
+            Some(BrokerDecisionLogError::InvalidCapacity)
+        );
     }
 
     #[test]
     fn retains_only_the_newest_records_and_counts_evictions() {
         let mut log = BrokerDecisionLog::new(2).unwrap();
-        log.record(app(), 1, BrokerDecision::Deny(DenyReason::UnknownApplication)).unwrap();
-        log.record(app(), 2, BrokerDecision::Allow(Capability::ReadClipboard)).unwrap();
-        log.record(app(), 3, BrokerDecision::Deny(DenyReason::CapabilityNotGranted)).unwrap();
+        log.record(
+            app(),
+            1,
+            BrokerDecision::Deny(DenyReason::UnknownApplication),
+        )
+        .unwrap();
+        log.record(app(), 2, BrokerDecision::Allow(Capability::ReadClipboard))
+            .unwrap();
+        log.record(
+            app(),
+            3,
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted),
+        )
+        .unwrap();
 
         assert_eq!(log.records().len(), 2);
         assert_eq!(log.records()[0].sequence, 2);
@@ -119,10 +142,14 @@ mod tests {
     #[test]
     fn records_policy_outcomes_without_request_payloads() {
         let mut log = BrokerDecisionLog::new(4).unwrap();
-        log.record(app(), 9, BrokerDecision::Deny(DenyReason::InvalidPath)).unwrap();
+        log.record(app(), 9, BrokerDecision::Deny(DenyReason::InvalidPath))
+            .unwrap();
         let record = &log.records()[0];
         assert_eq!(record.app_id, app());
         assert_eq!(record.request_id, 9);
-        assert_eq!(record.decision, BrokerDecision::Deny(DenyReason::InvalidPath));
+        assert_eq!(
+            record.decision,
+            BrokerDecision::Deny(DenyReason::InvalidPath)
+        );
     }
 }

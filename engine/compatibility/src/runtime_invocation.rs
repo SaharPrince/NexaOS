@@ -86,7 +86,11 @@ impl RuntimeInvocationPlan {
         }
         arguments.push(executable_argument);
 
-        Ok(Self { entrypoint, working_directory, arguments })
+        Ok(Self {
+            entrypoint,
+            working_directory,
+            arguments,
+        })
     }
 
     pub fn entrypoint(&self) -> &std::path::Path {
@@ -116,7 +120,10 @@ fn validate_absolute_path(value: &str) -> Result<PathBuf, RuntimeInvocationError
     }
 
     let mut components = value[1..].split('/');
-    if components.clone().any(|part| part.is_empty() || part == "." || part == "..") {
+    if components
+        .clone()
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
         return Err(RuntimeInvocationError::InvalidPath);
     }
     if components.next().is_none() {
@@ -140,19 +147,33 @@ mod tests {
 
     #[test]
     fn preserves_arguments_as_distinct_values_without_shell_interpolation() {
-        let args = vec!["--some-option".into(), "value with spaces;$(touch nope)".into()];
+        let args = vec![
+            "--some-option".into(),
+            "value with spaces;$(touch nope)".into(),
+        ];
         let plan = make_plan(&args).unwrap();
-        assert_eq!(plan.arguments(), &[
-            "--some-option",
-            "value with spaces;$(touch nope)",
-            "/home/user/Downloads/example.exe",
-        ]);
-        assert_eq!(plan.entrypoint().to_string_lossy(), "/usr/lib/nexa/runtime/wine");
+        assert_eq!(
+            plan.arguments(),
+            &[
+                "--some-option",
+                "value with spaces;$(touch nope)",
+                "/home/user/Downloads/example.exe",
+            ]
+        );
+        assert_eq!(
+            plan.entrypoint().to_string_lossy(),
+            "/usr/lib/nexa/runtime/wine"
+        );
     }
 
     #[test]
     fn rejects_relative_and_traversal_paths() {
-        for path in ["relative/runtime", "/opt/nexa/../untrusted", "/opt//runtime", "/opt/./runtime"] {
+        for path in [
+            "relative/runtime",
+            "/opt/nexa/../untrusted",
+            "/opt//runtime",
+            "/opt/./runtime",
+        ] {
             assert_eq!(
                 validate_absolute_path(path),
                 Err(RuntimeInvocationError::InvalidPath)
@@ -190,7 +211,8 @@ mod tests {
     fn argument_budget_includes_each_kernel_terminating_nul() {
         let executable = "/home/user/Downloads/example.exe";
         let mut args = vec!["x".repeat(MAX_RUNTIME_ARGUMENT_BYTES); 15];
-        let final_len = MAX_RUNTIME_ARGUMENTS_BYTES - executable.len() - 15 * MAX_RUNTIME_ARGUMENT_BYTES;
+        let final_len =
+            MAX_RUNTIME_ARGUMENTS_BYTES - executable.len() - 15 * MAX_RUNTIME_ARGUMENT_BYTES;
         args.push("x".repeat(final_len));
 
         // The string payload alone is exactly at the limit. The terminating

@@ -120,14 +120,21 @@ impl fmt::Display for CatalogueError {
             Self::TooManyRecords => write!(f, "compatibility catalogue exceeds the record limit"),
             Self::InvalidJson(error) => write!(f, "invalid compatibility catalogue JSON: {error}"),
             Self::UnsupportedSchemaVersion(version) => {
-                write!(f, "unsupported compatibility catalogue schema version: {version}")
+                write!(
+                    f,
+                    "unsupported compatibility catalogue schema version: {version}"
+                )
             }
-            Self::InvalidField(field) => write!(f, "invalid compatibility catalogue field: {field}"),
+            Self::InvalidField(field) => {
+                write!(f, "invalid compatibility catalogue field: {field}")
+            }
             Self::DuplicateAppRecord(id) => write!(f, "duplicate app/version/backend record: {id}"),
             Self::DuplicateTestDimension(id) => {
                 write!(f, "duplicate test dimension in app record: {id}")
             }
-            Self::UnsupportedClaim(message) => write!(f, "unsupported compatibility claim: {message}"),
+            Self::UnsupportedClaim(message) => {
+                write!(f, "unsupported compatibility claim: {message}")
+            }
         }
     }
 }
@@ -140,8 +147,8 @@ pub fn parse_catalogue_json(input: &str) -> Result<CompatibilityCatalogue, Catal
         return Err(CatalogueError::InputTooLarge);
     }
 
-    let catalogue: CompatibilityCatalogue =
-        serde_json::from_str(input).map_err(|error| CatalogueError::InvalidJson(error.to_string()))?;
+    let catalogue: CompatibilityCatalogue = serde_json::from_str(input)
+        .map_err(|error| CatalogueError::InvalidJson(error.to_string()))?;
     catalogue.validate()?;
     Ok(catalogue)
 }
@@ -201,7 +208,9 @@ impl CompatibilityCatalogue {
     /// Validate schema and every compatibility claim before records are used.
     pub fn validate(&self) -> Result<(), CatalogueError> {
         if self.schema_version != CATALOGUE_SCHEMA_VERSION {
-            return Err(CatalogueError::UnsupportedSchemaVersion(self.schema_version));
+            return Err(CatalogueError::UnsupportedSchemaVersion(
+                self.schema_version,
+            ));
         }
         if self.records.len() > MAX_CATALOGUE_RECORDS {
             return Err(CatalogueError::TooManyRecords);
@@ -231,10 +240,9 @@ impl CompatibilityCatalogue {
 fn validate_record(record: &AppCompatibilityRecord) -> Result<(), CatalogueError> {
     if record.app_id.is_empty()
         || record.app_id.len() > 128
-        || !record
-            .app_id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-_".contains(&byte))
+        || !record.app_id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-_".contains(&byte)
+        })
     {
         return Err(CatalogueError::InvalidField("app_id"));
     }
@@ -264,13 +272,23 @@ fn validate_record(record: &AppCompatibilityRecord) -> Result<(), CatalogueError
             return Err(CatalogueError::InvalidField("test evidence_id"));
         }
         if !dimensions.insert(test.dimension) {
-            return Err(CatalogueError::DuplicateTestDimension(record.app_id.clone()));
+            return Err(CatalogueError::DuplicateTestDimension(
+                record.app_id.clone(),
+            ));
         }
     }
-    if record.evidence.iter().any(|value| !bounded_nonempty(value, 128)) {
+    if record
+        .evidence
+        .iter()
+        .any(|value| !bounded_nonempty(value, 128))
+    {
         return Err(CatalogueError::InvalidField("evidence"));
     }
-    if record.limitations.iter().any(|value| !bounded_nonempty(value, 512)) {
+    if record
+        .limitations
+        .iter()
+        .any(|value| !bounded_nonempty(value, 512))
+    {
         return Err(CatalogueError::InvalidField("limitations"));
     }
 
@@ -345,10 +363,26 @@ mod tests {
             status: CompatibilityStatus::Supported,
             publisher_approved_anti_cheat: false,
             tests: vec![
-                TestResult { dimension: TestDimension::Installation, outcome: TestOutcome::Passed, evidence_id: "test-001".into() },
-                TestResult { dimension: TestDimension::Launch, outcome: TestOutcome::Passed, evidence_id: "test-002".into() },
-                TestResult { dimension: TestDimension::CoreWorkflow, outcome: TestOutcome::Passed, evidence_id: "test-003".into() },
-                TestResult { dimension: TestDimension::Stability, outcome: TestOutcome::Passed, evidence_id: "test-004".into() },
+                TestResult {
+                    dimension: TestDimension::Installation,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "test-001".into(),
+                },
+                TestResult {
+                    dimension: TestDimension::Launch,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "test-002".into(),
+                },
+                TestResult {
+                    dimension: TestDimension::CoreWorkflow,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "test-003".into(),
+                },
+                TestResult {
+                    dimension: TestDimension::Stability,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "test-004".into(),
+                },
             ],
             evidence: vec!["report-001".into()],
             limitations: Vec::new(),
@@ -357,32 +391,54 @@ mod tests {
 
     #[test]
     fn accepts_evidence_backed_offline_support_record() {
-        let catalogue = CompatibilityCatalogue { schema_version: CATALOGUE_SCHEMA_VERSION, records: vec![record()] };
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![record()],
+        };
         assert!(catalogue.validate().is_ok());
     }
 
     #[test]
     fn rejects_supported_record_without_required_test_evidence() {
         let mut item = record();
-        item.tests.retain(|test| test.dimension != TestDimension::Stability);
-        let catalogue = CompatibilityCatalogue { schema_version: CATALOGUE_SCHEMA_VERSION, records: vec![item] };
-        assert!(matches!(catalogue.validate(), Err(CatalogueError::UnsupportedClaim(_))));
+        item.tests
+            .retain(|test| test.dimension != TestDimension::Stability);
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![item],
+        };
+        assert!(matches!(
+            catalogue.validate(),
+            Err(CatalogueError::UnsupportedClaim(_))
+        ));
     }
 
     #[test]
     fn rejects_online_multiplayer_without_publisher_approved_anti_cheat() {
         let mut item = record();
         item.execution_mode = ExecutionMode::OnlineMultiplayer;
-        let catalogue = CompatibilityCatalogue { schema_version: CATALOGUE_SCHEMA_VERSION, records: vec![item] };
-        assert!(matches!(catalogue.validate(), Err(CatalogueError::UnsupportedClaim(_))));
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![item],
+        };
+        assert!(matches!(
+            catalogue.validate(),
+            Err(CatalogueError::UnsupportedClaim(_))
+        ));
     }
 
     #[test]
     fn rejects_duplicate_test_dimensions() {
         let mut item = record();
         item.tests.push(item.tests[0].clone());
-        let catalogue = CompatibilityCatalogue { schema_version: CATALOGUE_SCHEMA_VERSION, records: vec![item] };
-        assert!(matches!(catalogue.validate(), Err(CatalogueError::DuplicateTestDimension(_))));
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![item],
+        };
+        assert!(matches!(
+            catalogue.validate(),
+            Err(CatalogueError::DuplicateTestDimension(_))
+        ));
     }
 
     #[test]
@@ -400,8 +456,14 @@ mod tests {
     #[test]
     fn rejects_duplicate_app_runtime_records() {
         let item = record();
-        let catalogue = CompatibilityCatalogue { schema_version: CATALOGUE_SCHEMA_VERSION, records: vec![item.clone(), item] };
-        assert!(matches!(catalogue.validate(), Err(CatalogueError::DuplicateAppRecord(_))));
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![item.clone(), item],
+        };
+        assert!(matches!(
+            catalogue.validate(),
+            Err(CatalogueError::DuplicateAppRecord(_))
+        ));
     }
 
     #[test]
@@ -409,36 +471,58 @@ mod tests {
         let mut item = record();
         item.app_version = "4.*".into();
         assert!(matches!(
-            (CompatibilityCatalogue { schema_version: 1, records: vec![item.clone()] }).validate(),
+            (CompatibilityCatalogue {
+                schema_version: 1,
+                records: vec![item.clone()]
+            })
+            .validate(),
             Err(CatalogueError::InvalidField("app_version"))
         ));
 
         item = record();
         item.runtime_backend = "wine/*".into();
         assert!(matches!(
-            (CompatibilityCatalogue { schema_version: 1, records: vec![item.clone()] }).validate(),
+            (CompatibilityCatalogue {
+                schema_version: 1,
+                records: vec![item.clone()]
+            })
+            .validate(),
             Err(CatalogueError::InvalidField("runtime_backend"))
         ));
 
         item = record();
         item.tested_host = "nexa-*".into();
         assert!(matches!(
-            (CompatibilityCatalogue { schema_version: 1, records: vec![item.clone()] }).validate(),
+            (CompatibilityCatalogue {
+                schema_version: 1,
+                records: vec![item.clone()]
+            })
+            .validate(),
             Err(CatalogueError::InvalidField("tested_host"))
         ));
 
         item = record();
         item.graphics_driver = Some("mesa-?".into());
         assert!(matches!(
-            (CompatibilityCatalogue { schema_version: 1, records: vec![item] }).validate(),
+            (CompatibilityCatalogue {
+                schema_version: 1,
+                records: vec![item]
+            })
+            .validate(),
             Err(CatalogueError::InvalidField("graphics_driver"))
         ));
     }
 
     #[test]
     fn rejects_unknown_schema_versions() {
-        let catalogue = CompatibilityCatalogue { schema_version: 2, records: Vec::new() };
-        assert!(matches!(catalogue.validate(), Err(CatalogueError::UnsupportedSchemaVersion(2))));
+        let catalogue = CompatibilityCatalogue {
+            schema_version: 2,
+            records: Vec::new(),
+        };
+        assert!(matches!(
+            catalogue.validate(),
+            Err(CatalogueError::UnsupportedSchemaVersion(2))
+        ));
     }
 
     #[test]
@@ -448,24 +532,30 @@ mod tests {
             schema_version: CATALOGUE_SCHEMA_VERSION,
             records: vec![item],
         };
-        assert!(catalogue.find_exact_supported_claim(
-            "example.editor",
-            "4.2.1+build7",
-            RuntimeArchitecture::Amd64,
-            "fixture-backend/1.0.0",
-            "fixture-host/1.0.0",
-            ExecutionMode::Offline,
-            None,
-        ).unwrap().is_some());
-        assert!(catalogue.find_exact_supported_claim(
-            "example.editor",
-            "4.2.1+build7",
-            RuntimeArchitecture::Amd64,
-            "fixture-backend/1.0.0",
-            "different-host/1.0.0",
-            ExecutionMode::Offline,
-            None,
-        ).unwrap().is_none());
+        assert!(catalogue
+            .find_exact_supported_claim(
+                "example.editor",
+                "4.2.1+build7",
+                RuntimeArchitecture::Amd64,
+                "fixture-backend/1.0.0",
+                "fixture-host/1.0.0",
+                ExecutionMode::Offline,
+                None,
+            )
+            .unwrap()
+            .is_some());
+        assert!(catalogue
+            .find_exact_supported_claim(
+                "example.editor",
+                "4.2.1+build7",
+                RuntimeArchitecture::Amd64,
+                "fixture-backend/1.0.0",
+                "different-host/1.0.0",
+                ExecutionMode::Offline,
+                None,
+            )
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -476,15 +566,18 @@ mod tests {
             schema_version: CATALOGUE_SCHEMA_VERSION,
             records: vec![item],
         };
-        assert!(catalogue.find_exact_supported_claim(
-            "example.editor",
-            "4.2.1+build7",
-            RuntimeArchitecture::Amd64,
-            "fixture-backend/1.0.0",
-            "fixture-host/1.0.0",
-            ExecutionMode::Offline,
-            None,
-        ).unwrap().is_none());
+        assert!(catalogue
+            .find_exact_supported_claim(
+                "example.editor",
+                "4.2.1+build7",
+                RuntimeArchitecture::Amd64,
+                "fixture-backend/1.0.0",
+                "fixture-host/1.0.0",
+                ExecutionMode::Offline,
+                None,
+            )
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -495,25 +588,33 @@ mod tests {
             schema_version: CATALOGUE_SCHEMA_VERSION,
             records: vec![partial],
         };
-        let found = catalogue.find_exact_record(
-            "example.editor",
-            "4.2.1+build7",
-            RuntimeArchitecture::Amd64,
-            "fixture-backend/1.0.0",
-            "fixture-host/1.0.0",
-            ExecutionMode::Offline,
-            None,
-        ).unwrap();
-        assert_eq!(found.map(|item| item.status), Some(CompatibilityStatus::Partial));
-        assert!(catalogue.find_exact_supported_claim(
-            "example.editor",
-            "4.2.1+build7",
-            RuntimeArchitecture::Amd64,
-            "fixture-backend/1.0.0",
-            "fixture-host/1.0.0",
-            ExecutionMode::Offline,
-            None,
-        ).unwrap().is_none());
+        let found = catalogue
+            .find_exact_record(
+                "example.editor",
+                "4.2.1+build7",
+                RuntimeArchitecture::Amd64,
+                "fixture-backend/1.0.0",
+                "fixture-host/1.0.0",
+                ExecutionMode::Offline,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            found.map(|item| item.status),
+            Some(CompatibilityStatus::Partial)
+        );
+        assert!(catalogue
+            .find_exact_supported_claim(
+                "example.editor",
+                "4.2.1+build7",
+                RuntimeArchitecture::Amd64,
+                "fixture-backend/1.0.0",
+                "fixture-host/1.0.0",
+                ExecutionMode::Offline,
+                None,
+            )
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -524,40 +625,58 @@ mod tests {
             schema_version: CATALOGUE_SCHEMA_VERSION,
             records: vec![item],
         };
-        assert!(catalogue.find_exact_record(
-            "example.editor",
-            "4.2.1+build7",
-            RuntimeArchitecture::Amd64,
-            "fixture-backend/1.0.0",
-            "fixture-host/1.0.0",
-            ExecutionMode::Offline,
-            Some("mesa/25.0"),
-        ).unwrap().is_none());
+        assert!(catalogue
+            .find_exact_record(
+                "example.editor",
+                "4.2.1+build7",
+                RuntimeArchitecture::Amd64,
+                "fixture-backend/1.0.0",
+                "fixture-host/1.0.0",
+                ExecutionMode::Offline,
+                Some("mesa/25.0"),
+            )
+            .unwrap()
+            .is_none());
     }
 
     #[test]
     fn parser_rejects_invalid_json() {
-        assert!(matches!(parse_catalogue_json("{"), Err(CatalogueError::InvalidJson(_))));
+        assert!(matches!(
+            parse_catalogue_json("{"),
+            Err(CatalogueError::InvalidJson(_))
+        ));
     }
 
     #[test]
     fn parser_rejects_unknown_record_fields() {
         let input = r#"{"schema_version":1,"records":[{"unexpected":true}]}"#;
-        assert!(matches!(parse_catalogue_json(input), Err(CatalogueError::InvalidJson(_))));
+        assert!(matches!(
+            parse_catalogue_json(input),
+            Err(CatalogueError::InvalidJson(_))
+        ));
     }
 
     #[test]
     fn parser_rejects_oversized_input_before_deserialization() {
         let input = " ".repeat(MAX_CATALOGUE_BYTES + 1);
-        assert_eq!(parse_catalogue_json(&input), Err(CatalogueError::InputTooLarge));
+        assert_eq!(
+            parse_catalogue_json(&input),
+            Err(CatalogueError::InputTooLarge)
+        );
     }
 
     #[test]
     fn rejects_invalid_application_identifiers() {
         let mut item = record();
         item.app_id = "Example/../editor".into();
-        let catalogue = CompatibilityCatalogue { schema_version: CATALOGUE_SCHEMA_VERSION, records: vec![item] };
-        assert!(matches!(catalogue.validate(), Err(CatalogueError::InvalidField("app_id"))));
+        let catalogue = CompatibilityCatalogue {
+            schema_version: CATALOGUE_SCHEMA_VERSION,
+            records: vec![item],
+        };
+        assert!(matches!(
+            catalogue.validate(),
+            Err(CatalogueError::InvalidField("app_id"))
+        ));
     }
 
     #[test]

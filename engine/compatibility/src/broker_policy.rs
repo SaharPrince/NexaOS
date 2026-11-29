@@ -3,9 +3,9 @@
 //! enforcement adapter must authenticate peers and enforce decisions using
 //! descriptor-relative, symlink-safe operations and kernel isolation controls.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use serde::{Deserialize, Serialize};
 
 const MAX_APP_ID: usize = 96;
 const MAX_PATH: usize = 1024;
@@ -41,34 +41,55 @@ impl AppId {
         let value = value.into();
         if value.is_empty()
             || value.len() > MAX_APP_ID
-            || !value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
         {
             return Err(PolicyInputError::InvalidAppId);
         }
         Ok(Self(value))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
-    ReadAppData, WriteAppData, ReadDownloads, WriteDownloads,
-    ReadClipboard, WriteClipboard, SendNotifications, NetworkClient,
+    ReadAppData,
+    WriteAppData,
+    ReadDownloads,
+    WriteDownloads,
+    ReadClipboard,
+    WriteClipboard,
+    SendNotifications,
+    NetworkClient,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NetworkEndpoint { host: String, port: u16 }
+pub struct NetworkEndpoint {
+    host: String,
+    port: u16,
+}
 impl NetworkEndpoint {
     pub fn new(host: impl Into<String>, port: u16) -> Result<Self, PolicyInputError> {
         let host = host.into();
-        if !valid_host(&host) { return Err(PolicyInputError::InvalidNetworkHost); }
-        if port == 0 { return Err(PolicyInputError::InvalidNetworkPort); }
+        if !valid_host(&host) {
+            return Err(PolicyInputError::InvalidNetworkHost);
+        }
+        if port == 0 {
+            return Err(PolicyInputError::InvalidNetworkPort);
+        }
         Ok(Self { host, port })
     }
-    pub fn host(&self) -> &str { &self.host }
-    pub fn port(&self) -> u16 { self.port }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,16 +99,25 @@ pub enum BrokerOperation {
     ReadDownloads { relative_path: String },
     WriteDownloads { relative_path: String },
     Connect { host: String, port: u16 },
-    ReadClipboard, WriteClipboard, SendNotification,
+    ReadClipboard,
+    WriteClipboard,
+    SendNotification,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenyReason {
-    UnknownApplication, CapabilityNotGranted, EndpointNotGranted, PathNotGranted,
-    InvalidPath, InvalidEndpoint,
+    UnknownApplication,
+    CapabilityNotGranted,
+    EndpointNotGranted,
+    PathNotGranted,
+    InvalidPath,
+    InvalidEndpoint,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BrokerDecision { Allow(Capability), Deny(DenyReason) }
+pub enum BrokerDecision {
+    Allow(Capability),
+    Deny(DenyReason),
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,8 +149,9 @@ pub struct BrokerPolicyChange {
 /// Pure policy evaluator. All permissions are explicit and independently scoped.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BrokerPolicy { applications: BTreeMap<AppId, AppGrant> }
-
+pub struct BrokerPolicy {
+    applications: BTreeMap<AppId, AppGrant>,
+}
 
 /// Errors while encoding or loading a bounded broker permission snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,11 +173,22 @@ impl fmt::Display for BrokerPolicySnapshotError {
             Self::InvalidJson => write!(f, "broker policy snapshot is invalid"),
             Self::TooManyApplications => write!(f, "broker policy contains too many applications"),
             Self::TooManyEndpoints => write!(f, "broker policy contains too many endpoints"),
-            Self::TooManyDownloadPathGrants => write!(f, "broker policy contains too many download path grants"),
-            Self::InvalidDownloadPathGrant => write!(f, "broker policy contains an invalid download path grant"),
-            Self::InvalidApplicationId => write!(f, "broker policy contains an invalid application identifier"),
-            Self::InvalidEndpoint => write!(f, "broker policy contains an invalid network endpoint"),
-            Self::EndpointWithoutNetworkCapability => write!(f, "network endpoint exists without the network capability"),
+            Self::TooManyDownloadPathGrants => {
+                write!(f, "broker policy contains too many download path grants")
+            }
+            Self::InvalidDownloadPathGrant => {
+                write!(f, "broker policy contains an invalid download path grant")
+            }
+            Self::InvalidApplicationId => write!(
+                f,
+                "broker policy contains an invalid application identifier"
+            ),
+            Self::InvalidEndpoint => {
+                write!(f, "broker policy contains an invalid network endpoint")
+            }
+            Self::EndpointWithoutNetworkCapability => {
+                write!(f, "network endpoint exists without the network capability")
+            }
         }
     }
 }
@@ -156,13 +198,18 @@ impl BrokerPolicy {
     /// Produce a deterministic, exact diff suitable for a consent/review UI.
     /// The diff describes policy data only and does not apply any changes.
     pub fn changes_to(&self, candidate: &BrokerPolicy) -> Vec<BrokerPolicyChange> {
-        let app_ids = self.applications.keys()
+        let app_ids = self
+            .applications
+            .keys()
             .chain(candidate.applications.keys())
             .cloned()
             .collect::<BTreeSet<_>>();
         let mut changes = BTreeSet::new();
         for app in app_ids {
-            match (self.applications.get(&app), candidate.applications.get(&app)) {
+            match (
+                self.applications.get(&app),
+                candidate.applications.get(&app),
+            ) {
                 (None, Some(_)) => {
                     changes.insert(BrokerPolicyChange {
                         app,
@@ -225,8 +272,8 @@ impl BrokerPolicy {
     /// access-controlled persistence and must not treat JSON as authenticated.
     pub fn encode_snapshot(&self) -> Result<String, BrokerPolicySnapshotError> {
         self.validate_snapshot()?;
-        let encoded = serde_json::to_string(self)
-            .map_err(|_| BrokerPolicySnapshotError::InvalidJson)?;
+        let encoded =
+            serde_json::to_string(self).map_err(|_| BrokerPolicySnapshotError::InvalidJson)?;
         if encoded.len() > MAX_BROKER_POLICY_BYTES {
             return Err(BrokerPolicySnapshotError::TooLarge);
         }
@@ -238,8 +285,8 @@ impl BrokerPolicy {
         if input.len() > MAX_BROKER_POLICY_BYTES {
             return Err(BrokerPolicySnapshotError::TooLarge);
         }
-        let policy: Self = serde_json::from_str(input)
-            .map_err(|_| BrokerPolicySnapshotError::InvalidJson)?;
+        let policy: Self =
+            serde_json::from_str(input).map_err(|_| BrokerPolicySnapshotError::InvalidJson)?;
         policy.validate_snapshot()?;
         Ok(policy)
     }
@@ -255,7 +302,11 @@ impl BrokerPolicy {
             if grant.download_paths.len() > MAX_DOWNLOAD_PATH_GRANTS_PER_APP {
                 return Err(BrokerPolicySnapshotError::TooManyDownloadPathGrants);
             }
-            if grant.download_paths.iter().any(|path| !valid_relative_path(path)) {
+            if grant
+                .download_paths
+                .iter()
+                .any(|path| !valid_relative_path(path))
+            {
                 return Err(BrokerPolicySnapshotError::InvalidDownloadPathGrant);
             }
             if grant.endpoints.len() > MAX_POLICY_ENDPOINTS_PER_APP {
@@ -281,26 +332,31 @@ impl BrokerPolicy {
     /// An OS adapter must resolve these roots beneath a trusted Downloads
     /// directory descriptor; it must not concatenate them into host paths.
     pub fn approved_download_paths<'a>(&'a self, app: &AppId) -> Vec<&'a str> {
-        self.applications.get(app).map(|grant| {
-            grant.download_paths.iter().map(String::as_str).collect()
-        }).unwrap_or_default()
+        self.applications
+            .get(app)
+            .map(|grant| grant.download_paths.iter().map(String::as_str).collect())
+            .unwrap_or_default()
     }
 
     /// Check one explicit capability without exposing the internal grant map.
     pub fn has_capability(&self, app: &AppId, capability: Capability) -> bool {
-        self.applications.get(app)
+        self.applications
+            .get(app)
             .is_some_and(|grant| grant.capabilities.contains(&capability))
     }
 
     /// Return the exact host/port allowlist in deterministic order.
     pub fn approved_network_endpoints(&self, app: &AppId) -> Vec<NetworkEndpoint> {
-        self.applications.get(app).map(|grant| {
-            grant.endpoints.iter().cloned().collect()
-        }).unwrap_or_default()
+        self.applications
+            .get(app)
+            .map(|grant| grant.endpoints.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub(crate) fn has_download_path_grants(&self, app: &AppId) -> bool {
-        self.applications.get(app).is_some_and(|grant| !grant.download_paths.is_empty())
+        self.applications
+            .get(app)
+            .is_some_and(|grant| !grant.download_paths.is_empty())
     }
 
     pub(crate) fn has_download_capability(&self, app: &AppId) -> bool {
@@ -317,15 +373,23 @@ impl BrokerPolicy {
     /// This does not grant read or write capability by itself.
     pub fn grant_download_path(&mut self, app: &AppId, relative_root: impl Into<String>) -> bool {
         let relative_root = relative_root.into();
-        if !valid_relative_path(&relative_root) { return false; }
-        let Some(grant) = self.applications.get_mut(app) else { return false };
+        if !valid_relative_path(&relative_root) {
+            return false;
+        }
+        let Some(grant) = self.applications.get_mut(app) else {
+            return false;
+        };
         if grant.download_paths.len() >= MAX_DOWNLOAD_PATH_GRANTS_PER_APP
-            && !grant.download_paths.contains(&relative_root) { return false; }
+            && !grant.download_paths.contains(&relative_root)
+        {
+            return false;
+        }
         grant.download_paths.insert(relative_root)
     }
 
     pub fn revoke_download_path(&mut self, app: &AppId, relative_root: &str) -> bool {
-        self.applications.get_mut(app)
+        self.applications
+            .get_mut(app)
             .is_some_and(|grant| grant.download_paths.remove(relative_root))
     }
 
@@ -335,26 +399,33 @@ impl BrokerPolicy {
     }
 
     pub fn grant_capability(&mut self, app: &AppId, capability: Capability) -> bool {
-        self.applications.get_mut(app)
+        self.applications
+            .get_mut(app)
             .is_some_and(|grant| grant.capabilities.insert(capability))
     }
     /// Grants exactly one host/port pair; no wildcard or implicit subdomain.
     pub fn grant_network_endpoint(&mut self, app: &AppId, endpoint: NetworkEndpoint) -> bool {
-        let Some(grant) = self.applications.get_mut(app) else { return false };
+        let Some(grant) = self.applications.get_mut(app) else {
+            return false;
+        };
         let capability_added = grant.capabilities.insert(Capability::NetworkClient);
         let endpoint_added = grant.endpoints.insert(endpoint);
         capability_added || endpoint_added
     }
     pub fn revoke_capability(&mut self, app: &AppId, capability: Capability) -> bool {
-        let Some(grant) = self.applications.get_mut(app) else { return false };
+        let Some(grant) = self.applications.get_mut(app) else {
+            return false;
+        };
         let removed = grant.capabilities.remove(&capability);
         if capability == Capability::NetworkClient {
             // Revoking the network capability must not leave dormant endpoint
             // grants that become active if the capability is granted again.
             grant.endpoints.clear();
         }
-        if matches!(capability, Capability::ReadDownloads | Capability::WriteDownloads)
-            && !grant.capabilities.contains(&Capability::ReadDownloads)
+        if matches!(
+            capability,
+            Capability::ReadDownloads | Capability::WriteDownloads
+        ) && !grant.capabilities.contains(&Capability::ReadDownloads)
             && !grant.capabilities.contains(&Capability::WriteDownloads)
         {
             // Drop path scopes when the app no longer has either Downloads
@@ -364,7 +435,9 @@ impl BrokerPolicy {
         removed
     }
     pub fn revoke_network_endpoint(&mut self, app: &AppId, endpoint: &NetworkEndpoint) -> bool {
-        let Some(grant) = self.applications.get_mut(app) else { return false };
+        let Some(grant) = self.applications.get_mut(app) else {
+            return false;
+        };
         let removed = grant.endpoints.remove(endpoint);
         if removed && grant.endpoints.is_empty() {
             grant.capabilities.remove(&Capability::NetworkClient);
@@ -378,22 +451,30 @@ impl BrokerPolicy {
         };
         let required = match operation {
             BrokerOperation::ReadAppData { relative_path } => {
-                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                if !valid_relative_path(relative_path) {
+                    return BrokerDecision::Deny(DenyReason::InvalidPath);
+                }
                 Capability::ReadAppData
             }
             BrokerOperation::WriteAppData { relative_path } => {
-                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                if !valid_relative_path(relative_path) {
+                    return BrokerDecision::Deny(DenyReason::InvalidPath);
+                }
                 Capability::WriteAppData
             }
             BrokerOperation::ReadDownloads { relative_path } => {
-                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                if !valid_relative_path(relative_path) {
+                    return BrokerDecision::Deny(DenyReason::InvalidPath);
+                }
                 if !download_path_granted(&grant.download_paths, relative_path) {
                     return BrokerDecision::Deny(DenyReason::PathNotGranted);
                 }
                 Capability::ReadDownloads
             }
             BrokerOperation::WriteDownloads { relative_path } => {
-                if !valid_relative_path(relative_path) { return BrokerDecision::Deny(DenyReason::InvalidPath); }
+                if !valid_relative_path(relative_path) {
+                    return BrokerDecision::Deny(DenyReason::InvalidPath);
+                }
                 if !download_path_granted(&grant.download_paths, relative_path) {
                     return BrokerDecision::Deny(DenyReason::PathNotGranted);
                 }
@@ -429,7 +510,9 @@ impl BrokerPolicy {
 fn download_path_granted(grants: &BTreeSet<String>, requested: &str) -> bool {
     grants.iter().any(|root| {
         requested == root
-            || requested.strip_prefix(root).is_some_and(|tail| tail.starts_with('/'))
+            || requested
+                .strip_prefix(root)
+                .is_some_and(|tail| tail.starts_with('/'))
     })
 }
 
@@ -440,7 +523,9 @@ pub(crate) fn valid_relative_path(path: &str) -> bool {
         && !path.contains('\\')
         && !path.contains(':')
         && !path.chars().any(char::is_control)
-        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn valid_host(host: &str) -> bool {
@@ -454,17 +539,26 @@ fn valid_host(host: &str) -> bool {
         && host.split('.').all(|label| {
             !label.is_empty()
                 && label.len() <= 63
-                && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                && label.as_bytes().first().is_some_and(|b| b.is_ascii_alphanumeric())
-                && label.as_bytes().last().is_some_and(|b| b.is_ascii_alphanumeric())
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && label
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_alphanumeric())
+                && label
+                    .as_bytes()
+                    .last()
+                    .is_some_and(|b| b.is_ascii_alphanumeric())
         })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn app() -> AppId { AppId::new("publisher.product").unwrap() }
-
+    fn app() -> AppId {
+        AppId::new("publisher.product").unwrap()
+    }
 
     #[test]
     fn approved_download_paths_are_returned_in_stable_order() {
@@ -477,7 +571,9 @@ mod tests {
             policy.approved_download_paths(&application),
             vec!["Alpha", "Zeta"]
         );
-        assert!(policy.approved_download_paths(&AppId::new("unknown.app").unwrap()).is_empty());
+        assert!(policy
+            .approved_download_paths(&AppId::new("unknown.app").unwrap())
+            .is_empty());
     }
 
     #[test]
@@ -491,9 +587,12 @@ mod tests {
 
         assert!(policy.revoke_capability(&application, Capability::ReadDownloads));
         assert_eq!(
-            policy.authorize(&application, &BrokerOperation::WriteDownloads {
-                relative_path: "School/notes.pdf".into()
-            }),
+            policy.authorize(
+                &application,
+                &BrokerOperation::WriteDownloads {
+                    relative_path: "School/notes.pdf".into()
+                }
+            ),
             BrokerDecision::Allow(Capability::WriteDownloads)
         );
         assert!(policy.revoke_capability(&application, Capability::WriteDownloads));
@@ -501,9 +600,12 @@ mod tests {
 
         policy.grant_capability(&application, Capability::ReadDownloads);
         assert_eq!(
-            policy.authorize(&application, &BrokerOperation::ReadDownloads {
-                relative_path: "School/notes.pdf".into()
-            }),
+            policy.authorize(
+                &application,
+                &BrokerOperation::ReadDownloads {
+                    relative_path: "School/notes.pdf".into()
+                }
+            ),
             BrokerDecision::Deny(DenyReason::PathNotGranted)
         );
     }
@@ -516,35 +618,50 @@ mod tests {
         policy.grant_capability(&application, Capability::ReadDownloads);
         policy.grant_capability(&application, Capability::WriteDownloads);
         assert_eq!(
-            policy.authorize(&application, &BrokerOperation::ReadDownloads {
-                relative_path: "School/notes.pdf".into()
-            }),
+            policy.authorize(
+                &application,
+                &BrokerOperation::ReadDownloads {
+                    relative_path: "School/notes.pdf".into()
+                }
+            ),
             BrokerDecision::Deny(DenyReason::PathNotGranted)
         );
         assert!(policy.grant_download_path(&application, "School"));
         assert_eq!(
-            policy.authorize(&application, &BrokerOperation::ReadDownloads {
-                relative_path: "School/notes.pdf".into()
-            }),
+            policy.authorize(
+                &application,
+                &BrokerOperation::ReadDownloads {
+                    relative_path: "School/notes.pdf".into()
+                }
+            ),
             BrokerDecision::Allow(Capability::ReadDownloads)
         );
         assert_eq!(
-            policy.authorize(&application, &BrokerOperation::WriteDownloads {
-                relative_path: "School/notes.pdf".into()
-            }),
+            policy.authorize(
+                &application,
+                &BrokerOperation::WriteDownloads {
+                    relative_path: "School/notes.pdf".into()
+                }
+            ),
             BrokerDecision::Allow(Capability::WriteDownloads)
         );
         assert_eq!(
-            policy.authorize(&application, &BrokerOperation::ReadDownloads {
-                relative_path: "Schoolwork/notes.pdf".into()
-            }),
+            policy.authorize(
+                &application,
+                &BrokerOperation::ReadDownloads {
+                    relative_path: "Schoolwork/notes.pdf".into()
+                }
+            ),
             BrokerDecision::Deny(DenyReason::PathNotGranted)
         );
         assert!(policy.revoke_download_path(&application, "School"));
         assert_eq!(
-            policy.authorize(&application, &BrokerOperation::ReadDownloads {
-                relative_path: "School/notes.pdf".into()
-            }),
+            policy.authorize(
+                &application,
+                &BrokerOperation::ReadDownloads {
+                    relative_path: "School/notes.pdf".into()
+                }
+            ),
             BrokerDecision::Deny(DenyReason::PathNotGranted)
         );
     }
@@ -568,15 +685,34 @@ mod tests {
         );
         let encoded = policy.encode_snapshot().unwrap();
         let decoded = BrokerPolicy::parse_snapshot(&encoded).unwrap();
-        assert_eq!(decoded.authorize(&app(), &BrokerOperation::ReadAppData {
-            relative_path: "prefs.json".into()
-        }), BrokerDecision::Allow(Capability::ReadAppData));
-        assert_eq!(decoded.authorize(&app(), &BrokerOperation::Connect {
-            host: "updates.example.com".into(), port: 443
-        }), BrokerDecision::Allow(Capability::NetworkClient));
-        assert_eq!(decoded.authorize(&app(), &BrokerOperation::WriteAppData {
-            relative_path: "prefs.json".into()
-        }), BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+        assert_eq!(
+            decoded.authorize(
+                &app(),
+                &BrokerOperation::ReadAppData {
+                    relative_path: "prefs.json".into()
+                }
+            ),
+            BrokerDecision::Allow(Capability::ReadAppData)
+        );
+        assert_eq!(
+            decoded.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "updates.example.com".into(),
+                    port: 443
+                }
+            ),
+            BrokerDecision::Allow(Capability::NetworkClient)
+        );
+        assert_eq!(
+            decoded.authorize(
+                &app(),
+                &BrokerOperation::WriteAppData {
+                    relative_path: "prefs.json".into()
+                }
+            ),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        );
     }
 
     #[test]
@@ -605,17 +741,24 @@ mod tests {
         let mut policy = BrokerPolicy::default();
         policy.register_application(app());
         policy.grant_capability(&app(), Capability::ReadClipboard);
-        assert_eq!(policy.encode_snapshot().unwrap(), policy.encode_snapshot().unwrap());
+        assert_eq!(
+            policy.encode_snapshot().unwrap(),
+            policy.encode_snapshot().unwrap()
+        );
     }
 
     #[test]
     fn unknown_apps_and_ungranted_capabilities_are_denied() {
         let mut policy = BrokerPolicy::default();
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadClipboard),
-            BrokerDecision::Deny(DenyReason::UnknownApplication));
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::ReadClipboard),
+            BrokerDecision::Deny(DenyReason::UnknownApplication)
+        );
         policy.register_application(app());
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadClipboard),
-            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::ReadClipboard),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        );
     }
 
     #[test]
@@ -623,16 +766,37 @@ mod tests {
         let mut policy = BrokerPolicy::default();
         policy.register_application(app());
         policy.grant_capability(&app(), Capability::ReadAppData);
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadAppData { relative_path: "prefs.json".into() }),
-            BrokerDecision::Allow(Capability::ReadAppData));
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::WriteAppData { relative_path: "prefs.json".into() }),
-            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+        assert_eq!(
+            policy.authorize(
+                &app(),
+                &BrokerOperation::ReadAppData {
+                    relative_path: "prefs.json".into()
+                }
+            ),
+            BrokerDecision::Allow(Capability::ReadAppData)
+        );
+        assert_eq!(
+            policy.authorize(
+                &app(),
+                &BrokerOperation::WriteAppData {
+                    relative_path: "prefs.json".into()
+                }
+            ),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        );
     }
 
     #[test]
     fn traversal_and_host_paths_are_rejected() {
-        for path in ["../secret", "a/../../secret", "/etc/passwd", "C:/secret",
-            r"a\..\secret", "a//b", "a/./b"] {
+        for path in [
+            "../secret",
+            "a/../../secret",
+            "/etc/passwd",
+            "C:/secret",
+            r"a\..\secret",
+            "a//b",
+            "a/./b",
+        ] {
             assert!(!valid_relative_path(path), "accepted unsafe path: {path}");
         }
     }
@@ -643,22 +807,49 @@ mod tests {
         policy.register_application(app());
         let endpoint = NetworkEndpoint::new("updates.example.com", 443).unwrap();
         policy.grant_network_endpoint(&app(), endpoint.clone());
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::Connect {
-            host: "updates.example.com".into(), port: 443 }),
-            BrokerDecision::Allow(Capability::NetworkClient));
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::Connect {
-            host: "api.example.com".into(), port: 443 }),
-            BrokerDecision::Deny(DenyReason::EndpointNotGranted));
+        assert_eq!(
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "updates.example.com".into(),
+                    port: 443
+                }
+            ),
+            BrokerDecision::Allow(Capability::NetworkClient)
+        );
+        assert_eq!(
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "api.example.com".into(),
+                    port: 443
+                }
+            ),
+            BrokerDecision::Deny(DenyReason::EndpointNotGranted)
+        );
         policy.revoke_capability(&app(), Capability::NetworkClient);
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::Connect {
-            host: "updates.example.com".into(), port: 443 }),
-            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+        assert_eq!(
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "updates.example.com".into(),
+                    port: 443
+                }
+            ),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        );
     }
 
     #[test]
     fn malformed_endpoints_fail_closed() {
-        for host in ["EXAMPLE.com", ".example.com", "example.com.", "example..com",
-            "example.com/path", "example.com:443"] {
+        for host in [
+            "EXAMPLE.com",
+            ".example.com",
+            "example.com.",
+            "example..com",
+            "example.com/path",
+            "example.com:443",
+        ] {
             assert!(NetworkEndpoint::new(host, 443).is_err());
         }
         assert!(NetworkEndpoint::new("example.com", 0).is_err());
@@ -693,8 +884,10 @@ mod tests {
         policy.register_application(app());
         policy.grant_capability(&app(), Capability::ReadClipboard);
         assert!(policy.revoke_capability(&app(), Capability::ReadClipboard));
-        assert_eq!(policy.authorize(&app(), &BrokerOperation::ReadClipboard),
-            BrokerDecision::Deny(DenyReason::CapabilityNotGranted));
+        assert_eq!(
+            policy.authorize(&app(), &BrokerOperation::ReadClipboard),
+            BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
+        );
     }
 
     #[test]
@@ -705,18 +898,24 @@ mod tests {
         assert!(policy.grant_network_endpoint(&app(), endpoint));
         assert!(policy.revoke_capability(&app(), Capability::NetworkClient));
         assert_eq!(
-            policy.authorize(&app(), &BrokerOperation::Connect {
-                host: "updates.example.com".into(),
-                port: 443,
-            }),
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "updates.example.com".into(),
+                    port: 443,
+                }
+            ),
             BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
         );
         policy.grant_capability(&app(), Capability::NetworkClient);
         assert_eq!(
-            policy.authorize(&app(), &BrokerOperation::Connect {
-                host: "updates.example.com".into(),
-                port: 443,
-            }),
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "updates.example.com".into(),
+                    port: 443,
+                }
+            ),
             BrokerDecision::Deny(DenyReason::EndpointNotGranted)
         );
     }
@@ -729,10 +928,13 @@ mod tests {
         assert!(policy.grant_network_endpoint(&app(), endpoint.clone()));
         assert!(policy.revoke_network_endpoint(&app(), &endpoint));
         assert_eq!(
-            policy.authorize(&app(), &BrokerOperation::Connect {
-                host: "updates.example.com".into(),
-                port: 443,
-            }),
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "updates.example.com".into(),
+                    port: 443,
+                }
+            ),
             BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
         );
     }
@@ -758,17 +960,23 @@ mod tests {
 
         assert!(policy.revoke_network_endpoint(&app(), &updates));
         assert_eq!(
-            policy.authorize(&app(), &BrokerOperation::Connect {
-                host: "updates.example.com".into(),
-                port: 443,
-            }),
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "updates.example.com".into(),
+                    port: 443,
+                }
+            ),
             BrokerDecision::Deny(DenyReason::EndpointNotGranted)
         );
         assert_eq!(
-            policy.authorize(&app(), &BrokerOperation::Connect {
-                host: "api.example.com".into(),
-                port: 443,
-            }),
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "api.example.com".into(),
+                    port: 443,
+                }
+            ),
             BrokerDecision::Allow(Capability::NetworkClient)
         );
     }
@@ -791,10 +999,13 @@ mod tests {
 
         assert!(!policy.revoke_network_endpoint(&app(), &absent));
         assert_eq!(
-            policy.authorize(&app(), &BrokerOperation::Connect {
-                host: "absent.example.com".into(),
-                port: 443,
-            }),
+            policy.authorize(
+                &app(),
+                &BrokerOperation::Connect {
+                    host: "absent.example.com".into(),
+                    port: 443,
+                }
+            ),
             BrokerDecision::Deny(DenyReason::EndpointNotGranted)
         );
     }

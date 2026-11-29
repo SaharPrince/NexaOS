@@ -16,16 +16,16 @@ pub const MAX_LAUNCH_RECORDS: usize = 256;
 
 mod installation_plan;
 pub use installation_plan::{
-    ArchitectureSupport, FirmwareMode, HostFacts, InstallationPlan, PlanBlocker,
-    PlanStatus, PlanWarning, TargetDiscoveryStatus,
+    ArchitectureSupport, FirmwareMode, HostFacts, InstallationPlan, PlanBlocker, PlanStatus,
+    PlanWarning, TargetDiscoveryStatus,
 };
 
 mod preferences;
 pub use preferences::{
     parse_desktop_preferences_json, AccessibilityPreferences, AppearancePreferences,
     DesktopPreferences, DesktopPreferencesError, FileManagerPreferences, FileSortOrder,
-    FocusPolicy, PanelEdge, PanelPreferences, TaskbarLabelMode, ThemeMode,
-    WindowPreferences, DESKTOP_PREFERENCES_SCHEMA_VERSION, MAX_DESKTOP_PREFERENCES_BYTES,
+    FocusPolicy, PanelEdge, PanelPreferences, TaskbarLabelMode, ThemeMode, WindowPreferences,
+    DESKTOP_PREFERENCES_SCHEMA_VERSION, MAX_DESKTOP_PREFERENCES_BYTES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

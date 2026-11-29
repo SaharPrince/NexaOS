@@ -35,14 +35,18 @@ pub struct ResourceReservation {
 
 impl ResourceReservation {
     pub fn from_profile(profile: &SandboxProfile) -> Result<Self, ResourceBudgetError> {
-        profile.validate().map_err(ResourceBudgetError::InvalidProfile)?;
+        profile
+            .validate()
+            .map_err(ResourceBudgetError::InvalidProfile)?;
         let limits: &ResourceLimits = &profile.limits;
         let scaled = u128::from(limits.cpu_quota_micros) * 1_000;
         let period = u128::from(limits.cpu_period_micros);
-        let cpu_milli_cores = scaled.checked_add(period - 1)
-            .ok_or(ResourceBudgetError::ArithmeticOverflow)? / period;
-        let cpu_milli_cores = u64::try_from(cpu_milli_cores)
-            .map_err(|_| ResourceBudgetError::ArithmeticOverflow)?;
+        let cpu_milli_cores = scaled
+            .checked_add(period - 1)
+            .ok_or(ResourceBudgetError::ArithmeticOverflow)?
+            / period;
+        let cpu_milli_cores =
+            u64::try_from(cpu_milli_cores).map_err(|_| ResourceBudgetError::ArithmeticOverflow)?;
         Ok(Self {
             memory_bytes: limits.memory_bytes,
             cpu_milli_cores,
@@ -53,7 +57,12 @@ impl ResourceReservation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResourceDimension { Memory, Cpu, Processes, FileDescriptors }
+pub enum ResourceDimension {
+    Memory,
+    Cpu,
+    Processes,
+    FileDescriptors,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResourceBudgetError {
@@ -66,7 +75,9 @@ impl fmt::Display for ResourceBudgetError {
         match self {
             Self::InvalidProfile(error) => write!(f, "resource profile rejected: {error}"),
             Self::ArithmeticOverflow => f.write_str("aggregate resource accounting overflowed"),
-            Self::BudgetExceeded(dimension) => write!(f, "aggregate resource budget exceeded: {dimension:?}"),
+            Self::BudgetExceeded(dimension) => {
+                write!(f, "aggregate resource budget exceeded: {dimension:?}")
+            }
         }
     }
 }
@@ -81,10 +92,18 @@ pub struct ResourceBudget {
 
 impl ResourceBudget {
     pub fn new(limits: ResourceBudgetLimits) -> Self {
-        Self { limits, reservations: BTreeMap::new(), usage: ResourceBudgetUsage::default() }
+        Self {
+            limits,
+            reservations: BTreeMap::new(),
+            usage: ResourceBudgetUsage::default(),
+        }
     }
-    pub fn limits(&self) -> ResourceBudgetLimits { self.limits }
-    pub fn usage(&self) -> ResourceBudgetUsage { self.usage }
+    pub fn limits(&self) -> ResourceBudgetLimits {
+        self.limits
+    }
+    pub fn usage(&self) -> ResourceBudgetUsage {
+        self.usage
+    }
     pub fn reservation_for(&self, app: &AppId) -> Option<ResourceReservation> {
         self.reservations.get(app).copied()
     }
@@ -101,16 +120,22 @@ impl ResourceBudget {
         candidate.insert(app, reservation);
         let usage = aggregate(&candidate)?;
         if usage.memory_bytes > self.limits.memory_bytes {
-            return Err(ResourceBudgetError::BudgetExceeded(ResourceDimension::Memory));
+            return Err(ResourceBudgetError::BudgetExceeded(
+                ResourceDimension::Memory,
+            ));
         }
         if usage.cpu_milli_cores > self.limits.cpu_milli_cores {
             return Err(ResourceBudgetError::BudgetExceeded(ResourceDimension::Cpu));
         }
         if usage.process_count > self.limits.process_count {
-            return Err(ResourceBudgetError::BudgetExceeded(ResourceDimension::Processes));
+            return Err(ResourceBudgetError::BudgetExceeded(
+                ResourceDimension::Processes,
+            ));
         }
         if usage.open_file_descriptors > self.limits.open_file_descriptors {
-            return Err(ResourceBudgetError::BudgetExceeded(ResourceDimension::FileDescriptors));
+            return Err(ResourceBudgetError::BudgetExceeded(
+                ResourceDimension::FileDescriptors,
+            ));
         }
         self.reservations = candidate;
         self.usage = usage;
@@ -118,12 +143,16 @@ impl ResourceBudget {
     }
 
     pub fn release(&mut self, app: &AppId) -> bool {
-        if self.reservations.remove(app).is_none() { return false; }
+        if self.reservations.remove(app).is_none() {
+            return false;
+        }
         self.usage = aggregate(&self.reservations)
             .expect("previously accepted reservations cannot overflow when reduced");
         true
     }
-    pub fn application_count(&self) -> usize { self.reservations.len() }
+    pub fn application_count(&self) -> usize {
+        self.reservations.len()
+    }
 }
 
 fn aggregate(
@@ -131,13 +160,21 @@ fn aggregate(
 ) -> Result<ResourceBudgetUsage, ResourceBudgetError> {
     let mut usage = ResourceBudgetUsage::default();
     for item in reservations.values() {
-        usage.memory_bytes = usage.memory_bytes.checked_add(item.memory_bytes)
+        usage.memory_bytes = usage
+            .memory_bytes
+            .checked_add(item.memory_bytes)
             .ok_or(ResourceBudgetError::ArithmeticOverflow)?;
-        usage.cpu_milli_cores = usage.cpu_milli_cores.checked_add(item.cpu_milli_cores)
+        usage.cpu_milli_cores = usage
+            .cpu_milli_cores
+            .checked_add(item.cpu_milli_cores)
             .ok_or(ResourceBudgetError::ArithmeticOverflow)?;
-        usage.process_count = usage.process_count.checked_add(item.process_count)
+        usage.process_count = usage
+            .process_count
+            .checked_add(item.process_count)
             .ok_or(ResourceBudgetError::ArithmeticOverflow)?;
-        usage.open_file_descriptors = usage.open_file_descriptors.checked_add(item.open_file_descriptors)
+        usage.open_file_descriptors = usage
+            .open_file_descriptors
+            .checked_add(item.open_file_descriptors)
             .ok_or(ResourceBudgetError::ArithmeticOverflow)?;
     }
     Ok(usage)
@@ -155,7 +192,10 @@ mod tests {
             version: SANDBOX_POLICY_VERSION,
             network: NetworkMode::None,
             environment: HostEnvironmentMode::EmptyAllowlist,
-            filesystem: vec![FilesystemAccess::PrivateAppData, FilesystemAccess::ReadOnlyRuntime],
+            filesystem: vec![
+                FilesystemAccess::PrivateAppData,
+                FilesystemAccess::ReadOnlyRuntime,
+            ],
             limits: ResourceLimits {
                 memory_bytes: memory,
                 cpu_quota_micros: quota,
@@ -167,7 +207,9 @@ mod tests {
             runtime_directory: "/usr/lib/nexa/runtime/wine".into(),
         }
     }
-    fn app(value: &str) -> AppId { AppId::new(value).unwrap() }
+    fn app(value: &str) -> AppId {
+        AppId::new(value).unwrap()
+    }
     fn limits() -> ResourceBudgetLimits {
         ResourceBudgetLimits {
             memory_bytes: 1024,
@@ -180,8 +222,12 @@ mod tests {
     #[test]
     fn reservations_accumulate_all_resource_dimensions() {
         let mut budget = ResourceBudget::new(limits());
-        budget.reserve(app("publisher.one"), &profile(400, 25_000, 20, 200)).unwrap();
-        let usage = budget.reserve(app("publisher.two"), &profile(500, 50_000, 30, 300)).unwrap();
+        budget
+            .reserve(app("publisher.one"), &profile(400, 25_000, 20, 200))
+            .unwrap();
+        let usage = budget
+            .reserve(app("publisher.two"), &profile(500, 50_000, 30, 300))
+            .unwrap();
         assert_eq!(usage.memory_bytes, 900);
         assert_eq!(usage.cpu_milli_cores, 750);
         assert_eq!(usage.process_count, 50);
@@ -191,11 +237,15 @@ mod tests {
     #[test]
     fn rejected_reservation_preserves_previous_usage_and_entry() {
         let mut budget = ResourceBudget::new(limits());
-        budget.reserve(app("publisher.one"), &profile(800, 25_000, 20, 200)).unwrap();
+        budget
+            .reserve(app("publisher.one"), &profile(800, 25_000, 20, 200))
+            .unwrap();
         let before = budget.usage();
         assert_eq!(
             budget.reserve(app("publisher.two"), &profile(300, 25_000, 20, 200)),
-            Err(ResourceBudgetError::BudgetExceeded(ResourceDimension::Memory))
+            Err(ResourceBudgetError::BudgetExceeded(
+                ResourceDimension::Memory
+            ))
         );
         assert_eq!(budget.usage(), before);
         assert_eq!(budget.application_count(), 1);
@@ -204,8 +254,12 @@ mod tests {
     #[test]
     fn replacing_one_apps_reservation_does_not_double_count_it() {
         let mut budget = ResourceBudget::new(limits());
-        budget.reserve(app("publisher.one"), &profile(400, 25_000, 20, 200)).unwrap();
-        budget.reserve(app("publisher.one"), &profile(600, 50_000, 30, 300)).unwrap();
+        budget
+            .reserve(app("publisher.one"), &profile(400, 25_000, 20, 200))
+            .unwrap();
+        budget
+            .reserve(app("publisher.one"), &profile(600, 50_000, 30, 300))
+            .unwrap();
         assert_eq!(budget.usage().memory_bytes, 600);
         assert_eq!(budget.application_count(), 1);
     }
@@ -213,7 +267,9 @@ mod tests {
     #[test]
     fn release_reclaims_all_accounted_resources() {
         let mut budget = ResourceBudget::new(limits());
-        budget.reserve(app("publisher.one"), &profile(400, 25_000, 20, 200)).unwrap();
+        budget
+            .reserve(app("publisher.one"), &profile(400, 25_000, 20, 200))
+            .unwrap();
         assert!(budget.release(&app("publisher.one")));
         assert_eq!(budget.usage(), ResourceBudgetUsage::default());
         assert!(!budget.release(&app("publisher.one")));

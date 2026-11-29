@@ -42,7 +42,11 @@ impl KernelRelease {
         if parts.next().is_some() {
             return Err(KernelReleaseError::InvalidFormat);
         }
-        Ok(Self { major, minor, patch })
+        Ok(Self {
+            major,
+            minor,
+            patch,
+        })
     }
 
     pub const fn meets_minimum(self) -> bool {
@@ -56,7 +60,9 @@ fn parse_component(value: Option<&str>) -> Result<u32, KernelReleaseError> {
     if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(KernelReleaseError::InvalidFormat);
     }
-    value.parse().map_err(|_| KernelReleaseError::ComponentOverflow)
+    value
+        .parse()
+        .map_err(|_| KernelReleaseError::ComponentOverflow)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +103,9 @@ impl LinuxHostPreflight {
             blockers.push("cgroup v2 is not visible at /sys/fs/cgroup".into());
         }
         for controller in &self.missing_cgroup_controllers {
-            blockers.push(format!("required cgroup v2 controller is unavailable: {controller}"));
+            blockers.push(format!(
+                "required cgroup v2 controller is unavailable: {controller}"
+            ));
         }
         if !self.seccomp_filter_interface_present {
             blockers.push("seccomp filter interface is not visible".into());
@@ -122,15 +130,16 @@ pub fn probe_current_linux_host() -> LinuxHostPreflight {
     let release_text = read_bounded("/proc/sys/kernel/osrelease")
         .ok()
         .map(|value| value.trim().to_owned());
-    let kernel_release = release_text
-        .as_deref()
-        .and_then(|value| match KernelRelease::parse(value) {
-            Ok(release) => Some(release),
-            Err(_) => {
-                probe_errors.push("kernel release");
-                None
-            }
-        });
+    let kernel_release =
+        release_text
+            .as_deref()
+            .and_then(|value| match KernelRelease::parse(value) {
+                Ok(release) => Some(release),
+                Err(_) => {
+                    probe_errors.push("kernel release");
+                    None
+                }
+            });
     if release_text.is_none() {
         probe_errors.push("kernel release");
     }
@@ -178,7 +187,9 @@ fn missing_required_controllers(value: &str) -> Vec<&'static str> {
 }
 
 fn seccomp_filter_available(value: &str) -> bool {
-    value.split_ascii_whitespace().any(|item| item == "kill_process")
+    value
+        .split_ascii_whitespace()
+        .any(|item| item == "kill_process")
 }
 
 fn user_namespaces_available(value: &str) -> bool {
@@ -192,7 +203,10 @@ fn read_bounded(path: &str) -> io::Result<String> {
         .take((MAX_PROC_VALUE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
     if bytes.len() > MAX_PROC_VALUE_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "kernel value exceeds limit"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "kernel value exceeds limit",
+        ));
     }
     String::from_utf8(bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "kernel value is not UTF-8"))
@@ -206,18 +220,29 @@ mod tests {
     fn parses_supported_kernel_release_prefixes() {
         assert_eq!(
             KernelRelease::parse("6.6.0-21-generic"),
-            Ok(KernelRelease { major: 6, minor: 6, patch: 0 })
+            Ok(KernelRelease {
+                major: 6,
+                minor: 6,
+                patch: 0
+            })
         );
         assert_eq!(
             KernelRelease::parse("6.12.4+vendor"),
-            Ok(KernelRelease { major: 6, minor: 12, patch: 4 })
+            Ok(KernelRelease {
+                major: 6,
+                minor: 12,
+                patch: 4
+            })
         );
     }
 
     #[test]
     fn rejects_malformed_and_overflowing_kernel_releases() {
         for value in ["", "6", "6.6", "6.x.0", "6.6.0.1", " 6.6.0", "6.6.0-rc1"] {
-            assert_eq!(KernelRelease::parse(value), Err(KernelReleaseError::InvalidFormat));
+            assert_eq!(
+                KernelRelease::parse(value),
+                Err(KernelReleaseError::InvalidFormat)
+            );
         }
         assert_eq!(
             KernelRelease::parse("999999999999.6.0"),
@@ -227,19 +252,36 @@ mod tests {
 
     #[test]
     fn minimum_kernel_is_major_minor_not_patch_specific() {
-        assert!(!KernelRelease { major: 6, minor: 5, patch: 99 }.meets_minimum());
-        assert!(KernelRelease { major: 6, minor: 6, patch: 0 }.meets_minimum());
-        assert!(KernelRelease { major: 6, minor: 6, patch: 1 }.meets_minimum());
-        assert!(KernelRelease { major: 7, minor: 0, patch: 0 }.meets_minimum());
+        assert!(!KernelRelease {
+            major: 6,
+            minor: 5,
+            patch: 99
+        }
+        .meets_minimum());
+        assert!(KernelRelease {
+            major: 6,
+            minor: 6,
+            patch: 0
+        }
+        .meets_minimum());
+        assert!(KernelRelease {
+            major: 6,
+            minor: 6,
+            patch: 1
+        }
+        .meets_minimum());
+        assert!(KernelRelease {
+            major: 7,
+            minor: 0,
+            patch: 0
+        }
+        .meets_minimum());
     }
 
     #[test]
     fn parses_required_cgroup_controllers_exactly() {
         assert!(missing_required_controllers("cpu memory pids").is_empty());
-        assert_eq!(
-            missing_required_controllers("cpu memory"),
-            vec!["pids"]
-        );
+        assert_eq!(missing_required_controllers("cpu memory"), vec!["pids"]);
         assert_eq!(
             missing_required_controllers("cpu_extra memory pids_extra"),
             vec!["cpu", "pids"]
@@ -268,7 +310,11 @@ mod tests {
     #[test]
     fn coarse_probe_can_never_grant_execution_authorization() {
         let probe = LinuxHostPreflight {
-            kernel_release: Some(KernelRelease { major: 7, minor: 0, patch: 0 }),
+            kernel_release: Some(KernelRelease {
+                major: 7,
+                minor: 0,
+                patch: 0,
+            }),
             kernel_release_supported: true,
             cgroup_v2_present: true,
             missing_cgroup_controllers: Vec::new(),
@@ -278,7 +324,10 @@ mod tests {
         };
         assert!(probe.coarse_prerequisites_present());
         assert!(!probe.grants_execution_authorization());
-        assert!(probe.blockers().iter().any(|item| item.contains("Landlock ABI")));
+        assert!(probe
+            .blockers()
+            .iter()
+            .any(|item| item.contains("Landlock ABI")));
     }
 
     #[test]

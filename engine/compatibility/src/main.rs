@@ -1,4 +1,4 @@
-use nexa_compatibility::{probe_current_linux_host, plan_executable, LaunchPlan, SecurityGates};
+use nexa_compatibility::{plan_executable, probe_current_linux_host, LaunchPlan, SecurityGates};
 use std::{
     env, fs,
     io::{self, Read},
@@ -70,13 +70,31 @@ fn print_host_check(json: bool) {
 
     println!("Nexa Linux Host Preflight (read-only)");
     println!("Kernel: {:?}", host.kernel_release);
-    println!("Kernel baseline supported: {}", host.kernel_release_supported);
+    println!(
+        "Kernel baseline supported: {}",
+        host.kernel_release_supported
+    );
     println!("cgroup v2 visible: {}", host.cgroup_v2_present);
-    println!("Missing cgroup controllers: {:?}", host.missing_cgroup_controllers);
-    println!("seccomp filter interface visible: {}", host.seccomp_filter_interface_present);
-    println!("User namespaces configured: {}", host.user_namespaces_configured);
-    println!("Coarse prerequisites present: {}", host.coarse_prerequisites_present());
-    println!("Execution authorized: {}", host.grants_execution_authorization());
+    println!(
+        "Missing cgroup controllers: {:?}",
+        host.missing_cgroup_controllers
+    );
+    println!(
+        "seccomp filter interface visible: {}",
+        host.seccomp_filter_interface_present
+    );
+    println!(
+        "User namespaces configured: {}",
+        host.user_namespaces_configured
+    );
+    println!(
+        "Coarse prerequisites present: {}",
+        host.coarse_prerequisites_present()
+    );
+    println!(
+        "Execution authorized: {}",
+        host.grants_execution_authorization()
+    );
     println!("Notes:");
     for blocker in host.blockers() {
         println!("  - {blocker}");
@@ -154,13 +172,31 @@ fn print_plan(plan: &LaunchPlan, path: &str, json: bool) {
     }
     println!("Linux host preflight (informational only):");
     println!("  Kernel: {:?}", host.kernel_release);
-    println!("  Kernel baseline supported: {}", host.kernel_release_supported);
+    println!(
+        "  Kernel baseline supported: {}",
+        host.kernel_release_supported
+    );
     println!("  cgroup v2 visible: {}", host.cgroup_v2_present);
-    println!("  Missing cgroup controllers: {:?}", host.missing_cgroup_controllers);
-    println!("  seccomp interface visible: {}", host.seccomp_filter_interface_present);
-    println!("  User namespaces configured: {}", host.user_namespaces_configured);
-    println!("  Coarse prerequisites present: {}", host.coarse_prerequisites_present());
-    println!("  Execution authorized: {}", host.grants_execution_authorization());
+    println!(
+        "  Missing cgroup controllers: {:?}",
+        host.missing_cgroup_controllers
+    );
+    println!(
+        "  seccomp interface visible: {}",
+        host.seccomp_filter_interface_present
+    );
+    println!(
+        "  User namespaces configured: {}",
+        host.user_namespaces_configured
+    );
+    println!(
+        "  Coarse prerequisites present: {}",
+        host.coarse_prerequisites_present()
+    );
+    println!(
+        "  Execution authorized: {}",
+        host.grants_execution_authorization()
+    );
     for blocker in host.blockers() {
         println!("  - Host: {blocker}");
     }
@@ -256,16 +292,31 @@ mod tests {
 
     #[test]
     fn parses_host_check_arguments() {
-        assert_eq!(parse_host_check_args(&strings(&["host-check"])), Some(false));
-        assert_eq!(parse_host_check_args(&strings(&["host-check", "--json"])), Some(true));
-        assert_eq!(parse_host_check_args(&strings(&["host-check", "extra"])), None);
-        assert_eq!(parse_host_check_args(&strings(&["host-check", "--json", "extra"])), None);
+        assert_eq!(
+            parse_host_check_args(&strings(&["host-check"])),
+            Some(false)
+        );
+        assert_eq!(
+            parse_host_check_args(&strings(&["host-check", "--json"])),
+            Some(true)
+        );
+        assert_eq!(
+            parse_host_check_args(&strings(&["host-check", "extra"])),
+            None
+        );
+        assert_eq!(
+            parse_host_check_args(&strings(&["host-check", "--json", "extra"])),
+            None
+        );
     }
 
     #[test]
     fn reads_at_limit_and_rejects_over_limit() {
         let accepted = vec![0x5a; 16];
-        assert_eq!(read_limited(Cursor::new(accepted.clone()), 16).unwrap(), accepted);
+        assert_eq!(
+            read_limited(Cursor::new(accepted.clone()), 16).unwrap(),
+            accepted
+        );
 
         let rejected = vec![0x5a; 17];
         let error = read_limited(Cursor::new(rejected), 16).unwrap_err();

@@ -20,7 +20,9 @@ pub enum SupervisorEventLogError {
 impl fmt::Display for SupervisorEventLogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidCapacity => f.write_str("supervisor event log capacity is outside the permitted range"),
+            Self::InvalidCapacity => {
+                f.write_str("supervisor event log capacity is outside the permitted range")
+            }
             Self::SequenceExhausted => f.write_str("supervisor event log sequence is exhausted"),
         }
     }
@@ -66,7 +68,8 @@ impl SupervisorEventLog {
     }
 
     pub(crate) fn ensure_recordable(&self) -> Result<(), SupervisorEventLogError> {
-        self.next_sequence.checked_add(1)
+        self.next_sequence
+            .checked_add(1)
             .map(|_| ())
             .ok_or(SupervisorEventLogError::SequenceExhausted)
     }
@@ -101,18 +104,36 @@ mod tests {
 
     #[test]
     fn rejects_invalid_capacity_and_evicts_oldest_records() {
-        assert!(matches!(SupervisorEventLog::new(0), Err(SupervisorEventLogError::InvalidCapacity)));
+        assert!(matches!(
+            SupervisorEventLog::new(0),
+            Err(SupervisorEventLogError::InvalidCapacity)
+        ));
         assert!(matches!(
             SupervisorEventLog::new(MAX_SUPERVISOR_EVENT_LOG_CAPACITY + 1),
             Err(SupervisorEventLogError::InvalidCapacity)
         ));
         let mut log = SupervisorEventLog::new(2).unwrap();
-        log.record(SupervisorPhase::Prepared, SupervisorEvent::BindProcessIdentity,
-            SupervisorPhase::IdentityBound, false).unwrap();
-        log.record(SupervisorPhase::IdentityBound, SupervisorEvent::IsolationEstablished,
-            SupervisorPhase::IsolationEstablished, false).unwrap();
-        log.record(SupervisorPhase::IsolationEstablished, SupervisorEvent::RuntimeAuthenticated,
-            SupervisorPhase::RuntimeAuthenticated, false).unwrap();
+        log.record(
+            SupervisorPhase::Prepared,
+            SupervisorEvent::BindProcessIdentity,
+            SupervisorPhase::IdentityBound,
+            false,
+        )
+        .unwrap();
+        log.record(
+            SupervisorPhase::IdentityBound,
+            SupervisorEvent::IsolationEstablished,
+            SupervisorPhase::IsolationEstablished,
+            false,
+        )
+        .unwrap();
+        log.record(
+            SupervisorPhase::IsolationEstablished,
+            SupervisorEvent::RuntimeAuthenticated,
+            SupervisorPhase::RuntimeAuthenticated,
+            false,
+        )
+        .unwrap();
         assert_eq!(log.records().len(), 2);
         assert_eq!(log.records()[0].sequence, 2);
         assert_eq!(log.evicted_records(), 1);

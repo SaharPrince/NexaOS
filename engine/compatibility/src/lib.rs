@@ -9,43 +9,54 @@
 use nexa_inspect::{inspect, PeError, PeReport};
 use std::fmt;
 
+mod archive_policy;
+mod broker_decision_log;
+mod broker_peer_identity;
 mod broker_policy;
+mod broker_policy_audit;
 mod broker_policy_store;
 mod broker_policy_transaction;
-mod broker_policy_audit;
-mod dependency_hints;
 mod broker_protocol;
 mod broker_session;
-mod broker_peer_identity;
-mod broker_decision_log;
 mod catalogue;
+mod cgroup_v2_adapter;
+mod cgroup_v2_plan;
+mod dependency_hints;
 mod launch_coordinator;
 mod launch_environment;
-mod runtime_manifest;
-mod release_manifest;
+mod linux_host_preflight;
 mod payload_stream;
-mod update_transaction;
-mod update_journal;
-mod update_recovery;
-mod archive_policy;
-mod runtime_selection;
-mod sandbox_policy;
-mod sandbox_plan;
+mod release_manifest;
 mod resource_budget;
 mod runtime_admission;
-mod supervised_admission;
-mod cgroup_v2_plan;
-mod cgroup_v2_adapter;
-mod linux_host_preflight;
 mod runtime_invocation;
-mod supervisor_lifecycle;
+mod runtime_manifest;
+mod runtime_selection;
+mod sandbox_plan;
+mod sandbox_policy;
+mod supervised_admission;
 mod supervisor_event_log;
+mod supervisor_lifecycle;
+mod update_journal;
+mod update_recovery;
+mod update_transaction;
 
-pub use supervised_admission::{SupervisedAdmissionController, SupervisedAdmissionError, SupervisedAdmissionEventError, SupervisedRuntimeAdmission};
-pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
+pub use broker_decision_log::{
+    BrokerDecisionLog, BrokerDecisionLogError, BrokerDecisionRecord,
+    MAX_BROKER_DECISION_LOG_CAPACITY,
+};
+pub use broker_peer_identity::{
+    BrokerLaunchIdentity, BrokerPeerBinding, BrokerPeerCredentials, BrokerPeerIdentityError,
+};
+pub use broker_protocol::{
+    parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION,
+    MAX_BROKER_FRAME_BYTES,
+};
 pub use broker_session::{BrokerSession, BrokerSessionError};
-pub use broker_peer_identity::{BrokerLaunchIdentity, BrokerPeerBinding, BrokerPeerCredentials, BrokerPeerIdentityError};
-pub use broker_decision_log::{BrokerDecisionLog, BrokerDecisionLogError, BrokerDecisionRecord, MAX_BROKER_DECISION_LOG_CAPACITY};
+pub use supervised_admission::{
+    SupervisedAdmissionController, SupervisedAdmissionError, SupervisedAdmissionEventError,
+    SupervisedRuntimeAdmission,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum BrokerRecordedAuthorizationError {
@@ -61,56 +72,105 @@ impl std::fmt::Display for BrokerRecordedAuthorizationError {
     }
 }
 impl std::error::Error for BrokerRecordedAuthorizationError {}
-pub use dependency_hints::{classify_import_hints, DependencyHint};
-pub use broker_policy_audit::{PolicyAuditError, PolicyAuditLog, PolicyAuditRecord, MAX_POLICY_AUDIT_CHANGES_PER_RECORD, MAX_POLICY_AUDIT_RECORDS, MAX_POLICY_AUDIT_RETAINED_CHANGES};
-pub use broker_policy_transaction::{BrokerPolicyTransaction, BrokerPolicyTransactionError};
-pub use broker_policy_store::{commit_broker_policy, encode_versioned_broker_policy, parse_versioned_broker_policy, BrokerPolicyBackend, BrokerPolicyStoreError, VersionedBrokerPolicy, BROKER_POLICY_SCHEMA_VERSION, MAX_VERSIONED_BROKER_POLICY_BYTES};
+pub use archive_policy::{
+    validate_archive_member_path, ArchiveMemberKind, ArchiveMemberStream, ArchivePathError,
+    ArchivePathRegistry, ArchiveResourceError, ArchiveResourceLimits, ArchiveStreamBudget,
+    ArchiveValidationState, MAX_ARCHIVE_MEMBER_PATH_BYTES, MAX_ARCHIVE_PATH_COMPONENTS,
+};
 pub use broker_policy::{
-    AppId, BrokerDecision, BrokerOperation, BrokerPolicy, Capability, DenyReason,
-    NetworkEndpoint, PolicyInputError, BrokerPolicySnapshotError, BrokerPolicyChange, BrokerPolicyChangeKind,
-    MAX_BROKER_POLICY_BYTES, MAX_POLICY_APPLICATIONS, MAX_POLICY_ENDPOINTS_PER_APP, MAX_DOWNLOAD_PATH_GRANTS_PER_APP,
+    AppId, BrokerDecision, BrokerOperation, BrokerPolicy, BrokerPolicyChange,
+    BrokerPolicyChangeKind, BrokerPolicySnapshotError, Capability, DenyReason, NetworkEndpoint,
+    PolicyInputError, MAX_BROKER_POLICY_BYTES, MAX_DOWNLOAD_PATH_GRANTS_PER_APP,
+    MAX_POLICY_APPLICATIONS, MAX_POLICY_ENDPOINTS_PER_APP,
 };
-pub use launch_environment::{build_launch_environment, LaunchEnvironmentError, LaunchEnvironmentInput, MAX_ENVIRONMENT_BYTES};
-pub use launch_coordinator::{
-    prepare_launch_assessment, prepare_launch_assessment_with_invocation, LaunchAssessment,
-    LaunchBundleError, LaunchPreparationBundle, LaunchPreparationError,
-    LaunchPreparationRequest, SelectedRuntimeComponent,
+pub use broker_policy_audit::{
+    PolicyAuditError, PolicyAuditLog, PolicyAuditRecord, MAX_POLICY_AUDIT_CHANGES_PER_RECORD,
+    MAX_POLICY_AUDIT_RECORDS, MAX_POLICY_AUDIT_RETAINED_CHANGES,
 };
+pub use broker_policy_store::{
+    commit_broker_policy, encode_versioned_broker_policy, parse_versioned_broker_policy,
+    BrokerPolicyBackend, BrokerPolicyStoreError, VersionedBrokerPolicy,
+    BROKER_POLICY_SCHEMA_VERSION, MAX_VERSIONED_BROKER_POLICY_BYTES,
+};
+pub use broker_policy_transaction::{BrokerPolicyTransaction, BrokerPolicyTransactionError};
 pub use catalogue::{
     parse_catalogue_json, AppCompatibilityRecord, CatalogueError, CompatibilityCatalogue,
     CompatibilityStatus, ExecutionMode, RuntimeArchitecture, TestDimension, TestOutcome,
     TestResult,
 };
-pub use linux_host_preflight::{probe_current_linux_host, KernelRelease, KernelReleaseError, LinuxHostPreflight, MAX_PROC_VALUE_BYTES, MINIMUM_KERNEL_MAJOR, MINIMUM_KERNEL_MINOR};
-pub use cgroup_v2_adapter::{attach_held_process, prepare_cgroup, AttachProcessError, CgroupIdentity, CgroupSetupError, CgroupV2Backend, PreparedCgroup, MAX_CGROUP_NAME_BYTES};
-pub use cgroup_v2_plan::{CgroupV2Control, CgroupV2Plan, CgroupV2PlanError, CgroupV2Setting, ProcessResourceLimits};
-pub use sandbox_plan::{compile_sandbox_plan, DownloadsBrokerGrant, SandboxMount, SandboxPlan, SandboxPlanError};
+pub use cgroup_v2_adapter::{
+    attach_held_process, prepare_cgroup, AttachProcessError, CgroupIdentity, CgroupSetupError,
+    CgroupV2Backend, PreparedCgroup, MAX_CGROUP_NAME_BYTES,
+};
+pub use cgroup_v2_plan::{
+    CgroupV2Control, CgroupV2Plan, CgroupV2PlanError, CgroupV2Setting, ProcessResourceLimits,
+};
+pub use dependency_hints::{classify_import_hints, DependencyHint};
+pub use launch_coordinator::{
+    prepare_launch_assessment, prepare_launch_assessment_with_invocation, LaunchAssessment,
+    LaunchBundleError, LaunchPreparationBundle, LaunchPreparationError, LaunchPreparationRequest,
+    SelectedRuntimeComponent,
+};
+pub use launch_environment::{
+    build_launch_environment, LaunchEnvironmentError, LaunchEnvironmentInput, MAX_ENVIRONMENT_BYTES,
+};
+pub use linux_host_preflight::{
+    probe_current_linux_host, KernelRelease, KernelReleaseError, LinuxHostPreflight,
+    MAX_PROC_VALUE_BYTES, MINIMUM_KERNEL_MAJOR, MINIMUM_KERNEL_MINOR,
+};
+pub use payload_stream::{
+    stream_verify_and_stage, PayloadStreamError, Sha256Accumulator, PAYLOAD_STREAM_BUFFER_BYTES,
+};
+pub use release_manifest::{
+    parse_release_manifest_json, ReleaseArchitecture, ReleaseChannel, ReleaseManifest,
+    ReleaseManifestError, ReleasePackage, ReleasePolicy, ReleaseSignatureEnvelope,
+    MAX_RELEASE_MANIFEST_BYTES, RELEASE_MANIFEST_SCHEMA_VERSION,
+};
+pub use resource_budget::{
+    ResourceBudget, ResourceBudgetError, ResourceBudgetLimits, ResourceBudgetUsage,
+    ResourceDimension, ResourceReservation,
+};
 pub use runtime_admission::{RuntimeAdmission, RuntimeAdmissionController, RuntimeAdmissionError};
-pub use resource_budget::{ResourceBudget, ResourceBudgetError, ResourceBudgetLimits, ResourceBudgetUsage, ResourceDimension, ResourceReservation};
+pub use runtime_invocation::{
+    RuntimeInvocationError, RuntimeInvocationPlan, MAX_RUNTIME_ARGUMENTS,
+    MAX_RUNTIME_ARGUMENTS_BYTES, MAX_RUNTIME_ARGUMENT_BYTES, MAX_RUNTIME_PATH_BYTES,
+};
+pub use runtime_manifest::{
+    parse_runtime_manifest_json, RedistributionDecision, RuntimeComponent, RuntimeComponentKind,
+    RuntimeManifest, RuntimeManifestError, MAX_RUNTIME_COMPONENTS, MAX_RUNTIME_MANIFEST_BYTES,
+    RUNTIME_MANIFEST_SCHEMA_VERSION,
+};
+pub use runtime_selection::{
+    select_runtime_components, RuntimeComponentRequirement, RuntimeSelection,
+    RuntimeSelectionError, RuntimeSelectionRequest, RuntimeWorkload,
+};
+pub use sandbox_plan::{
+    compile_sandbox_plan, DownloadsBrokerGrant, SandboxMount, SandboxPlan, SandboxPlanError,
+};
 pub use sandbox_policy::{
     FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SandboxProfile,
     SandboxProfileError, SANDBOX_POLICY_VERSION,
-};
-pub use runtime_selection::{select_runtime_components, RuntimeComponentRequirement, RuntimeSelection, RuntimeSelectionError, RuntimeSelectionRequest, RuntimeWorkload};
-pub use runtime_invocation::{RuntimeInvocationError, RuntimeInvocationPlan, MAX_RUNTIME_ARGUMENTS, MAX_RUNTIME_ARGUMENTS_BYTES, MAX_RUNTIME_ARGUMENT_BYTES, MAX_RUNTIME_PATH_BYTES};
-pub use supervisor_lifecycle::{
-    SupervisorEvent, SupervisorLifecycle, SupervisorPhase, SupervisorRecordedTransitionError,
-    SupervisorTransitionError,
 };
 pub use supervisor_event_log::{
     SupervisorEventLog, SupervisorEventLogError, SupervisorEventRecord,
     MAX_SUPERVISOR_EVENT_LOG_CAPACITY,
 };
-pub use archive_policy::{validate_archive_member_path, ArchiveMemberKind, ArchivePathError, ArchivePathRegistry, ArchiveResourceError, ArchiveResourceLimits, ArchiveValidationState, ArchiveStreamBudget, ArchiveMemberStream, MAX_ARCHIVE_MEMBER_PATH_BYTES, MAX_ARCHIVE_PATH_COMPONENTS};
-pub use update_transaction::{UpdateEvent, UpdatePhase, UpdateTransaction, UpdateTransitionError, MAX_BOOT_ATTEMPTS, UPDATE_TRANSACTION_SCHEMA_VERSION};
-pub use update_journal::{commit_update_journal, encode_update_journal_json, parse_update_journal_json, UpdateJournalBackend, UpdateJournalError, UpdateJournalSnapshot, MAX_SLOT_ID_BYTES, MAX_UPDATE_JOURNAL_BYTES, UPDATE_JOURNAL_SCHEMA_VERSION};
-pub use update_recovery::{apply_update_recovery, plan_update_recovery, UpdateBootControl, UpdateRecoveryApplyError, UpdateRecoveryPlan, UpdateRecoveryReason};
-pub use release_manifest::{parse_release_manifest_json, ReleaseArchitecture, ReleaseChannel, ReleaseManifest, ReleaseManifestError, ReleasePackage, ReleaseSignatureEnvelope, ReleasePolicy, MAX_RELEASE_MANIFEST_BYTES, RELEASE_MANIFEST_SCHEMA_VERSION};
-pub use payload_stream::{stream_verify_and_stage, PayloadStreamError, Sha256Accumulator, PAYLOAD_STREAM_BUFFER_BYTES};
-pub use runtime_manifest::{
-    parse_runtime_manifest_json, RedistributionDecision, RuntimeComponent, RuntimeComponentKind,
-    RuntimeManifest, RuntimeManifestError, MAX_RUNTIME_COMPONENTS, MAX_RUNTIME_MANIFEST_BYTES,
-    RUNTIME_MANIFEST_SCHEMA_VERSION,
+pub use supervisor_lifecycle::{
+    SupervisorEvent, SupervisorLifecycle, SupervisorPhase, SupervisorRecordedTransitionError,
+    SupervisorTransitionError,
+};
+pub use update_journal::{
+    commit_update_journal, encode_update_journal_json, parse_update_journal_json,
+    UpdateJournalBackend, UpdateJournalError, UpdateJournalSnapshot, MAX_SLOT_ID_BYTES,
+    MAX_UPDATE_JOURNAL_BYTES, UPDATE_JOURNAL_SCHEMA_VERSION,
+};
+pub use update_recovery::{
+    apply_update_recovery, plan_update_recovery, UpdateBootControl, UpdateRecoveryApplyError,
+    UpdateRecoveryPlan, UpdateRecoveryReason,
+};
+pub use update_transaction::{
+    UpdateEvent, UpdatePhase, UpdateTransaction, UpdateTransitionError, MAX_BOOT_ATTEMPTS,
+    UPDATE_TRANSACTION_SCHEMA_VERSION,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +257,8 @@ pub fn apply_catalogue_evidence(
             && !blocker.starts_with("No exact compatibility evidence")
             && !blocker.starts_with("Exact catalogue evidence is partial")
             && !blocker.starts_with("The exact app/runtime/host configuration is marked blocked")
-            && !blocker.starts_with("The exact app/runtime/host configuration is recorded as untested")
+            && !blocker
+                .starts_with("The exact app/runtime/host configuration is recorded as untested")
     });
     plan.disposition = plan.base_disposition;
     plan.catalogue_status = None;
@@ -248,9 +309,9 @@ pub fn apply_catalogue_evidence(
                 "The exact app/runtime/host configuration is marked blocked in the compatibility catalogue".into(),
             );
         }
-        CompatibilityStatus::Untested => plan.blockers.push(
-            "The exact app/runtime/host configuration is recorded as untested".into(),
-        ),
+        CompatibilityStatus::Untested => plan
+            .blockers
+            .push("The exact app/runtime/host configuration is recorded as untested".into()),
     }
     Ok(())
 }
@@ -296,10 +357,8 @@ fn plan_report(report: &PeReport, security_gates: SecurityGates) -> LaunchPlan {
         ("AMD64", "PE32+") => Some(RuntimeProfile::Win64Amd64),
         _ => None,
     };
-    let supported_subsystem = matches!(
-        report.subsystem.as_str(),
-        "Windows GUI" | "Windows Console"
-    );
+    let supported_subsystem =
+        matches!(report.subsystem.as_str(), "Windows GUI" | "Windows Console");
 
     let mut blockers = security_gates
         .outstanding()
@@ -314,9 +373,7 @@ fn plan_report(report: &PeReport, security_gates: SecurityGates) -> LaunchPlan {
     if !supported_subsystem {
         blockers.push("PE subsystem is not a supported Windows user-mode subsystem".into());
     }
-    blockers.push(
-        "Windows compatibility runtime is not integrated; execution is disabled".into(),
-    );
+    blockers.push("Windows compatibility runtime is not integrated; execution is disabled".into());
 
     let disposition = if runtime_profile.is_some() && supported_subsystem {
         LaunchDisposition::InspectionOnly
@@ -384,10 +441,26 @@ mod tests {
             status,
             publisher_approved_anti_cheat: false,
             tests: vec![
-                TestResult { dimension: TestDimension::Installation, outcome: TestOutcome::Passed, evidence_id: "install-1".into() },
-                TestResult { dimension: TestDimension::Launch, outcome: TestOutcome::Passed, evidence_id: "launch-1".into() },
-                TestResult { dimension: TestDimension::CoreWorkflow, outcome: TestOutcome::Passed, evidence_id: "workflow-1".into() },
-                TestResult { dimension: TestDimension::Stability, outcome: TestOutcome::Passed, evidence_id: "stability-1".into() },
+                TestResult {
+                    dimension: TestDimension::Installation,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "install-1".into(),
+                },
+                TestResult {
+                    dimension: TestDimension::Launch,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "launch-1".into(),
+                },
+                TestResult {
+                    dimension: TestDimension::CoreWorkflow,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "workflow-1".into(),
+                },
+                TestResult {
+                    dimension: TestDimension::Stability,
+                    outcome: TestOutcome::Passed,
+                    evidence_id: "stability-1".into(),
+                },
             ],
             evidence: vec!["report-1".into()],
             limitations: vec!["Offline workflow only".into()],
@@ -423,7 +496,10 @@ mod tests {
         assert_eq!(plan.catalogue_limitations, vec!["Offline workflow only"]);
         assert_eq!(plan.disposition, LaunchDisposition::InspectionOnly);
         assert!(!plan.execution_attempted);
-        assert!(plan.blockers.iter().any(|item| item.contains("runtime is not integrated")));
+        assert!(plan
+            .blockers
+            .iter()
+            .any(|item| item.contains("runtime is not integrated")));
     }
 
     #[test]
@@ -441,7 +517,10 @@ mod tests {
         apply_catalogue_evidence(&mut plan, &catalogue, &query).unwrap();
 
         assert_eq!(plan.catalogue_status, None);
-        assert!(plan.blockers.iter().any(|item| item.contains("does not match the inspected PE architecture")));
+        assert!(plan
+            .blockers
+            .iter()
+            .any(|item| item.contains("does not match the inspected PE architecture")));
         assert!(!plan.execution_attempted);
     }
 
@@ -460,7 +539,10 @@ mod tests {
         apply_catalogue_evidence(&mut plan, &catalogue, &query).unwrap();
 
         assert_eq!(plan.catalogue_status, None);
-        assert!(plan.blockers.iter().any(|item| item.contains("No exact compatibility evidence")));
+        assert!(plan
+            .blockers
+            .iter()
+            .any(|item| item.contains("No exact compatibility evidence")));
         assert!(!plan.execution_attempted);
     }
 
@@ -568,10 +650,7 @@ mod tests {
             .blockers
             .iter()
             .any(|item| item.contains("machine/format")));
-        assert!(plan
-            .blockers
-            .iter()
-            .any(|item| item.contains("subsystem")));
+        assert!(plan.blockers.iter().any(|item| item.contains("subsystem")));
         assert!(!plan.execution_attempted);
     }
 

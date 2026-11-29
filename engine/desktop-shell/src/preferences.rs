@@ -13,27 +13,52 @@ pub const MAX_WALLPAPER_PATH_BYTES: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThemeMode { System, Light, Dark }
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PanelEdge { Top, Bottom, Left, Right }
+pub enum PanelEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskbarLabelMode { IconsOnly, Labels, Combined }
+pub enum TaskbarLabelMode {
+    IconsOnly,
+    Labels,
+    Combined,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FocusPolicy { ClickToFocus, FocusFollowsPointer }
+pub enum FocusPolicy {
+    ClickToFocus,
+    FocusFollowsPointer,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FileSortOrder { Name, Modified, Size, Type }
+pub enum FileSortOrder {
+    Name,
+    Modified,
+    Size,
+    Type,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum FileSortDirection { #[default] Ascending, Descending }
+pub enum FileSortDirection {
+    #[default]
+    Ascending,
+    Descending,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,10 +131,16 @@ impl fmt::Display for DesktopPreferencesError {
         match self {
             Self::InputTooLarge => write!(f, "desktop preferences exceed the size limit"),
             Self::InvalidJson => write!(f, "invalid desktop preferences JSON"),
-            Self::UnsupportedSchemaVersion(version) => write!(f, "unsupported desktop preferences schema: {version}"),
-            Self::InvalidAccentColor => write!(f, "accent color must be a six-digit hexadecimal color"),
+            Self::UnsupportedSchemaVersion(version) => {
+                write!(f, "unsupported desktop preferences schema: {version}")
+            }
+            Self::InvalidAccentColor => {
+                write!(f, "accent color must be a six-digit hexadecimal color")
+            }
             Self::InvalidWallpaperPath => write!(f, "wallpaper path must be a safe relative path"),
-            Self::InvalidPanelIconSize => write!(f, "panel icon size is outside the supported range"),
+            Self::InvalidPanelIconSize => {
+                write!(f, "panel icon size is outside the supported range")
+            }
             Self::InvalidTextScale => write!(f, "text scale is outside the supported range"),
         }
     }
@@ -155,12 +186,12 @@ impl Default for DesktopPreferences {
 impl DesktopPreferences {
     pub fn validate(&self) -> Result<(), DesktopPreferencesError> {
         if self.schema_version != DESKTOP_PREFERENCES_SCHEMA_VERSION {
-            return Err(DesktopPreferencesError::UnsupportedSchemaVersion(self.schema_version));
+            return Err(DesktopPreferencesError::UnsupportedSchemaVersion(
+                self.schema_version,
+            ));
         }
         let color = self.appearance.accent_color.as_bytes();
-        if color.len() != 7 || color[0] != b'#'
-            || !color[1..].iter().all(u8::is_ascii_hexdigit)
-        {
+        if color.len() != 7 || color[0] != b'#' || !color[1..].iter().all(u8::is_ascii_hexdigit) {
             return Err(DesktopPreferencesError::InvalidAccentColor);
         }
         if let Some(path) = &self.appearance.wallpaper_relative_path {
@@ -196,7 +227,9 @@ fn valid_wallpaper_path(path: &str) -> bool {
         && !path.starts_with('/')
         && !path.contains('\\')
         && !path.chars().any(char::is_control)
-        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 #[cfg(test)]
@@ -215,39 +248,66 @@ mod tests {
     fn rejects_invalid_colors_and_unsafe_wallpaper_paths() {
         let mut preferences = DesktopPreferences::default();
         preferences.appearance.accent_color = "blue".into();
-        assert_eq!(preferences.validate(), Err(DesktopPreferencesError::InvalidAccentColor));
+        assert_eq!(
+            preferences.validate(),
+            Err(DesktopPreferencesError::InvalidAccentColor)
+        );
         let mut preferences = DesktopPreferences::default();
         preferences.appearance.wallpaper_relative_path = Some("../../etc/shadow".into());
-        assert_eq!(preferences.validate(), Err(DesktopPreferencesError::InvalidWallpaperPath));
+        assert_eq!(
+            preferences.validate(),
+            Err(DesktopPreferencesError::InvalidWallpaperPath)
+        );
         let mut preferences = DesktopPreferences::default();
         preferences.appearance.wallpaper_relative_path = Some("/etc/passwd".into());
-        assert_eq!(preferences.validate(), Err(DesktopPreferencesError::InvalidWallpaperPath));
+        assert_eq!(
+            preferences.validate(),
+            Err(DesktopPreferencesError::InvalidWallpaperPath)
+        );
     }
 
     #[test]
     fn rejects_extreme_ui_scaling_and_panel_sizes() {
         let mut preferences = DesktopPreferences::default();
         preferences.accessibility.text_scale_percent = 500;
-        assert_eq!(preferences.validate(), Err(DesktopPreferencesError::InvalidTextScale));
+        assert_eq!(
+            preferences.validate(),
+            Err(DesktopPreferencesError::InvalidTextScale)
+        );
         let mut preferences = DesktopPreferences::default();
         preferences.panel.icon_size = 255;
-        assert_eq!(preferences.validate(), Err(DesktopPreferencesError::InvalidPanelIconSize));
+        assert_eq!(
+            preferences.validate(),
+            Err(DesktopPreferencesError::InvalidPanelIconSize)
+        );
     }
 
     #[test]
     fn file_sort_direction_defaults_for_older_schema_one_payloads() {
         let mut value = serde_json::to_value(DesktopPreferences::default()).unwrap();
-        value["file_manager"].as_object_mut().unwrap().remove("sort_direction");
+        value["file_manager"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sort_direction");
         let parsed = parse_desktop_preferences_json(&value.to_string()).unwrap();
-        assert_eq!(parsed.file_manager.sort_direction, FileSortDirection::Ascending);
+        assert_eq!(
+            parsed.file_manager.sort_direction,
+            FileSortDirection::Ascending
+        );
     }
 
     #[test]
     fn parser_is_bounded_and_rejects_unknown_fields() {
         let oversized = " ".repeat(MAX_DESKTOP_PREFERENCES_BYTES + 1);
-        assert_eq!(parse_desktop_preferences_json(&oversized), Err(DesktopPreferencesError::InputTooLarge));
+        assert_eq!(
+            parse_desktop_preferences_json(&oversized),
+            Err(DesktopPreferencesError::InputTooLarge)
+        );
         let mut value = serde_json::to_value(DesktopPreferences::default()).unwrap();
-        value.as_object_mut().unwrap().insert("extra".into(), serde_json::Value::Bool(true));
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), serde_json::Value::Bool(true));
         assert_eq!(
             parse_desktop_preferences_json(&value.to_string()),
             Err(DesktopPreferencesError::InvalidJson)

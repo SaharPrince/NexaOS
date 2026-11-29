@@ -5,12 +5,12 @@
 //! runtime authentication, sandbox, broker, privacy and security gates exist.
 
 use crate::{
-    build_launch_environment, plan_executable, select_runtime_components,
-    LaunchEnvironmentError, LaunchEnvironmentInput, LaunchPlan, PlanError,
-    RuntimeArchitecture, RuntimeComponentKind, RuntimeManifest,
+    build_launch_environment, plan_executable, probe_current_linux_host, select_runtime_components,
+    CgroupV2Plan, CgroupV2PlanError, LaunchEnvironmentError, LaunchEnvironmentInput, LaunchPlan,
+    LinuxHostPreflight, PlanError, RuntimeArchitecture, RuntimeComponentKind,
+    RuntimeInvocationError, RuntimeInvocationPlan, RuntimeManifest, RuntimeProfile,
     RuntimeSelectionError, RuntimeSelectionRequest, SandboxProfile, SandboxProfileError,
-    SecurityGates, RuntimeProfile, probe_current_linux_host, LinuxHostPreflight,
-    CgroupV2Plan, CgroupV2PlanError, RuntimeInvocationPlan, RuntimeInvocationError,
+    SecurityGates,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -62,7 +62,10 @@ impl fmt::Display for LaunchPreparationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidExecutable(error) => write!(f, "invalid executable: {error}"),
-            Self::RuntimeArchitectureMismatch => write!(f, "runtime architecture does not match inspected PE architecture"),
+            Self::RuntimeArchitectureMismatch => write!(
+                f,
+                "runtime architecture does not match inspected PE architecture"
+            ),
             Self::RuntimeSelection(error) => write!(f, "runtime selection failed: {error}"),
             Self::InvalidSandboxProfile(error) => write!(f, "sandbox profile rejected: {error}"),
             Self::InvalidEnvironment(error) => write!(f, "child environment rejected: {error}"),
@@ -107,16 +110,19 @@ pub fn prepare_launch_assessment_with_invocation(
     executable: &str,
     runtime_arguments: &[String],
 ) -> Result<LaunchPreparationBundle, LaunchBundleError> {
-    let assessment = prepare_launch_assessment(request)
-        .map_err(LaunchBundleError::Preparation)?;
+    let assessment = prepare_launch_assessment(request).map_err(LaunchBundleError::Preparation)?;
     let invocation = RuntimeInvocationPlan::new(
         runtime_entrypoint,
         working_directory,
         executable,
         runtime_arguments,
-    ).map_err(LaunchBundleError::InvalidInvocation)?;
+    )
+    .map_err(LaunchBundleError::InvalidInvocation)?;
 
-    Ok(LaunchPreparationBundle { assessment, invocation })
+    Ok(LaunchPreparationBundle {
+        assessment,
+        invocation,
+    })
 }
 
 /// Produces a complete, non-executing preparation assessment.
@@ -138,31 +144,39 @@ pub fn prepare_launch_assessment(
 
     let selected = select_runtime_components(request.runtime_manifest, request.runtime_request)
         .map_err(LaunchPreparationError::RuntimeSelection)?;
-    request.sandbox_profile.validate()
+    request
+        .sandbox_profile
+        .validate()
         .map_err(LaunchPreparationError::InvalidSandboxProfile)?;
     let child_environment = build_launch_environment(request.environment)
         .map_err(LaunchPreparationError::InvalidEnvironment)?;
     let cgroup_plan = CgroupV2Plan::from_profile(request.sandbox_profile)
         .map_err(LaunchPreparationError::InvalidCgroupPlan)?;
 
-    let selected_components = selected.components.iter().map(|component| {
-        SelectedRuntimeComponent {
+    let selected_components = selected
+        .components
+        .iter()
+        .map(|component| SelectedRuntimeComponent {
             id: component.id.clone(),
             version: component.version.clone(),
             kind: component.kind,
             architecture: component.architecture,
             expected_sha256: component.payload_sha256.clone(),
-        }
-    }).collect();
+        })
+        .collect();
 
     let host_preflight = probe_current_linux_host();
     let mut blockers = plan.blockers.clone();
     blockers.extend(host_preflight.blockers());
     blockers.extend([
-        "Runtime payload signatures and hashes have not been authenticated by the update system".into(),
-        "Runtime components have not been verified as installed in the immutable system image".into(),
-        "Linux namespace, cgroup, seccomp and Landlock enforcement adapter is not implemented".into(),
-        "Authenticated broker transport and peer-to-launch-record binding are not implemented".into(),
+        "Runtime payload signatures and hashes have not been authenticated by the update system"
+            .into(),
+        "Runtime components have not been verified as installed in the immutable system image"
+            .into(),
+        "Linux namespace, cgroup, seccomp and Landlock enforcement adapter is not implemented"
+            .into(),
+        "Authenticated broker transport and peer-to-launch-record binding are not implemented"
+            .into(),
         "NCE-007D privacy canary acceptance has not been completed".into(),
         "NCE-007E independent end-to-end execution review has not been accepted".into(),
         "No reviewed process-launch adapter is integrated; execution remains disabled".into(),
@@ -180,4 +194,3 @@ pub fn prepare_launch_assessment(
         blockers,
     })
 }
-

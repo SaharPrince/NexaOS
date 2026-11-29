@@ -65,7 +65,9 @@ impl CgroupV2Plan {
     /// Build a deterministic plan from a policy that passes existing validation.
     /// The returned plan is data only and is not evidence that controls were set.
     pub fn from_profile(profile: &SandboxProfile) -> Result<Self, CgroupV2PlanError> {
-        profile.validate().map_err(CgroupV2PlanError::InvalidSandboxProfile)?;
+        profile
+            .validate()
+            .map_err(CgroupV2PlanError::InvalidSandboxProfile)?;
         let ResourceLimits {
             memory_bytes,
             cpu_quota_micros,
@@ -85,11 +87,22 @@ impl CgroupV2Plan {
         Ok(Self {
             required_controllers: ["cpu", "memory", "pids"],
             settings: [
-                CgroupV2Setting { control: CgroupV2Control::MemoryMax, value: memory },
-                CgroupV2Setting { control: CgroupV2Control::CpuMax, value: cpu },
-                CgroupV2Setting { control: CgroupV2Control::PidsMax, value: pids },
+                CgroupV2Setting {
+                    control: CgroupV2Control::MemoryMax,
+                    value: memory,
+                },
+                CgroupV2Setting {
+                    control: CgroupV2Control::CpuMax,
+                    value: cpu,
+                },
+                CgroupV2Setting {
+                    control: CgroupV2Control::PidsMax,
+                    value: pids,
+                },
             ],
-            process_limits: ProcessResourceLimits { open_file_descriptors: *open_file_descriptors },
+            process_limits: ProcessResourceLimits {
+                open_file_descriptors: *open_file_descriptors,
+            },
         })
     }
 
@@ -119,7 +132,10 @@ mod tests {
             version: SANDBOX_POLICY_VERSION,
             network: NetworkMode::None,
             environment: HostEnvironmentMode::EmptyAllowlist,
-            filesystem: vec![FilesystemAccess::PrivateAppData, FilesystemAccess::ReadOnlyRuntime],
+            filesystem: vec![
+                FilesystemAccess::PrivateAppData,
+                FilesystemAccess::ReadOnlyRuntime,
+            ],
             limits: ResourceLimits {
                 memory_bytes: 536_870_912,
                 cpu_quota_micros: 50_000,
@@ -159,7 +175,9 @@ mod tests {
 
     #[test]
     fn plan_never_authorizes_execution() {
-        assert!(!CgroupV2Plan::from_profile(&profile()).unwrap().grants_execution_authorization());
+        assert!(!CgroupV2Plan::from_profile(&profile())
+            .unwrap()
+            .grants_execution_authorization());
     }
 
     #[test]

@@ -6,7 +6,9 @@
 //! slot. The actual protected storage and boot-control implementations remain
 //! platform responsibilities.
 
-use crate::{encode_update_journal_json, UpdateJournalError, UpdateJournalSnapshot, UpdatePhase, UpdateEvent};
+use crate::{
+    encode_update_journal_json, UpdateEvent, UpdateJournalError, UpdateJournalSnapshot, UpdatePhase,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateRecoveryReason {
@@ -46,14 +48,30 @@ pub fn plan_update_recovery(
     let mut replacement = snapshot.clone();
     let (boot_slot_id, reason, changed) = match transaction.phase {
         UpdatePhase::AwaitingReboot => {
-            replacement.transaction.as_mut().ok_or(UpdateJournalError::InvalidTransactionState)?.apply(UpdateEvent::BeginCandidateBoot)
+            replacement
+                .transaction
+                .as_mut()
+                .ok_or(UpdateJournalError::InvalidTransactionState)?
+                .apply(UpdateEvent::BeginCandidateBoot)
                 .map_err(|_| UpdateJournalError::InvalidTransactionState)?;
-            (transaction.candidate_slot_id.clone(), UpdateRecoveryReason::ContinueCandidateAttempt, true)
+            (
+                transaction.candidate_slot_id.clone(),
+                UpdateRecoveryReason::ContinueCandidateAttempt,
+                true,
+            )
         }
         UpdatePhase::BootingCandidate => {
-            replacement.transaction.as_mut().ok_or(UpdateJournalError::InvalidTransactionState)?.apply(UpdateEvent::RecordBootFailure)
+            replacement
+                .transaction
+                .as_mut()
+                .ok_or(UpdateJournalError::InvalidTransactionState)?
+                .apply(UpdateEvent::RecordBootFailure)
                 .map_err(|_| UpdateJournalError::InvalidTransactionState)?;
-            (transaction.previous_slot_id.clone(), UpdateRecoveryReason::InterruptedCandidateBoot, true)
+            (
+                transaction.previous_slot_id.clone(),
+                UpdateRecoveryReason::InterruptedCandidateBoot,
+                true,
+            )
         }
         UpdatePhase::HealthAccepted => (
             transaction.candidate_slot_id.clone(),
@@ -65,7 +83,10 @@ pub fn plan_update_recovery(
             UpdateRecoveryReason::PreviousSlotAfterFailure,
             false,
         ),
-        UpdatePhase::Created | UpdatePhase::MetadataAuthenticated | UpdatePhase::PayloadsVerified | UpdatePhase::Staged => (
+        UpdatePhase::Created
+        | UpdatePhase::MetadataAuthenticated
+        | UpdatePhase::PayloadsVerified
+        | UpdatePhase::Staged => (
             transaction.previous_slot_id.clone(),
             UpdateRecoveryReason::PreviousSlotRetained,
             false,
@@ -73,7 +94,9 @@ pub fn plan_update_recovery(
     };
 
     let updated_snapshot = if changed {
-        replacement.revision = snapshot.revision.checked_add(1)
+        replacement.revision = snapshot
+            .revision
+            .checked_add(1)
             .ok_or(UpdateJournalError::RevisionOverflow)?;
         encode_update_journal_json(&replacement)?;
         Some(replacement)
@@ -81,7 +104,11 @@ pub fn plan_update_recovery(
         None
     };
 
-    Ok(UpdateRecoveryPlan { boot_slot_id: Some(boot_slot_id), updated_snapshot, reason })
+    Ok(UpdateRecoveryPlan {
+        boot_slot_id: Some(boot_slot_id),
+        updated_snapshot,
+        reason,
+    })
 }
 
 #[cfg(test)]
@@ -110,18 +137,31 @@ mod tests {
     #[derive(Default)]
     struct MemoryBackend(Option<UpdateJournalSnapshot>);
     impl crate::UpdateJournalBackend for MemoryBackend {
-        fn load(&mut self) -> Result<Option<UpdateJournalSnapshot>, UpdateJournalError> { Ok(self.0.clone()) }
-        fn compare_and_swap(&mut self, expected: Option<u64>, replacement: &UpdateJournalSnapshot) -> Result<(), UpdateJournalError> {
-            if self.0.as_ref().map(|value| value.revision) != expected { return Err(UpdateJournalError::RevisionConflict); }
+        fn load(&mut self) -> Result<Option<UpdateJournalSnapshot>, UpdateJournalError> {
+            Ok(self.0.clone())
+        }
+        fn compare_and_swap(
+            &mut self,
+            expected: Option<u64>,
+            replacement: &UpdateJournalSnapshot,
+        ) -> Result<(), UpdateJournalError> {
+            if self.0.as_ref().map(|value| value.revision) != expected {
+                return Err(UpdateJournalError::RevisionConflict);
+            }
             self.0 = Some(replacement.clone());
             Ok(())
         }
     }
     #[derive(Default)]
-    struct RecordingBootControl { selected: Option<String>, fail: bool }
+    struct RecordingBootControl {
+        selected: Option<String>,
+        fail: bool,
+    }
     impl UpdateBootControl for RecordingBootControl {
         fn select_recovery_boot_slot(&mut self, slot_id: &str) -> Result<(), &'static str> {
-            if self.fail { return Err("simulated boot-control failure"); }
+            if self.fail {
+                return Err("simulated boot-control failure");
+            }
             self.selected = Some(slot_id.to_owned());
             Ok(())
         }
@@ -131,9 +171,21 @@ mod tests {
     fn coordinator_commits_attempt_before_selecting_candidate_slot() {
         let mut backend = MemoryBackend(Some(snapshot(UpdatePhase::AwaitingReboot, 1)));
         let mut boot = RecordingBootControl::default();
-        let plan = apply_update_recovery(&mut backend, &mut boot).unwrap().unwrap();
+        let plan = apply_update_recovery(&mut backend, &mut boot)
+            .unwrap()
+            .unwrap();
         assert_eq!(backend.0.as_ref().unwrap().revision, 8);
-        assert_eq!(backend.0.as_ref().unwrap().transaction.as_ref().unwrap().phase, UpdatePhase::BootingCandidate);
+        assert_eq!(
+            backend
+                .0
+                .as_ref()
+                .unwrap()
+                .transaction
+                .as_ref()
+                .unwrap()
+                .phase,
+            UpdatePhase::BootingCandidate
+        );
         assert_eq!(boot.selected.as_deref(), Some("slot-b"));
         assert_eq!(plan.reason, UpdateRecoveryReason::ContinueCandidateAttempt);
     }
@@ -142,7 +194,9 @@ mod tests {
     fn empty_journal_does_not_change_boot_policy() {
         let mut backend = MemoryBackend::default();
         let mut boot = RecordingBootControl::default();
-        assert!(apply_update_recovery(&mut backend, &mut boot).unwrap().is_none());
+        assert!(apply_update_recovery(&mut backend, &mut boot)
+            .unwrap()
+            .is_none());
         assert!(boot.selected.is_none());
     }
     #[test]
@@ -168,7 +222,11 @@ mod tests {
 
     #[test]
     fn exhausted_candidate_attempts_transition_to_rollback() {
-        let plan = plan_update_recovery(&snapshot(UpdatePhase::BootingCandidate, crate::MAX_BOOT_ATTEMPTS)).unwrap();
+        let plan = plan_update_recovery(&snapshot(
+            UpdatePhase::BootingCandidate,
+            crate::MAX_BOOT_ATTEMPTS,
+        ))
+        .unwrap();
         assert_eq!(plan.boot_slot_id.as_deref(), Some("slot-a"));
         let tx = plan.updated_snapshot.unwrap().transaction.unwrap();
         assert_eq!(tx.phase, UpdatePhase::RolledBack);
@@ -185,7 +243,12 @@ mod tests {
 
     #[test]
     fn preboot_phases_keep_previous_slot_without_rewriting_unchanged_journal() {
-        for phase in [UpdatePhase::Created, UpdatePhase::MetadataAuthenticated, UpdatePhase::PayloadsVerified, UpdatePhase::Staged] {
+        for phase in [
+            UpdatePhase::Created,
+            UpdatePhase::MetadataAuthenticated,
+            UpdatePhase::PayloadsVerified,
+            UpdatePhase::Staged,
+        ] {
             let plan = plan_update_recovery(&snapshot(phase, 0)).unwrap();
             assert_eq!(plan.boot_slot_id.as_deref(), Some("slot-a"));
             assert!(plan.updated_snapshot.is_none());
@@ -225,11 +288,20 @@ mod tests {
 
         assert_eq!(
             apply_update_recovery(&mut backend, &mut boot),
-            Err(UpdateRecoveryApplyError::Journal(UpdateJournalError::RevisionConflict))
+            Err(UpdateRecoveryApplyError::Journal(
+                UpdateJournalError::RevisionConflict
+            ))
         );
         assert!(boot.selected.is_none());
         assert_eq!(
-            backend.0.as_ref().unwrap().transaction.as_ref().unwrap().phase,
+            backend
+                .0
+                .as_ref()
+                .unwrap()
+                .transaction
+                .as_ref()
+                .unwrap()
+                .phase,
             UpdatePhase::AwaitingReboot
         );
     }
@@ -237,12 +309,22 @@ mod tests {
     #[test]
     fn boot_control_failure_does_not_undo_the_durable_attempt_record() {
         let mut backend = MemoryBackend(Some(snapshot(UpdatePhase::AwaitingReboot, 1)));
-        let mut boot = RecordingBootControl { selected: None, fail: true };
-        assert_eq!(apply_update_recovery(&mut backend, &mut boot),
-            Err(UpdateRecoveryApplyError::BootControl("simulated boot-control failure")));
+        let mut boot = RecordingBootControl {
+            selected: None,
+            fail: true,
+        };
+        assert_eq!(
+            apply_update_recovery(&mut backend, &mut boot),
+            Err(UpdateRecoveryApplyError::BootControl(
+                "simulated boot-control failure"
+            ))
+        );
         let persisted = backend.0.as_ref().unwrap();
         assert_eq!(persisted.revision, 8);
-        assert_eq!(persisted.transaction.as_ref().unwrap().phase, UpdatePhase::BootingCandidate);
+        assert_eq!(
+            persisted.transaction.as_ref().unwrap().phase,
+            UpdatePhase::BootingCandidate
+        );
         assert!(boot.selected.is_none());
     }
 }
@@ -277,14 +359,17 @@ pub fn apply_update_recovery<B: crate::UpdateJournalBackend, C: UpdateBootContro
     boot_control: &mut C,
 ) -> Result<Option<UpdateRecoveryPlan>, UpdateRecoveryApplyError> {
     let snapshot = backend.load().map_err(UpdateRecoveryApplyError::Journal)?;
-    let Some(snapshot) = snapshot else { return Ok(None); };
+    let Some(snapshot) = snapshot else {
+        return Ok(None);
+    };
     let plan = plan_update_recovery(&snapshot).map_err(UpdateRecoveryApplyError::Journal)?;
     if let Some(replacement) = plan.updated_snapshot.clone() {
         crate::commit_update_journal(backend, replacement)
             .map_err(UpdateRecoveryApplyError::Journal)?;
     }
     if let Some(slot_id) = plan.boot_slot_id.as_deref() {
-        boot_control.select_recovery_boot_slot(slot_id)
+        boot_control
+            .select_recovery_boot_slot(slot_id)
             .map_err(UpdateRecoveryApplyError::BootControl)?;
     }
     Ok(Some(plan))

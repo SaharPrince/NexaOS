@@ -5,7 +5,9 @@
 //! by storage that an unprivileged application cannot rewrite. The in-memory
 //! test backend is not suitable for production or anti-rollback protection.
 
-use crate::update_transaction::{valid_slot_id, UpdatePhase, UpdateTransaction, UPDATE_TRANSACTION_SCHEMA_VERSION};
+use crate::update_transaction::{
+    valid_slot_id, UpdatePhase, UpdateTransaction, UPDATE_TRANSACTION_SCHEMA_VERSION,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -46,9 +48,15 @@ impl fmt::Display for UpdateJournalError {
             Self::UnsupportedSchema(v) => write!(f, "unsupported update journal schema: {v}"),
             Self::InvalidRevision => f.write_str("update journal revision must be non-zero"),
             Self::InvalidFloor => f.write_str("trusted rollback floors must be non-zero"),
-            Self::InvalidSlotIdentity => f.write_str("update journal contains an invalid slot identity"),
-            Self::InvalidTransactionState => f.write_str("update journal contains an impossible phase and boot-attempt combination"),
-            Self::RollbackAttempt(field) => write!(f, "update journal attempted to decrease trusted {field}"),
+            Self::InvalidSlotIdentity => {
+                f.write_str("update journal contains an invalid slot identity")
+            }
+            Self::InvalidTransactionState => f.write_str(
+                "update journal contains an impossible phase and boot-attempt combination",
+            ),
+            Self::RollbackAttempt(field) => {
+                write!(f, "update journal attempted to decrease trusted {field}")
+            }
             Self::RevisionConflict => f.write_str("update journal changed concurrently"),
             Self::RevisionOverflow => f.write_str("update journal revision overflow"),
             Self::Backend(message) => write!(f, "update journal backend failure: {message}"),
@@ -88,8 +96,8 @@ pub fn encode_update_journal_json(
     snapshot: &UpdateJournalSnapshot,
 ) -> Result<String, UpdateJournalError> {
     validate_snapshot(snapshot)?;
-    let encoded = serde_json::to_string(snapshot)
-        .map_err(|_| UpdateJournalError::InvalidEncoding)?;
+    let encoded =
+        serde_json::to_string(snapshot).map_err(|_| UpdateJournalError::InvalidEncoding)?;
     if encoded.len() > MAX_UPDATE_JOURNAL_BYTES {
         return Err(UpdateJournalError::InputTooLarge);
     }
@@ -120,7 +128,9 @@ pub fn commit_update_journal<B: UpdateJournalBackend>(
     };
 
     let expected_next = match expected_revision {
-        Some(revision) => revision.checked_add(1).ok_or(UpdateJournalError::RevisionOverflow)?,
+        Some(revision) => revision
+            .checked_add(1)
+            .ok_or(UpdateJournalError::RevisionOverflow)?,
         None => 1,
     };
     if replacement.revision != expected_next {
@@ -132,7 +142,9 @@ pub fn commit_update_journal<B: UpdateJournalBackend>(
 
 fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJournalError> {
     if snapshot.schema_version != UPDATE_JOURNAL_SCHEMA_VERSION {
-        return Err(UpdateJournalError::UnsupportedSchema(snapshot.schema_version));
+        return Err(UpdateJournalError::UnsupportedSchema(
+            snapshot.schema_version,
+        ));
     }
     if snapshot.revision == 0 {
         return Err(UpdateJournalError::InvalidRevision);
@@ -159,7 +171,9 @@ fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJourn
             | UpdatePhase::MetadataAuthenticated
             | UpdatePhase::PayloadsVerified
             | UpdatePhase::Staged => transaction.boot_attempts == 0,
-            UpdatePhase::AwaitingReboot => transaction.boot_attempts < crate::update_transaction::MAX_BOOT_ATTEMPTS,
+            UpdatePhase::AwaitingReboot => {
+                transaction.boot_attempts < crate::update_transaction::MAX_BOOT_ATTEMPTS
+            }
             UpdatePhase::BootingCandidate | UpdatePhase::HealthAccepted => {
                 transaction.boot_attempts > 0
                     && transaction.boot_attempts <= crate::update_transaction::MAX_BOOT_ATTEMPTS
@@ -167,7 +181,9 @@ fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJourn
             UpdatePhase::RolledBack => {
                 transaction.boot_attempts == crate::update_transaction::MAX_BOOT_ATTEMPTS
             }
-            UpdatePhase::Failed => transaction.boot_attempts <= crate::update_transaction::MAX_BOOT_ATTEMPTS,
+            UpdatePhase::Failed => {
+                transaction.boot_attempts <= crate::update_transaction::MAX_BOOT_ATTEMPTS
+            }
         };
         if !attempts_valid {
             return Err(UpdateJournalError::InvalidTransactionState);
@@ -175,13 +191,17 @@ fn validate_snapshot(snapshot: &UpdateJournalSnapshot) -> Result<(), UpdateJourn
         if transaction.release_sequence < snapshot.minimum_release_sequence
             || transaction.security_epoch < snapshot.minimum_security_epoch
         {
-            return Err(UpdateJournalError::RollbackAttempt("transaction below trusted floor"));
+            return Err(UpdateJournalError::RollbackAttempt(
+                "transaction below trusted floor",
+            ));
         }
         if transaction.phase == UpdatePhase::HealthAccepted
             && (snapshot.minimum_release_sequence < transaction.release_sequence
                 || snapshot.minimum_security_epoch < transaction.security_epoch)
         {
-            return Err(UpdateJournalError::RollbackAttempt("accepted transaction floor"));
+            return Err(UpdateJournalError::RollbackAttempt(
+                "accepted transaction floor",
+            ));
         }
     }
     Ok(())
@@ -219,12 +239,9 @@ mod tests {
             revision,
             minimum_release_sequence: release,
             minimum_security_epoch: epoch,
-            transaction: Some(UpdateTransaction::new(
-                release,
-                epoch,
-                "slot-a".into(),
-                "slot-b".into(),
-            ).unwrap()),
+            transaction: Some(
+                UpdateTransaction::new(release, epoch, "slot-a".into(), "slot-b".into()).unwrap(),
+            ),
         }
     }
 
@@ -232,11 +249,18 @@ mod tests {
     fn distinguishes_invalid_slot_identity_from_invalid_transaction_state() {
         let mut invalid_slot = snapshot(1, 10, 3);
         invalid_slot.transaction.as_mut().unwrap().candidate_slot_id = "../slot".into();
-        assert_eq!(encode_update_journal_json(&invalid_slot), Err(UpdateJournalError::InvalidSlotIdentity));
+        assert_eq!(
+            encode_update_journal_json(&invalid_slot),
+            Err(UpdateJournalError::InvalidSlotIdentity)
+        );
 
         let mut invalid_state = snapshot(1, 10, 3);
-        invalid_state.transaction.as_mut().unwrap().boot_attempts = crate::update_transaction::MAX_BOOT_ATTEMPTS + 1;
-        assert_eq!(encode_update_journal_json(&invalid_state), Err(UpdateJournalError::InvalidTransactionState));
+        invalid_state.transaction.as_mut().unwrap().boot_attempts =
+            crate::update_transaction::MAX_BOOT_ATTEMPTS + 1;
+        assert_eq!(
+            encode_update_journal_json(&invalid_state),
+            Err(UpdateJournalError::InvalidTransactionState)
+        );
     }
 
     #[test]
@@ -244,7 +268,10 @@ mod tests {
         let expected = snapshot(1, 10, 3);
         let encoded = encode_update_journal_json(&expected).unwrap();
         assert_eq!(parse_update_journal_json(&encoded).unwrap(), expected);
-        assert!(parse_update_journal_json(&encoded.replace("\"revision\":1", "\"revision\":1,\"unknown\":true")).is_err());
+        assert!(parse_update_journal_json(
+            &encoded.replace("\"revision\":1", "\"revision\":1,\"unknown\":true")
+        )
+        .is_err());
     }
 
     #[test]
@@ -291,7 +318,9 @@ mod tests {
         let mut backend = MemoryBackend::default();
         assert_eq!(
             commit_update_journal(&mut backend, candidate),
-            Err(UpdateJournalError::RollbackAttempt("accepted transaction floor"))
+            Err(UpdateJournalError::RollbackAttempt(
+                "accepted transaction floor"
+            ))
         );
     }
 
@@ -303,7 +332,9 @@ mod tests {
         let mut backend = MemoryBackend::default();
         assert_eq!(
             commit_update_journal(&mut backend, candidate),
-            Err(UpdateJournalError::RollbackAttempt("transaction below trusted floor"))
+            Err(UpdateJournalError::RollbackAttempt(
+                "transaction below trusted floor"
+            ))
         );
     }
 
@@ -326,7 +357,11 @@ mod tests {
 
         let mut exhausted_but_pending = snapshot(1, 10, 3);
         exhausted_but_pending.transaction.as_mut().unwrap().phase = UpdatePhase::AwaitingReboot;
-        exhausted_but_pending.transaction.as_mut().unwrap().boot_attempts = crate::update_transaction::MAX_BOOT_ATTEMPTS;
+        exhausted_but_pending
+            .transaction
+            .as_mut()
+            .unwrap()
+            .boot_attempts = crate::update_transaction::MAX_BOOT_ATTEMPTS;
         assert_eq!(
             commit_update_journal(&mut backend, exhausted_but_pending),
             Err(UpdateJournalError::InvalidTransactionState)
@@ -343,7 +378,8 @@ mod tests {
 
         let mut terminal = snapshot(2, 10, 3);
         terminal.transaction.as_mut().unwrap().phase = UpdatePhase::RolledBack;
-        terminal.transaction.as_mut().unwrap().boot_attempts = crate::update_transaction::MAX_BOOT_ATTEMPTS;
+        terminal.transaction.as_mut().unwrap().boot_attempts =
+            crate::update_transaction::MAX_BOOT_ATTEMPTS;
         commit_update_journal(&mut backend, terminal).unwrap();
     }
 

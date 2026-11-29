@@ -92,7 +92,10 @@ impl SupervisorLifecycle {
     }
 
     pub const fn is_terminal(&self) -> bool {
-        matches!(self.phase, SupervisorPhase::Exited | SupervisorPhase::Failed)
+        matches!(
+            self.phase,
+            SupervisorPhase::Exited | SupervisorPhase::Failed
+        )
     }
 
     pub const fn failure_pending(&self) -> bool {
@@ -111,7 +114,8 @@ impl SupervisorLifecycle {
         log.ensure_recordable()
             .map_err(SupervisorRecordedTransitionError::Log)?;
         let previous = self.phase;
-        let next = self.apply(event)
+        let next = self
+            .apply(event)
             .map_err(SupervisorRecordedTransitionError::Transition)?;
         log.record(previous, event, next, self.failure_pending)
             .map_err(SupervisorRecordedTransitionError::Log)?;
@@ -135,15 +139,17 @@ impl SupervisorLifecycle {
             (P::Running | P::Stopping, E::TerminationRequested) => P::Terminating,
             (P::Running | P::Stopping, E::ProcessExited) => P::Exited,
             (P::Terminating, E::ProcessExited) => {
-                if self.failure_pending { P::Failed } else { P::Exited }
+                if self.failure_pending {
+                    P::Failed
+                } else {
+                    P::Exited
+                }
             }
             (P::Terminating, E::Fail) => {
                 self.failure_pending = true;
                 P::Terminating
             }
-            (phase, E::Fail)
-                if !matches!(phase, P::Exited | P::Failed | P::Terminating) =>
-            {
+            (phase, E::Fail) if !matches!(phase, P::Exited | P::Failed | P::Terminating) => {
                 if matches!(phase, P::Running | P::Stopping) {
                     self.failure_pending = true;
                     P::Terminating
@@ -207,7 +213,9 @@ mod tests {
     fn invalid_event_does_not_create_a_transition_record() {
         let mut lifecycle = SupervisorLifecycle::new();
         let mut log = SupervisorEventLog::new(4).unwrap();
-        assert!(lifecycle.apply_recorded(SupervisorEvent::ProcessStarted, &mut log).is_err());
+        assert!(lifecycle
+            .apply_recorded(SupervisorEvent::ProcessStarted, &mut log)
+            .is_err());
         assert_eq!(lifecycle.phase(), SupervisorPhase::Prepared);
         assert!(log.records().is_empty());
     }
@@ -216,21 +224,37 @@ mod tests {
     fn bounded_log_eviction_does_not_block_valid_lifecycle_transitions() {
         let mut lifecycle = SupervisorLifecycle::new();
         let mut log = SupervisorEventLog::new(1).unwrap();
-        lifecycle.apply_recorded(SupervisorEvent::BindProcessIdentity, &mut log).unwrap();
-        lifecycle.apply_recorded(SupervisorEvent::IsolationEstablished, &mut log).unwrap();
+        lifecycle
+            .apply_recorded(SupervisorEvent::BindProcessIdentity, &mut log)
+            .unwrap();
+        lifecycle
+            .apply_recorded(SupervisorEvent::IsolationEstablished, &mut log)
+            .unwrap();
         assert_eq!(lifecycle.phase(), SupervisorPhase::IsolationEstablished);
         assert_eq!(log.records().len(), 1);
         assert_eq!(log.evicted_records(), 1);
-        assert_eq!(log.records()[0].previous_phase, SupervisorPhase::IdentityBound);
+        assert_eq!(
+            log.records()[0].previous_phase,
+            SupervisorPhase::IdentityBound
+        );
     }
 
     #[test]
     fn accepts_only_the_ordered_supervisor_lifecycle() {
         let mut lifecycle = SupervisorLifecycle::new();
         let expected = [
-            (SupervisorEvent::BindProcessIdentity, SupervisorPhase::IdentityBound),
-            (SupervisorEvent::IsolationEstablished, SupervisorPhase::IsolationEstablished),
-            (SupervisorEvent::RuntimeAuthenticated, SupervisorPhase::RuntimeAuthenticated),
+            (
+                SupervisorEvent::BindProcessIdentity,
+                SupervisorPhase::IdentityBound,
+            ),
+            (
+                SupervisorEvent::IsolationEstablished,
+                SupervisorPhase::IsolationEstablished,
+            ),
+            (
+                SupervisorEvent::RuntimeAuthenticated,
+                SupervisorPhase::RuntimeAuthenticated,
+            ),
             (SupervisorEvent::AuthorizeLaunch, SupervisorPhase::Ready),
             (SupervisorEvent::ProcessStarted, SupervisorPhase::Running),
             (SupervisorEvent::StopRequested, SupervisorPhase::Stopping),
@@ -258,20 +282,31 @@ mod tests {
     #[test]
     fn preparation_failure_is_terminal_before_a_child_exists() {
         let mut lifecycle = SupervisorLifecycle::new();
-        assert_eq!(lifecycle.apply(SupervisorEvent::Fail), Ok(SupervisorPhase::Failed));
+        assert_eq!(
+            lifecycle.apply(SupervisorEvent::Fail),
+            Ok(SupervisorPhase::Failed)
+        );
         assert!(lifecycle.is_terminal());
-        assert!(lifecycle.apply(SupervisorEvent::BindProcessIdentity).is_err());
+        assert!(lifecycle
+            .apply(SupervisorEvent::BindProcessIdentity)
+            .is_err());
     }
 
     #[test]
     fn running_failure_requires_termination_and_reap_before_terminal_state() {
         let mut lifecycle = reach_running();
-        assert_eq!(lifecycle.apply(SupervisorEvent::Fail), Ok(SupervisorPhase::Terminating));
+        assert_eq!(
+            lifecycle.apply(SupervisorEvent::Fail),
+            Ok(SupervisorPhase::Terminating)
+        );
         assert!(lifecycle.failure_pending());
         assert!(!lifecycle.is_terminal());
         assert!(lifecycle.apply(SupervisorEvent::ProcessStarted).is_err());
 
-        assert_eq!(lifecycle.apply(SupervisorEvent::ProcessExited), Ok(SupervisorPhase::Failed));
+        assert_eq!(
+            lifecycle.apply(SupervisorEvent::ProcessExited),
+            Ok(SupervisorPhase::Failed)
+        );
         assert!(lifecycle.is_terminal());
     }
 
@@ -293,18 +328,24 @@ mod tests {
     #[test]
     fn failure_during_termination_is_retained_until_reap() {
         let mut lifecycle = reach_running();
-        lifecycle.apply(SupervisorEvent::TerminationRequested).unwrap();
-        assert_eq!(lifecycle.apply(SupervisorEvent::Fail), Ok(SupervisorPhase::Terminating));
+        lifecycle
+            .apply(SupervisorEvent::TerminationRequested)
+            .unwrap();
+        assert_eq!(
+            lifecycle.apply(SupervisorEvent::Fail),
+            Ok(SupervisorPhase::Terminating)
+        );
         assert!(lifecycle.failure_pending());
         assert!(!lifecycle.is_terminal());
-        assert_eq!(lifecycle.apply(SupervisorEvent::ProcessExited), Ok(SupervisorPhase::Failed));
+        assert_eq!(
+            lifecycle.apply(SupervisorEvent::ProcessExited),
+            Ok(SupervisorPhase::Failed)
+        );
     }
 
     #[test]
     fn process_cannot_be_marked_exited_from_preparation_or_ready() {
-        for phase_event in [
-            (SupervisorLifecycle::new(), SupervisorEvent::ProcessExited),
-        ] {
+        for phase_event in [(SupervisorLifecycle::new(), SupervisorEvent::ProcessExited)] {
             let mut lifecycle = phase_event.0;
             assert!(lifecycle.apply(phase_event.1).is_err());
         }

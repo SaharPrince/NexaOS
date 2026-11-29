@@ -6,7 +6,10 @@
 //! or credentials. It prevents request replay and app-identity substitution
 //! within an already authenticated session.
 
-use crate::{AppId, BrokerDecision, BrokerLaunchIdentity, BrokerPeerBinding, BrokerPeerCredentials, BrokerPeerIdentityError, BrokerPolicy, BrokerRequest};
+use crate::{
+    AppId, BrokerDecision, BrokerLaunchIdentity, BrokerPeerBinding, BrokerPeerCredentials,
+    BrokerPeerIdentityError, BrokerPolicy, BrokerRequest,
+};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,8 +23,13 @@ impl fmt::Display for BrokerSessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::PeerRevoked => f.write_str("broker peer session has been revoked"),
-            Self::ApplicationIdentityMismatch => f.write_str("broker request application identity does not match the authenticated peer binding"),
-            Self::ReplayedOrOutOfOrderRequest { previous, received } => write!(f, "broker request ID {received} is not greater than the last accepted ID {previous}"),
+            Self::ApplicationIdentityMismatch => f.write_str(
+                "broker request application identity does not match the authenticated peer binding",
+            ),
+            Self::ReplayedOrOutOfOrderRequest { previous, received } => write!(
+                f,
+                "broker request ID {received} is not greater than the last accepted ID {previous}"
+            ),
         }
     }
 }
@@ -46,13 +54,8 @@ impl BrokerSession {
     fn new(bound_app: AppId) -> Self {
         // Unit tests still construct a complete binding so the session type
         // never represents an unauthenticated/unbound state.
-        let launch = BrokerLaunchIdentity::from_supervisor_record(
-            bound_app,
-            1,
-            0,
-            0,
-        )
-        .expect("test launch identity is valid");
+        let launch = BrokerLaunchIdentity::from_supervisor_record(bound_app, 1, 0, 0)
+            .expect("test launch identity is valid");
         let credentials = BrokerPeerCredentials::from_kernel_report(1, 0, 0)
             .expect("test peer credentials are valid");
         Self::from_peer_credentials(credentials, &launch)
@@ -138,7 +141,6 @@ impl BrokerSession {
         Ok(policy.authorize(&self.bound_app, &request.operation))
     }
 
-
     /// Sequence and authorize a request, then append the outcome to a bounded
     /// in-memory diagnostic log. If logging fails, the request ID remains
     /// consumed; callers must not execute the operation without a returned
@@ -208,11 +210,17 @@ mod tests {
         session.accept(&request(8, "vendor.editor")).unwrap();
         assert_eq!(
             session.accept(&request(8, "vendor.editor")),
-            Err(BrokerSessionError::ReplayedOrOutOfOrderRequest { previous: 8, received: 8 })
+            Err(BrokerSessionError::ReplayedOrOutOfOrderRequest {
+                previous: 8,
+                received: 8
+            })
         );
         assert_eq!(
             session.accept(&request(7, "vendor.editor")),
-            Err(BrokerSessionError::ReplayedOrOutOfOrderRequest { previous: 8, received: 7 })
+            Err(BrokerSessionError::ReplayedOrOutOfOrderRequest {
+                previous: 8,
+                received: 7
+            })
         );
         assert_eq!(session.last_request_id(), 8);
     }
@@ -236,7 +244,9 @@ mod tests {
         let denied = request(12, "vendor.editor");
         assert_eq!(
             session.authorize_next(&denied, &policy),
-            Ok(crate::BrokerDecision::Deny(crate::DenyReason::CapabilityNotGranted))
+            Ok(crate::BrokerDecision::Deny(
+                crate::DenyReason::CapabilityNotGranted
+            ))
         );
         assert_eq!(session.last_request_id(), 12);
         assert!(matches!(
@@ -259,7 +269,9 @@ mod tests {
         };
         assert_eq!(
             session.authorize_next(&request, &policy),
-            Ok(crate::BrokerDecision::Allow(crate::Capability::ReadClipboard))
+            Ok(crate::BrokerDecision::Allow(
+                crate::Capability::ReadClipboard
+            ))
         );
     }
 
@@ -273,16 +285,34 @@ mod tests {
         let mut log = crate::BrokerDecisionLog::new(8).unwrap();
 
         let allowed = request(1, "vendor.editor");
-        assert_eq!(session.authorize_next_recorded(&allowed, &policy, &mut log),
-            Ok(crate::BrokerDecision::Allow(crate::Capability::ReadClipboard)));
-        let denied = BrokerRequest { request_id: 2, app_id: app.clone(), operation: BrokerOperation::WriteClipboard };
-        assert_eq!(session.authorize_next_recorded(&denied, &policy, &mut log),
-            Ok(crate::BrokerDecision::Deny(crate::DenyReason::CapabilityNotGranted)));
+        assert_eq!(
+            session.authorize_next_recorded(&allowed, &policy, &mut log),
+            Ok(crate::BrokerDecision::Allow(
+                crate::Capability::ReadClipboard
+            ))
+        );
+        let denied = BrokerRequest {
+            request_id: 2,
+            app_id: app.clone(),
+            operation: BrokerOperation::WriteClipboard,
+        };
+        assert_eq!(
+            session.authorize_next_recorded(&denied, &policy, &mut log),
+            Ok(crate::BrokerDecision::Deny(
+                crate::DenyReason::CapabilityNotGranted
+            ))
+        );
         assert_eq!(log.records().len(), 2);
         assert_eq!(log.records()[0].request_id, 1);
         assert_eq!(log.records()[1].request_id, 2);
-        assert_eq!(log.records()[0].decision, crate::BrokerDecision::Allow(crate::Capability::ReadClipboard));
-        assert_eq!(log.records()[1].decision, crate::BrokerDecision::Deny(crate::DenyReason::CapabilityNotGranted));
+        assert_eq!(
+            log.records()[0].decision,
+            crate::BrokerDecision::Allow(crate::Capability::ReadClipboard)
+        );
+        assert_eq!(
+            log.records()[1].decision,
+            crate::BrokerDecision::Deny(crate::DenyReason::CapabilityNotGranted)
+        );
     }
 
     #[test]
@@ -292,9 +322,15 @@ mod tests {
         let policy = BrokerPolicy::default();
         let mut log = crate::BrokerDecisionLog::new(4).unwrap();
         let req = request(5, "vendor.editor");
-        assert!(session.authorize_next_recorded(&req, &policy, &mut log).is_ok());
-        assert!(matches!(session.authorize_next_recorded(&req, &policy, &mut log),
-            Err(crate::BrokerRecordedAuthorizationError::Session(BrokerSessionError::ReplayedOrOutOfOrderRequest { .. }))));
+        assert!(session
+            .authorize_next_recorded(&req, &policy, &mut log)
+            .is_ok());
+        assert!(matches!(
+            session.authorize_next_recorded(&req, &policy, &mut log),
+            Err(crate::BrokerRecordedAuthorizationError::Session(
+                BrokerSessionError::ReplayedOrOutOfOrderRequest { .. }
+            ))
+        ));
         assert_eq!(log.records().len(), 1);
     }
     #[test]
@@ -305,7 +341,6 @@ mod tests {
         let mut session = BrokerSession::new(AppId::new("vendor.editor").unwrap());
         assert_eq!(session.accept(&parsed), Ok(()));
     }
-
 
     #[test]
     fn revoked_session_rejects_requests_without_advancing_sequence() {
@@ -336,7 +371,9 @@ mod tests {
         );
         assert!(matches!(
             session.authorize_next_recorded(&request(1, "vendor.editor"), &policy, &mut log),
-            Err(crate::BrokerRecordedAuthorizationError::Session(BrokerSessionError::PeerRevoked))
+            Err(crate::BrokerRecordedAuthorizationError::Session(
+                BrokerSessionError::PeerRevoked
+            ))
         ));
         assert!(log.records().is_empty());
         assert_eq!(session.last_request_id(), 0);
@@ -345,17 +382,29 @@ mod tests {
     #[test]
     fn supervisor_terminal_state_revokes_peer_session_idempotently() {
         let mut lifecycle = crate::SupervisorLifecycle::new();
-        lifecycle.apply(crate::SupervisorEvent::BindProcessIdentity).unwrap();
-        lifecycle.apply(crate::SupervisorEvent::IsolationEstablished).unwrap();
-        lifecycle.apply(crate::SupervisorEvent::RuntimeAuthenticated).unwrap();
-        lifecycle.apply(crate::SupervisorEvent::AuthorizeLaunch).unwrap();
-        lifecycle.apply(crate::SupervisorEvent::ProcessStarted).unwrap();
+        lifecycle
+            .apply(crate::SupervisorEvent::BindProcessIdentity)
+            .unwrap();
+        lifecycle
+            .apply(crate::SupervisorEvent::IsolationEstablished)
+            .unwrap();
+        lifecycle
+            .apply(crate::SupervisorEvent::RuntimeAuthenticated)
+            .unwrap();
+        lifecycle
+            .apply(crate::SupervisorEvent::AuthorizeLaunch)
+            .unwrap();
+        lifecycle
+            .apply(crate::SupervisorEvent::ProcessStarted)
+            .unwrap();
 
         let mut session = BrokerSession::new(AppId::new("vendor.editor").unwrap());
         assert!(!session.revoke_if_supervisor_terminal(&lifecycle));
         assert!(!session.is_revoked());
 
-        lifecycle.apply(crate::SupervisorEvent::ProcessExited).unwrap();
+        lifecycle
+            .apply(crate::SupervisorEvent::ProcessExited)
+            .unwrap();
         assert!(session.revoke_if_supervisor_terminal(&lifecycle));
         assert!(session.is_revoked());
         assert!(!session.revoke_if_supervisor_terminal(&lifecycle));
@@ -380,7 +429,9 @@ mod tests {
         assert!(!session.revoke_if_supervisor_terminal(&lifecycle));
         assert!(!session.is_revoked());
 
-        lifecycle.apply(crate::SupervisorEvent::ProcessExited).unwrap();
+        lifecycle
+            .apply(crate::SupervisorEvent::ProcessExited)
+            .unwrap();
         assert!(lifecycle.is_terminal());
         assert!(session.revoke_if_supervisor_terminal(&lifecycle));
         assert!(session.is_revoked());
@@ -390,8 +441,12 @@ mod tests {
     fn authenticated_constructor_binds_session_to_supervisor_app_identity() {
         let credentials = BrokerPeerCredentials::from_kernel_report(4201, 1000, 1000).unwrap();
         let launch = BrokerLaunchIdentity::from_supervisor_record(
-            AppId::new("vendor.editor").unwrap(), 4201, 1000, 1000,
-        ).unwrap();
+            AppId::new("vendor.editor").unwrap(),
+            4201,
+            1000,
+            1000,
+        )
+        .unwrap();
         let session = BrokerSession::from_peer_credentials(credentials, &launch).unwrap();
         assert_eq!(session.bound_app().as_str(), "vendor.editor");
         assert_eq!(session.peer_binding().process_id(), 4201);
@@ -401,12 +456,15 @@ mod tests {
     fn authenticated_constructor_rejects_mismatched_kernel_identity() {
         let credentials = BrokerPeerCredentials::from_kernel_report(4202, 1000, 1000).unwrap();
         let launch = BrokerLaunchIdentity::from_supervisor_record(
-            AppId::new("vendor.editor").unwrap(), 4201, 1000, 1000,
-        ).unwrap();
+            AppId::new("vendor.editor").unwrap(),
+            4201,
+            1000,
+            1000,
+        )
+        .unwrap();
         assert_eq!(
             BrokerSession::from_peer_credentials(credentials, &launch).unwrap_err(),
             crate::BrokerPeerIdentityError::ProcessIdMismatch,
         );
     }
-
 }

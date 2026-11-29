@@ -49,9 +49,13 @@ impl fmt::Display for ArchivePathError {
             Self::TooManyComponents => "archive member has too many path components",
             Self::UnsupportedEntryKind => "archive member type is not permitted",
             Self::DuplicatePath => "archive contains a duplicate member path",
-            Self::CaseInsensitivePathCollision => "archive contains a case-insensitive path collision",
+            Self::CaseInsensitivePathCollision => {
+                "archive contains a case-insensitive path collision"
+            }
             Self::ParentNotDirectory => "archive member has a parent path that is not a directory",
-            Self::PathKindConflict => "archive member conflicts with an existing file or directory path",
+            Self::PathKindConflict => {
+                "archive member conflicts with an existing file or directory path"
+            }
         };
         f.write_str(message)
     }
@@ -85,7 +89,10 @@ impl ArchivePathRegistry {
         path: &str,
         kind: ArchiveMemberKind,
     ) -> Result<(), ArchivePathError> {
-        if !matches!(kind, ArchiveMemberKind::RegularFile | ArchiveMemberKind::Directory) {
+        if !matches!(
+            kind,
+            ArchiveMemberKind::RegularFile | ArchiveMemberKind::Directory
+        ) {
             return Err(ArchivePathError::UnsupportedEntryKind);
         }
 
@@ -186,7 +193,6 @@ pub fn validate_archive_member_path(path: &str) -> Result<String, ArchivePathErr
     Ok(components.join("/"))
 }
 
-
 /// Trusted local extraction limits. These values must be selected by the OS
 /// release policy, never copied from an untrusted archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,14 +234,30 @@ impl fmt::Display for ArchiveResourceError {
         match self {
             Self::InvalidLimits => f.write_str("archive resource limits must all be non-zero"),
             Self::EntryLimitExceeded => f.write_str("archive contains more entries than permitted"),
-            Self::SingleFileLimitExceeded { declared, limit } => write!(f, "archive member size {declared} exceeds per-file limit {limit}"),
-            Self::TotalSizeLimitExceeded { declared, limit } => write!(f, "archive expanded size {declared} exceeds total limit {limit}"),
-            Self::InvalidSizeMetadata => f.write_str("archive directory or file size metadata is invalid"),
-            Self::CompressionRatioExceeded => f.write_str("archive member compression ratio exceeds the configured limit"),
+            Self::SingleFileLimitExceeded { declared, limit } => write!(
+                f,
+                "archive member size {declared} exceeds per-file limit {limit}"
+            ),
+            Self::TotalSizeLimitExceeded { declared, limit } => write!(
+                f,
+                "archive expanded size {declared} exceeds total limit {limit}"
+            ),
+            Self::InvalidSizeMetadata => {
+                f.write_str("archive directory or file size metadata is invalid")
+            }
+            Self::CompressionRatioExceeded => {
+                f.write_str("archive member compression ratio exceeds the configured limit")
+            }
             Self::CounterOverflow => f.write_str("archive resource accounting overflowed"),
-            Self::StreamSizeExceeded => f.write_str("archive member stream exceeded its declared size"),
-            Self::StreamSizeMismatch => f.write_str("archive member stream did not match its declared size"),
-            Self::StreamAborted => f.write_str("archive stream accounting is aborted after a prior member failure"),
+            Self::StreamSizeExceeded => {
+                f.write_str("archive member stream exceeded its declared size")
+            }
+            Self::StreamSizeMismatch => {
+                f.write_str("archive member stream did not match its declared size")
+            }
+            Self::StreamAborted => {
+                f.write_str("archive stream accounting is aborted after a prior member failure")
+            }
             Self::Path(error) => write!(f, "archive path validation failed: {error}"),
         }
     }
@@ -280,7 +302,9 @@ impl ArchiveValidationState {
         compressed_bytes: u64,
         uncompressed_bytes: u64,
     ) -> Result<(), ArchiveResourceError> {
-        let next_entries = self.entries_seen.checked_add(1)
+        let next_entries = self
+            .entries_seen
+            .checked_add(1)
             .ok_or(ArchiveResourceError::CounterOverflow)?;
         if next_entries > self.limits.max_entries {
             return Err(ArchiveResourceError::EntryLimitExceeded);
@@ -298,7 +322,9 @@ impl ArchiveValidationState {
                     if compressed_bytes == 0 {
                         return Err(ArchiveResourceError::InvalidSizeMetadata);
                     }
-                    if uncompressed_bytes > compressed_bytes.saturating_mul(self.limits.max_compression_ratio) {
+                    if uncompressed_bytes
+                        > compressed_bytes.saturating_mul(self.limits.max_compression_ratio)
+                    {
                         return Err(ArchiveResourceError::CompressionRatioExceeded);
                     }
                 }
@@ -308,10 +334,16 @@ impl ArchiveValidationState {
                     return Err(ArchiveResourceError::InvalidSizeMetadata);
                 }
             }
-            _ => return Err(ArchiveResourceError::Path(ArchivePathError::UnsupportedEntryKind)),
+            _ => {
+                return Err(ArchiveResourceError::Path(
+                    ArchivePathError::UnsupportedEntryKind,
+                ))
+            }
         }
 
-        let next_total = self.total_uncompressed_bytes.checked_add(uncompressed_bytes)
+        let next_total = self
+            .total_uncompressed_bytes
+            .checked_add(uncompressed_bytes)
             .ok_or(ArchiveResourceError::CounterOverflow)?;
         if next_total > self.limits.max_total_uncompressed_bytes {
             return Err(ArchiveResourceError::TotalSizeLimitExceeded {
@@ -323,7 +355,9 @@ impl ArchiveValidationState {
         // Path registration is the only remaining fallible operation. Budget
         // counters are updated only after it succeeds, so rejected members
         // cannot consume capacity or partially mutate accounting.
-        self.paths.register(path, kind).map_err(ArchiveResourceError::Path)?;
+        self.paths
+            .register(path, kind)
+            .map_err(ArchiveResourceError::Path)?;
         self.entries_seen = next_entries;
         self.total_uncompressed_bytes = next_total;
         Ok(())
@@ -354,7 +388,11 @@ pub struct ArchiveStreamBudget {
 impl ArchiveStreamBudget {
     pub fn new(limits: ArchiveResourceLimits) -> Result<Self, ArchiveResourceError> {
         ArchiveValidationState::new(limits)?;
-        Ok(Self { limits, actual_uncompressed_bytes: 0, failed: false })
+        Ok(Self {
+            limits,
+            actual_uncompressed_bytes: 0,
+            failed: false,
+        })
     }
 
     /// Begin accounting one regular-file member after its path has passed
@@ -383,7 +421,8 @@ impl ArchiveStreamBudget {
                 return Err(ArchiveResourceError::CompressionRatioExceeded);
             }
         }
-        let projected = self.actual_uncompressed_bytes
+        let projected = self
+            .actual_uncompressed_bytes
             .checked_add(declared_uncompressed_bytes)
             .ok_or(ArchiveResourceError::CounterOverflow)?;
         if projected > self.limits.max_total_uncompressed_bytes {
@@ -505,8 +544,12 @@ mod resource_budget_tests {
             max_compression_ratio: 10,
         };
         let mut state = ArchiveValidationState::new(limits).unwrap();
-        state.register_member("bin", ArchiveMemberKind::Directory, 0, 0).unwrap();
-        state.register_member("bin/a", ArchiveMemberKind::RegularFile, 2, 10).unwrap();
+        state
+            .register_member("bin", ArchiveMemberKind::Directory, 0, 0)
+            .unwrap();
+        state
+            .register_member("bin/a", ArchiveMemberKind::RegularFile, 2, 10)
+            .unwrap();
         assert_eq!(state.total_uncompressed_bytes(), 10);
         assert!(matches!(
             state.register_member("bin/b", ArchiveMemberKind::RegularFile, 1, 3),
@@ -539,10 +582,14 @@ mod resource_budget_tests {
     #[test]
     fn failed_path_registration_does_not_consume_budget() {
         let mut state = ArchiveValidationState::new(ArchiveResourceLimits::default()).unwrap();
-        state.register_member("opt/runtime", ArchiveMemberKind::RegularFile, 4, 4).unwrap();
+        state
+            .register_member("opt/runtime", ArchiveMemberKind::RegularFile, 4, 4)
+            .unwrap();
         assert!(matches!(
             state.register_member("opt/runtime/child", ArchiveMemberKind::RegularFile, 1, 1),
-            Err(ArchiveResourceError::Path(ArchivePathError::ParentNotDirectory))
+            Err(ArchiveResourceError::Path(
+                ArchivePathError::ParentNotDirectory
+            ))
         ));
         assert_eq!(state.entries_seen(), 1);
         assert_eq!(state.total_uncompressed_bytes(), 4);
@@ -555,7 +602,8 @@ mod resource_budget_tests {
             max_single_file_bytes: 16,
             max_total_uncompressed_bytes: 24,
             max_compression_ratio: 8,
-        }).unwrap();
+        })
+        .unwrap();
         let mut member = budget.begin_member(4, 12).unwrap();
         member.record_compressed_bytes(2).unwrap();
         member.record_compressed_bytes(2).unwrap();
@@ -575,13 +623,19 @@ mod resource_budget_tests {
         };
         let mut overrun_budget = ArchiveStreamBudget::new(limits).unwrap();
         let mut overrun = overrun_budget.begin_member(2, 8).unwrap();
-        assert_eq!(overrun.record_compressed_bytes(3), Err(ArchiveResourceError::StreamSizeExceeded));
+        assert_eq!(
+            overrun.record_compressed_bytes(3),
+            Err(ArchiveResourceError::StreamSizeExceeded)
+        );
 
         let mut short_budget = ArchiveStreamBudget::new(limits).unwrap();
         let mut short = short_budget.begin_member(2, 8).unwrap();
         short.record_compressed_bytes(2).unwrap();
         short.record_uncompressed_bytes(7).unwrap();
-        assert_eq!(short.finish(), Err(ArchiveResourceError::StreamSizeMismatch));
+        assert_eq!(
+            short.finish(),
+            Err(ArchiveResourceError::StreamSizeMismatch)
+        );
     }
 
     #[test]
@@ -605,7 +659,10 @@ mod resource_budget_tests {
 
         let mut failed_budget = ArchiveStreamBudget::new(limits).unwrap();
         let mut failed = failed_budget.begin_member(1, 1).unwrap();
-        assert_eq!(failed.record_uncompressed_bytes(2), Err(ArchiveResourceError::StreamSizeExceeded));
+        assert_eq!(
+            failed.record_uncompressed_bytes(2),
+            Err(ArchiveResourceError::StreamSizeExceeded)
+        );
         drop(failed);
         assert!(matches!(
             failed_budget.begin_member(1, 1),
@@ -620,7 +677,8 @@ mod resource_budget_tests {
             max_single_file_bytes: 8,
             max_total_uncompressed_bytes: 10,
             max_compression_ratio: 8,
-        }).unwrap();
+        })
+        .unwrap();
         let mut first = budget.begin_member(2, 6).unwrap();
         first.record_compressed_bytes(2).unwrap();
         first.record_uncompressed_bytes(6).unwrap();
@@ -630,7 +688,10 @@ mod resource_budget_tests {
         second.record_compressed_bytes(1).unwrap();
         assert_eq!(
             second.record_uncompressed_bytes(5),
-            Err(ArchiveResourceError::TotalSizeLimitExceeded { declared: 11, limit: 10 })
+            Err(ArchiveResourceError::TotalSizeLimitExceeded {
+                declared: 11,
+                limit: 10
+            })
         );
     }
 
@@ -656,7 +717,10 @@ mod tests {
             registry.register("usr/bin/tool/", ArchiveMemberKind::RegularFile),
             Err(ArchivePathError::InvalidComponent)
         );
-        assert_eq!(registry.register("usr/bin/tool/", ArchiveMemberKind::Directory), Ok(()));
+        assert_eq!(
+            registry.register("usr/bin/tool/", ArchiveMemberKind::Directory),
+            Ok(())
+        );
     }
 
     #[test]
@@ -684,7 +748,10 @@ mod tests {
             "usr//file",
             "usr/./file",
         ] {
-            assert!(validate_archive_member_path(path).is_err(), "accepted {path}");
+            assert!(
+                validate_archive_member_path(path).is_err(),
+                "accepted {path}"
+            );
         }
     }
 
@@ -698,13 +765,18 @@ mod tests {
             .take(MAX_ARCHIVE_PATH_COMPONENTS + 1)
             .collect::<Vec<_>>()
             .join("/");
-        assert_eq!(validate_archive_member_path(&deep), Err(ArchivePathError::TooManyComponents));
+        assert_eq!(
+            validate_archive_member_path(&deep),
+            Err(ArchivePathError::TooManyComponents)
+        );
     }
 
     #[test]
     fn registry_rejects_duplicate_and_case_colliding_paths_at_any_depth() {
         let mut registry = ArchivePathRegistry::default();
-        registry.register("usr/lib/Nexa.so", ArchiveMemberKind::RegularFile).unwrap();
+        registry
+            .register("usr/lib/Nexa.so", ArchiveMemberKind::RegularFile)
+            .unwrap();
         assert_eq!(
             registry.register("usr/lib/Nexa.so", ArchiveMemberKind::RegularFile),
             Err(ArchivePathError::DuplicatePath)
@@ -715,7 +787,9 @@ mod tests {
         );
 
         let mut parents = ArchivePathRegistry::default();
-        parents.register("Share/one.dat", ArchiveMemberKind::RegularFile).unwrap();
+        parents
+            .register("Share/one.dat", ArchiveMemberKind::RegularFile)
+            .unwrap();
         assert_eq!(
             parents.register("share/two.dat", ArchiveMemberKind::RegularFile),
             Err(ArchivePathError::CaseInsensitivePathCollision)
@@ -742,7 +816,9 @@ mod tests {
     #[test]
     fn rejects_file_as_parent_and_file_directory_conflicts() {
         let mut registry = ArchivePathRegistry::default();
-        registry.register("opt/runtime", ArchiveMemberKind::RegularFile).unwrap();
+        registry
+            .register("opt/runtime", ArchiveMemberKind::RegularFile)
+            .unwrap();
         assert_eq!(
             registry.register("opt/runtime/payload.so", ArchiveMemberKind::RegularFile),
             Err(ArchivePathError::ParentNotDirectory)
@@ -783,13 +859,17 @@ mod tests {
     #[test]
     fn rejected_registration_does_not_leave_partial_parent_entries() {
         let mut registry = ArchivePathRegistry::default();
-        registry.register("opt/item", ArchiveMemberKind::RegularFile).unwrap();
+        registry
+            .register("opt/item", ArchiveMemberKind::RegularFile)
+            .unwrap();
         assert_eq!(
             registry.register("opt/item/child", ArchiveMemberKind::RegularFile),
             Err(ArchivePathError::ParentNotDirectory)
         );
         // The failed registration must not have created a conflicting "opt"
         // prefix or otherwise poisoned subsequent valid members.
-        assert!(registry.register("opt/other", ArchiveMemberKind::RegularFile).is_ok());
+        assert!(registry
+            .register("opt/other", ArchiveMemberKind::RegularFile)
+            .is_ok());
     }
 }

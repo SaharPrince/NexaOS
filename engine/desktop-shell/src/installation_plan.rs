@@ -9,7 +9,11 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ArchitectureSupport { Amd64, Unsupported, Unknown }
+pub enum ArchitectureSupport {
+    Amd64,
+    Unsupported,
+    Unknown,
+}
 
 impl ArchitectureSupport {
     pub fn from_machine(machine: &str) -> Self {
@@ -25,15 +29,23 @@ impl ArchitectureSupport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FirmwareMode { Uefi, LegacyBios, Unknown }
+pub enum FirmwareMode {
+    Uefi,
+    LegacyBios,
+    Unknown,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PlanStatus { PreviewOnly }
+pub enum PlanStatus {
+    PreviewOnly,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TargetDiscoveryStatus { Unavailable }
+pub enum TargetDiscoveryStatus {
+    Unavailable,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,7 +134,9 @@ impl InstallationPlan {
         }
     }
 
-    pub fn can_install(&self) -> bool { false }
+    pub fn can_install(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -139,9 +153,15 @@ mod tests {
         assert!(!plan.installer_available);
         assert!(!plan.disk_operations_performed);
         assert!(!plan.can_install());
-        assert!(plan.blockers.contains(&PlanBlocker::TargetDiscoveryUnavailable));
-        assert!(plan.blockers.contains(&PlanBlocker::InstallerBackendUnavailable));
-        assert!(!plan.blockers.contains(&PlanBlocker::UnsupportedArchitecture));
+        assert!(plan
+            .blockers
+            .contains(&PlanBlocker::TargetDiscoveryUnavailable));
+        assert!(plan
+            .blockers
+            .contains(&PlanBlocker::InstallerBackendUnavailable));
+        assert!(!plan
+            .blockers
+            .contains(&PlanBlocker::UnsupportedArchitecture));
         assert!(plan.warnings.is_empty());
     }
 
@@ -149,7 +169,9 @@ mod tests {
     fn unsupported_architecture_is_a_blocker_and_unknown_facts_are_warnings() {
         let host = HostFacts::supplied("aarch64", FirmwareMode::Unknown, None);
         let plan = InstallationPlan::preview(host);
-        assert!(plan.blockers.contains(&PlanBlocker::UnsupportedArchitecture));
+        assert!(plan
+            .blockers
+            .contains(&PlanBlocker::UnsupportedArchitecture));
         assert!(plan.warnings.contains(&PlanWarning::FirmwareModeUnknown));
         assert!(plan.warnings.contains(&PlanWarning::MemoryCapacityUnknown));
         assert!(!plan.can_install());
@@ -157,7 +179,10 @@ mod tests {
 
     #[test]
     fn empty_machine_name_is_unknown_not_supported() {
-        assert_eq!(ArchitectureSupport::from_machine("  "), ArchitectureSupport::Unknown);
+        assert_eq!(
+            ArchitectureSupport::from_machine("  "),
+            ArchitectureSupport::Unknown
+        );
     }
 
     #[test]
@@ -171,7 +196,9 @@ mod tests {
     #[test]
     fn serialized_preview_never_advertises_a_target_or_disk_operation() {
         let plan = InstallationPlan::preview(HostFacts::supplied(
-            "x86_64", FirmwareMode::Uefi, Some(4_294_967_296),
+            "x86_64",
+            FirmwareMode::Uefi,
+            Some(4_294_967_296),
         ));
         let value = serde_json::to_value(plan).unwrap();
         assert_eq!(value["installer_available"], false);

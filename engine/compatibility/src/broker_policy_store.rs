@@ -35,7 +35,9 @@ impl fmt::Display for BrokerPolicyStoreError {
         match self {
             Self::InputTooLarge => f.write_str("versioned broker policy exceeds its size limit"),
             Self::InvalidEncoding => f.write_str("versioned broker policy encoding is invalid"),
-            Self::UnsupportedSchema(version) => write!(f, "unsupported broker policy schema: {version}"),
+            Self::UnsupportedSchema(version) => {
+                write!(f, "unsupported broker policy schema: {version}")
+            }
             Self::InvalidRevision => f.write_str("broker policy revision must be non-zero"),
             Self::RevisionConflict => f.write_str("broker policy changed concurrently"),
             Self::RevisionOverflow => f.write_str("broker policy revision overflow"),
@@ -46,7 +48,9 @@ impl fmt::Display for BrokerPolicyStoreError {
 }
 impl std::error::Error for BrokerPolicyStoreError {}
 impl From<BrokerPolicySnapshotError> for BrokerPolicyStoreError {
-    fn from(error: BrokerPolicySnapshotError) -> Self { Self::Policy(error) }
+    fn from(error: BrokerPolicySnapshotError) -> Self {
+        Self::Policy(error)
+    }
 }
 
 /// The backend must atomically compare the expected revision, durably replace
@@ -81,8 +85,8 @@ pub fn encode_versioned_broker_policy(
     snapshot: &VersionedBrokerPolicy,
 ) -> Result<String, BrokerPolicyStoreError> {
     validate(snapshot)?;
-    let encoded = serde_json::to_string(snapshot)
-        .map_err(|_| BrokerPolicyStoreError::InvalidEncoding)?;
+    let encoded =
+        serde_json::to_string(snapshot).map_err(|_| BrokerPolicyStoreError::InvalidEncoding)?;
     if encoded.len() > MAX_VERSIONED_BROKER_POLICY_BYTES {
         return Err(BrokerPolicyStoreError::InputTooLarge);
     }
@@ -120,7 +124,9 @@ pub fn commit_broker_policy<B: BrokerPolicyBackend>(
         None => None,
     };
     let expected_next = match expected_revision {
-        Some(revision) => revision.checked_add(1).ok_or(BrokerPolicyStoreError::RevisionOverflow)?,
+        Some(revision) => revision
+            .checked_add(1)
+            .ok_or(BrokerPolicyStoreError::RevisionOverflow)?,
         None => 1,
     };
     if replacement.revision != expected_next {
@@ -131,7 +137,9 @@ pub fn commit_broker_policy<B: BrokerPolicyBackend>(
 
 fn validate(snapshot: &VersionedBrokerPolicy) -> Result<(), BrokerPolicyStoreError> {
     if snapshot.schema_version != BROKER_POLICY_SCHEMA_VERSION {
-        return Err(BrokerPolicyStoreError::UnsupportedSchema(snapshot.schema_version));
+        return Err(BrokerPolicyStoreError::UnsupportedSchema(
+            snapshot.schema_version,
+        ));
     }
     if snapshot.revision == 0 {
         return Err(BrokerPolicyStoreError::InvalidRevision);
@@ -143,7 +151,7 @@ fn validate(snapshot: &VersionedBrokerPolicy) -> Result<(), BrokerPolicyStoreErr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::broker_policy::{AppId, BrokerOperation, Capability, BrokerDecision, DenyReason};
+    use crate::broker_policy::{AppId, BrokerDecision, BrokerOperation, Capability, DenyReason};
 
     #[derive(Default)]
     struct MemoryBackend(Option<VersionedBrokerPolicy>);
@@ -182,15 +190,21 @@ mod tests {
         let decoded = parse_versioned_broker_policy(&encoded).unwrap();
         let app = AppId::new("publisher.product").unwrap();
         assert_eq!(
-            decoded.policy.authorize(&app, &BrokerOperation::ReadAppData {
-                relative_path: "settings.json".into()
-            }),
+            decoded.policy.authorize(
+                &app,
+                &BrokerOperation::ReadAppData {
+                    relative_path: "settings.json".into()
+                }
+            ),
             BrokerDecision::Allow(Capability::ReadAppData)
         );
         assert_eq!(
-            decoded.policy.authorize(&app, &BrokerOperation::WriteAppData {
-                relative_path: "settings.json".into()
-            }),
+            decoded.policy.authorize(
+                &app,
+                &BrokerOperation::WriteAppData {
+                    relative_path: "settings.json".into()
+                }
+            ),
             BrokerDecision::Deny(DenyReason::CapabilityNotGranted)
         );
     }
@@ -220,10 +234,16 @@ mod tests {
     #[test]
     fn parser_rejects_unknown_fields_and_unsupported_versions() {
         assert_eq!(
-            parse_versioned_broker_policy(r#"{"schema_version":1,"revision":1,"policy":{"applications":{}},"extra":1}"#),
+            parse_versioned_broker_policy(
+                r#"{"schema_version":1,"revision":1,"policy":{"applications":{}},"extra":1}"#
+            ),
             Err(BrokerPolicyStoreError::InvalidEncoding)
         );
-        let unsupported = VersionedBrokerPolicy { schema_version: 2, revision: 1, policy: BrokerPolicy::default() };
+        let unsupported = VersionedBrokerPolicy {
+            schema_version: 2,
+            revision: 1,
+            policy: BrokerPolicy::default(),
+        };
         assert_eq!(
             encode_versioned_broker_policy(&unsupported),
             Err(BrokerPolicyStoreError::UnsupportedSchema(2))
@@ -235,13 +255,19 @@ mod tests {
         let loaded = load_broker_policy(&mut MemoryBackend(Some(valid.clone()))).unwrap();
         assert_eq!(loaded, Some(valid));
 
-        let invalid_revision = VersionedBrokerPolicy { revision: 0, ..snapshot(1) };
+        let invalid_revision = VersionedBrokerPolicy {
+            revision: 0,
+            ..snapshot(1)
+        };
         assert_eq!(
             load_broker_policy(&mut MemoryBackend(Some(invalid_revision))),
             Err(BrokerPolicyStoreError::InvalidRevision)
         );
 
-        let unsupported = VersionedBrokerPolicy { schema_version: 9, ..snapshot(1) };
+        let unsupported = VersionedBrokerPolicy {
+            schema_version: 9,
+            ..snapshot(1)
+        };
         assert_eq!(
             load_broker_policy(&mut MemoryBackend(Some(unsupported))),
             Err(BrokerPolicyStoreError::UnsupportedSchema(9))
@@ -252,5 +278,4 @@ mod tests {
     fn missing_policy_is_distinct_from_invalid_policy() {
         assert_eq!(load_broker_policy(&mut MemoryBackend(None)).unwrap(), None);
     }
-
 }

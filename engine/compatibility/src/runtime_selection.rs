@@ -44,9 +44,13 @@ impl fmt::Display for RuntimeSelectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidManifest(error) => write!(f, "invalid runtime manifest: {error}"),
-            Self::MissingBackendComponent => write!(f, "required backend component is not specified"),
+            Self::MissingBackendComponent => {
+                write!(f, "required backend component is not specified")
+            }
             Self::WrongBackendComponent => write!(f, "component backend does not match workload"),
-            Self::DuplicateRequirement(id) => write!(f, "duplicate runtime component requirement: {id}"),
+            Self::DuplicateRequirement(id) => {
+                write!(f, "duplicate runtime component requirement: {id}")
+            }
             Self::MissingApprovedComponent { id, version } => {
                 write!(f, "no approved local component matches {id}@{version}")
             }
@@ -85,7 +89,11 @@ pub fn select_runtime_components<'a>(
         RuntimeWorkload::DesktopApplication => RuntimeComponentKind::Wine,
         RuntimeWorkload::Game => RuntimeComponentKind::Proton,
     };
-    if !request.required_components.iter().any(|item| item.kind == expected_backend) {
+    if !request
+        .required_components
+        .iter()
+        .any(|item| item.kind == expected_backend)
+    {
         return Err(RuntimeSelectionError::MissingBackendComponent);
     }
 
@@ -96,7 +104,9 @@ pub fn select_runtime_components<'a>(
                 && previous.version == requirement.version
                 && previous.kind == requirement.kind
         }) {
-            return Err(RuntimeSelectionError::DuplicateRequirement(requirement.id.clone()));
+            return Err(RuntimeSelectionError::DuplicateRequirement(
+                requirement.id.clone(),
+            ));
         }
         if (requirement.kind == RuntimeComponentKind::Wine
             || requirement.kind == RuntimeComponentKind::Proton)
@@ -105,26 +115,34 @@ pub fn select_runtime_components<'a>(
             return Err(RuntimeSelectionError::WrongBackendComponent);
         }
 
-        let matches = manifest.components.iter().filter(|component| {
-            component.id == requirement.id
-                && component.version == requirement.version
-                && component.kind == requirement.kind
-                && component.architecture == request.architecture
-                && component.redistribution == RedistributionDecision::Approved
-                && component.license_review_ref.is_some()
-                && component.notices_included
-        }).collect::<Vec<_>>();
+        let matches = manifest
+            .components
+            .iter()
+            .filter(|component| {
+                component.id == requirement.id
+                    && component.version == requirement.version
+                    && component.kind == requirement.kind
+                    && component.architecture == request.architecture
+                    && component.redistribution == RedistributionDecision::Approved
+                    && component.license_review_ref.is_some()
+                    && component.notices_included
+            })
+            .collect::<Vec<_>>();
 
         match matches.as_slice() {
             [component] => selected.push(*component),
-            [] => return Err(RuntimeSelectionError::MissingApprovedComponent {
-                id: requirement.id.clone(),
-                version: requirement.version.clone(),
-            }),
-            _ => return Err(RuntimeSelectionError::AmbiguousComponent {
-                id: requirement.id.clone(),
-                version: requirement.version.clone(),
-            }),
+            [] => {
+                return Err(RuntimeSelectionError::MissingApprovedComponent {
+                    id: requirement.id.clone(),
+                    version: requirement.version.clone(),
+                })
+            }
+            _ => {
+                return Err(RuntimeSelectionError::AmbiguousComponent {
+                    id: requirement.id.clone(),
+                    version: requirement.version.clone(),
+                })
+            }
         }
     }
 
@@ -171,7 +189,8 @@ mod tests {
                 id: match workload {
                     RuntimeWorkload::DesktopApplication => "wine",
                     RuntimeWorkload::Game => "proton",
-                }.into(),
+                }
+                .into(),
                 version: "10.0.1".into(),
                 kind: match workload {
                     RuntimeWorkload::DesktopApplication => RuntimeComponentKind::Wine,
@@ -186,11 +205,21 @@ mod tests {
         let manifest = RuntimeManifest {
             schema_version: 1,
             components: vec![
-                component("wine", RuntimeComponentKind::Wine, RedistributionDecision::Approved),
-                component("proton", RuntimeComponentKind::Proton, RedistributionDecision::Approved),
+                component(
+                    "wine",
+                    RuntimeComponentKind::Wine,
+                    RedistributionDecision::Approved,
+                ),
+                component(
+                    "proton",
+                    RuntimeComponentKind::Proton,
+                    RedistributionDecision::Approved,
+                ),
             ],
         };
-        let result = select_runtime_components(&manifest, &request(RuntimeWorkload::DesktopApplication)).unwrap();
+        let result =
+            select_runtime_components(&manifest, &request(RuntimeWorkload::DesktopApplication))
+                .unwrap();
         assert_eq!(result.backend, RuntimeComponentKind::Wine);
         assert_eq!(result.components.len(), 1);
         assert_eq!(result.components[0].id, "wine");
@@ -200,7 +229,11 @@ mod tests {
     fn selects_proton_only_for_game_workload() {
         let manifest = RuntimeManifest {
             schema_version: 1,
-            components: vec![component("proton", RuntimeComponentKind::Proton, RedistributionDecision::Approved)],
+            components: vec![component(
+                "proton",
+                RuntimeComponentKind::Proton,
+                RedistributionDecision::Approved,
+            )],
         };
         let result = select_runtime_components(&manifest, &request(RuntimeWorkload::Game)).unwrap();
         assert_eq!(result.backend, RuntimeComponentKind::Proton);
@@ -210,7 +243,11 @@ mod tests {
     fn refuses_unreviewed_components() {
         let manifest = RuntimeManifest {
             schema_version: 1,
-            components: vec![component("wine", RuntimeComponentKind::Wine, RedistributionDecision::ReviewRequired)],
+            components: vec![component(
+                "wine",
+                RuntimeComponentKind::Wine,
+                RedistributionDecision::ReviewRequired,
+            )],
         };
         assert!(matches!(
             select_runtime_components(&manifest, &request(RuntimeWorkload::DesktopApplication)),
@@ -222,22 +259,39 @@ mod tests {
     fn refuses_missing_backend_and_cross_workload_backend() {
         let mut value = request(RuntimeWorkload::DesktopApplication);
         value.required_components.clear();
-        let manifest = RuntimeManifest { schema_version: 1, components: Vec::new() };
-        assert_eq!(select_runtime_components(&manifest, &value), Err(RuntimeSelectionError::MissingBackendComponent));
+        let manifest = RuntimeManifest {
+            schema_version: 1,
+            components: Vec::new(),
+        };
+        assert_eq!(
+            select_runtime_components(&manifest, &value),
+            Err(RuntimeSelectionError::MissingBackendComponent)
+        );
 
         value.required_components.push(RuntimeComponentRequirement {
-            id: "proton".into(), version: "10.0.1".into(), kind: RuntimeComponentKind::Proton,
+            id: "proton".into(),
+            version: "10.0.1".into(),
+            kind: RuntimeComponentKind::Proton,
         });
-        assert_eq!(select_runtime_components(&manifest, &value), Err(RuntimeSelectionError::WrongBackendComponent));
+        assert_eq!(
+            select_runtime_components(&manifest, &value),
+            Err(RuntimeSelectionError::WrongBackendComponent)
+        );
     }
 
     #[test]
     fn refuses_duplicate_requirements() {
         let mut value = request(RuntimeWorkload::DesktopApplication);
-        value.required_components.push(value.required_components[0].clone());
+        value
+            .required_components
+            .push(value.required_components[0].clone());
         let manifest = RuntimeManifest {
             schema_version: 1,
-            components: vec![component("wine", RuntimeComponentKind::Wine, RedistributionDecision::Approved)],
+            components: vec![component(
+                "wine",
+                RuntimeComponentKind::Wine,
+                RedistributionDecision::Approved,
+            )],
         };
         assert!(matches!(
             select_runtime_components(&manifest, &value),
@@ -251,7 +305,11 @@ mod tests {
         value.architecture = RuntimeArchitecture::X86;
         let manifest = RuntimeManifest {
             schema_version: 1,
-            components: vec![component("wine", RuntimeComponentKind::Wine, RedistributionDecision::Approved)],
+            components: vec![component(
+                "wine",
+                RuntimeComponentKind::Wine,
+                RedistributionDecision::Approved,
+            )],
         };
         assert!(matches!(
             select_runtime_components(&manifest, &value),

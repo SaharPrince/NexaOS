@@ -16,7 +16,8 @@ pub struct DependencyHint {
     pub note: &'static str,
 }
 
-const STATIC_IMPORT_NOTE: &str = "Static import hint only; this does not prove a missing dependency or runtime compatibility.";
+const STATIC_IMPORT_NOTE: &str =
+    "Static import hint only; this does not prove a missing dependency or runtime compatibility.";
 
 fn versioned_dll(name: &str, prefix: &str) -> bool {
     name.starts_with(prefix)
@@ -42,7 +43,12 @@ fn classify_library(name: &str) -> Option<&'static str> {
     }
     if matches!(
         normalized.as_str(),
-        "mscoree.dll" | "clr.dll" | "mscorwks.dll" | "coreclr.dll" | "hostfxr.dll" | "hostpolicy.dll"
+        "mscoree.dll"
+            | "clr.dll"
+            | "mscorwks.dll"
+            | "coreclr.dll"
+            | "hostfxr.dll"
+            | "hostpolicy.dll"
     ) {
         return Some(".NET runtime bootstrap");
     }
@@ -63,21 +69,40 @@ fn classify_library(name: &str) -> Option<&'static str> {
     }
     if matches!(
         normalized.as_str(),
-        "mf.dll" | "mfplat.dll" | "mfreadwrite.dll" | "mfsensorgroup.dll" | "quartz.dll" | "amstream.dll"
+        "mf.dll"
+            | "mfplat.dll"
+            | "mfreadwrite.dll"
+            | "mfsensorgroup.dll"
+            | "quartz.dll"
+            | "amstream.dll"
     ) {
         return Some("Windows multimedia");
     }
     if matches!(
         normalized.as_str(),
-        "ole32.dll" | "oleaut32.dll" | "shell32.dll" | "shlwapi.dll" | "comctl32.dll" | "comdlg32.dll"
+        "ole32.dll"
+            | "oleaut32.dll"
+            | "shell32.dll"
+            | "shlwapi.dll"
+            | "comctl32.dll"
+            | "comdlg32.dll"
     ) {
         return Some("COM / shell integration");
     }
     if matches!(
         normalized.as_str(),
-        "kernel32.dll" | "kernelbase.dll" | "ntdll.dll" | "user32.dll" | "gdi32.dll"
-            | "advapi32.dll" | "ws2_32.dll" | "wininet.dll" | "winhttp.dll"
-            | "bcrypt.dll" | "crypt32.dll" | "secur32.dll"
+        "kernel32.dll"
+            | "kernelbase.dll"
+            | "ntdll.dll"
+            | "user32.dll"
+            | "gdi32.dll"
+            | "advapi32.dll"
+            | "ws2_32.dll"
+            | "wininet.dll"
+            | "winhttp.dll"
+            | "bcrypt.dll"
+            | "crypt32.dll"
+            | "secur32.dll"
     ) {
         return Some("Windows core APIs");
     }
@@ -92,7 +117,10 @@ pub fn classify_import_hints(imports: &[ImportLibrary]) -> Vec<DependencyHint> {
     for library in imports {
         if let Some(family) = classify_library(&library.name) {
             let entries = grouped.entry(family).or_default();
-            if !entries.iter().any(|existing| existing.eq_ignore_ascii_case(&library.name)) {
+            if !entries
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&library.name))
+            {
                 entries.push(library.name.clone());
             }
         }
@@ -114,7 +142,10 @@ mod tests {
     use nexa_inspect::ImportLibrary;
 
     fn library(name: &str) -> ImportLibrary {
-        ImportLibrary { name: name.into(), symbols: Vec::new() }
+        ImportLibrary {
+            name: name.into(),
+            symbols: Vec::new(),
+        }
     }
 
     #[test]
@@ -128,10 +159,18 @@ mod tests {
 
         assert_eq!(hints.len(), 4);
         assert!(hints.iter().any(|hint| hint.family == "Visual C++ Runtime"));
-        assert!(hints.iter().any(|hint| hint.family == "Universal C Runtime"));
-        assert!(hints.iter().any(|hint| hint.family == "Direct3D / DXGI graphics"));
-        assert!(hints.iter().any(|hint| hint.family == ".NET runtime bootstrap"));
-        assert!(hints.iter().all(|hint| hint.note.contains("does not prove")));
+        assert!(hints
+            .iter()
+            .any(|hint| hint.family == "Universal C Runtime"));
+        assert!(hints
+            .iter()
+            .any(|hint| hint.family == "Direct3D / DXGI graphics"));
+        assert!(hints
+            .iter()
+            .any(|hint| hint.family == ".NET runtime bootstrap"));
+        assert!(hints
+            .iter()
+            .all(|hint| hint.note.contains("does not prove")));
     }
 
     #[test]
@@ -157,12 +196,14 @@ mod tests {
 
         assert!(hints.is_empty());
 
-        let known = classify_import_hints(&[
-            library("d3dcompiler_47.dll"),
-            library("xinput1_4.dll"),
-        ]);
+        let known =
+            classify_import_hints(&[library("d3dcompiler_47.dll"), library("xinput1_4.dll")]);
         assert_eq!(known.len(), 2);
-        assert!(known.iter().any(|hint| hint.family == "Direct3D / DXGI graphics"));
-        assert!(known.iter().any(|hint| hint.family == "DirectX input / audio"));
+        assert!(known
+            .iter()
+            .any(|hint| hint.family == "Direct3D / DXGI graphics"));
+        assert!(known
+            .iter()
+            .any(|hint| hint.family == "DirectX input / audio"));
     }
 }

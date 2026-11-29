@@ -40,7 +40,10 @@ pub enum UpdateEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateTransitionError {
-    InvalidTransition { phase: UpdatePhase, event: UpdateEvent },
+    InvalidTransition {
+        phase: UpdatePhase,
+        event: UpdateEvent,
+    },
     BootAttemptLimitReached,
     InvalidSlotIdentity,
     TerminalState,
@@ -49,7 +52,10 @@ pub enum UpdateTransitionError {
 impl fmt::Display for UpdateTransitionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidTransition { phase, event } => write!(f, "event {event:?} is invalid during update phase {phase:?}"),
+            Self::InvalidTransition { phase, event } => write!(
+                f,
+                "event {event:?} is invalid during update phase {phase:?}"
+            ),
             Self::BootAttemptLimitReached => write!(f, "candidate boot attempt limit reached"),
             Self::InvalidSlotIdentity => write!(f, "update slot identity is invalid"),
             Self::TerminalState => write!(f, "update transaction is already in a terminal state"),
@@ -126,8 +132,17 @@ impl UpdateTransaction {
                     P::AwaitingReboot
                 }
             }
-            (P::Created | P::MetadataAuthenticated | P::PayloadsVerified | P::Staged | P::AwaitingReboot, E::Abort) => P::Failed,
-            (phase, event) => return Err(UpdateTransitionError::InvalidTransition { phase, event }),
+            (
+                P::Created
+                | P::MetadataAuthenticated
+                | P::PayloadsVerified
+                | P::Staged
+                | P::AwaitingReboot,
+                E::Abort,
+            ) => P::Failed,
+            (phase, event) => {
+                return Err(UpdateTransitionError::InvalidTransition { phase, event })
+            }
         };
         self.phase = next;
         Ok(())
@@ -148,9 +163,9 @@ impl UpdateTransaction {
 pub(crate) fn valid_slot_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= crate::MAX_SLOT_ID_BYTES
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 #[cfg(test)]
@@ -229,7 +244,14 @@ mod tests {
     #[test]
     fn rejects_slot_ids_that_are_paths_or_exceed_the_limit() {
         let too_long = "x".repeat(crate::MAX_SLOT_ID_BYTES + 1);
-        for invalid in ["../slot", "slot/a", "/dev/sda", r"slot\b", "", too_long.as_str()] {
+        for invalid in [
+            "../slot",
+            "slot/a",
+            "/dev/sda",
+            r"slot\b",
+            "",
+            too_long.as_str(),
+        ] {
             assert_eq!(
                 UpdateTransaction::new(1, 1, "slot-a".into(), invalid.into()),
                 Err(UpdateTransitionError::InvalidSlotIdentity),
@@ -253,6 +275,9 @@ mod tests {
         prepare_to_boot(&mut tx);
         tx.apply(UpdateEvent::BeginCandidateBoot).unwrap();
         tx.apply(UpdateEvent::AcceptHealthCheck).unwrap();
-        assert_eq!(tx.apply(UpdateEvent::Abort), Err(UpdateTransitionError::TerminalState));
+        assert_eq!(
+            tx.apply(UpdateEvent::Abort),
+            Err(UpdateTransitionError::TerminalState)
+        );
     }
 }

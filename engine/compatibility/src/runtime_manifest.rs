@@ -245,61 +245,100 @@ fn valid_spdx_expression(value: &str) -> bool {
     let mut tokens = Vec::new();
     let mut current = String::new();
     for character in value.chars() {
-        if character.is_control() { return false; }
+        if character.is_control() {
+            return false;
+        }
         match character {
             '(' | ')' => {
-                if !current.is_empty() { tokens.push(std::mem::take(&mut current)); }
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
                 tokens.push(character.to_string());
             }
             character if character.is_whitespace() => {
-                if !current.is_empty() { tokens.push(std::mem::take(&mut current)); }
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
             }
-            character if character.is_ascii_alphanumeric() || matches!(character, '.' | '+' | '-' | ':' | '_') => current.push(character),
+            character
+                if character.is_ascii_alphanumeric()
+                    || matches!(character, '.' | '+' | '-' | ':' | '_') =>
+            {
+                current.push(character)
+            }
             _ => return false,
         }
     }
-    if !current.is_empty() { tokens.push(current); }
-    let mut parser = SpdxParser { tokens: &tokens, position: 0 };
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    let mut parser = SpdxParser {
+        tokens: &tokens,
+        position: 0,
+    };
     !tokens.is_empty() && parser.parse_expression() && parser.position == tokens.len()
 }
 
-struct SpdxParser<'a> { tokens: &'a [String], position: usize }
+struct SpdxParser<'a> {
+    tokens: &'a [String],
+    position: usize,
+}
 
 impl<'a> SpdxParser<'a> {
-    fn peek(&self) -> Option<&str> { self.tokens.get(self.position).map(String::as_str) }
+    fn peek(&self) -> Option<&str> {
+        self.tokens.get(self.position).map(String::as_str)
+    }
     fn take(&mut self) -> Option<&'a str> {
         let token = self.tokens.get(self.position)?.as_str();
         self.position += 1;
         Some(token)
     }
     fn parse_expression(&mut self) -> bool {
-        if !self.parse_conjunction() { return false; }
+        if !self.parse_conjunction() {
+            return false;
+        }
         while self.peek() == Some("OR") {
             self.take();
-            if !self.parse_conjunction() { return false; }
+            if !self.parse_conjunction() {
+                return false;
+            }
         }
         true
     }
     fn parse_conjunction(&mut self) -> bool {
-        if !self.parse_factor() { return false; }
+        if !self.parse_factor() {
+            return false;
+        }
         while self.peek() == Some("AND") {
             self.take();
-            if !self.parse_factor() { return false; }
+            if !self.parse_factor() {
+                return false;
+            }
         }
         true
     }
     fn parse_factor(&mut self) -> bool {
         if self.peek() == Some("(") {
             self.take();
-            if !self.parse_expression() || self.take() != Some(")") { return false; }
+            if !self.parse_expression() || self.take() != Some(")") {
+                return false;
+            }
             return true;
         }
-        let Some(identifier) = self.take() else { return false; };
-        if !valid_spdx_identifier(identifier) || matches!(identifier, "AND" | "OR" | "WITH") { return false; }
+        let Some(identifier) = self.take() else {
+            return false;
+        };
+        if !valid_spdx_identifier(identifier) || matches!(identifier, "AND" | "OR" | "WITH") {
+            return false;
+        }
         if self.peek() == Some("WITH") {
             self.take();
-            let Some(exception) = self.take() else { return false; };
-            if !valid_spdx_identifier(exception) || matches!(exception, "AND" | "OR" | "WITH") { return false; }
+            let Some(exception) = self.take() else {
+                return false;
+            };
+            if !valid_spdx_identifier(exception) || matches!(exception, "AND" | "OR" | "WITH") {
+                return false;
+            }
         }
         true
     }
@@ -357,14 +396,36 @@ mod tests {
 
     #[test]
     fn validates_spdx_expression_operators_and_parentheses() {
-        for expression in ["MIT", "LGPL-2.1-or-later", "MIT OR Apache-2.0", "GPL-2.0-only AND (MIT OR BSD-3-Clause)", "GPL-2.0-only WITH Classpath-exception-2.0", "LicenseRef-Commercial", "DocumentRef-vendor:LicenseRef-Restricted"] {
+        for expression in [
+            "MIT",
+            "LGPL-2.1-or-later",
+            "MIT OR Apache-2.0",
+            "GPL-2.0-only AND (MIT OR BSD-3-Clause)",
+            "GPL-2.0-only WITH Classpath-exception-2.0",
+            "LicenseRef-Commercial",
+            "DocumentRef-vendor:LicenseRef-Restricted",
+        ] {
             assert!(valid_spdx_expression(expression), "rejected {expression}");
         }
     }
 
     #[test]
     fn rejects_malformed_spdx_expressions() {
-        for expression in ["", "MIT OR", "AND MIT", "MIT AND OR Apache-2.0", "(MIT OR Apache-2.0", "MIT)", "MIT WITH", "MIT WITH AND", "MIT OR OR Apache-2.0", "MIT;Apache-2.0", "LicenseRef-", "DocumentRef-:LicenseRef-X", "DocumentRef-vendor:LicenseRef-"] {
+        for expression in [
+            "",
+            "MIT OR",
+            "AND MIT",
+            "MIT AND OR Apache-2.0",
+            "(MIT OR Apache-2.0",
+            "MIT)",
+            "MIT WITH",
+            "MIT WITH AND",
+            "MIT OR OR Apache-2.0",
+            "MIT;Apache-2.0",
+            "LicenseRef-",
+            "DocumentRef-:LicenseRef-X",
+            "DocumentRef-vendor:LicenseRef-",
+        ] {
             assert!(!valid_spdx_expression(expression), "accepted {expression}");
         }
     }

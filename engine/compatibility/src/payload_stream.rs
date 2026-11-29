@@ -39,12 +39,30 @@ pub enum PayloadStreamError {
 impl fmt::Display for PayloadStreamError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidExpectedDigest => write!(formatter, "expected SHA-256 digest is not 64 lowercase hexadecimal characters"),
-            Self::EmptyPayload => write!(formatter, "zero-length payloads are not valid release packages"),
-            Self::ExceedsConfiguredLimit { declared, limit } => write!(formatter, "declared payload size {declared} exceeds configured limit {limit}"),
-            Self::Truncated { expected, observed } => write!(formatter, "payload ended early: expected {expected} bytes, received {observed}"),
-            Self::TrailingBytes { expected } => write!(formatter, "payload contains bytes beyond the authenticated length of {expected}"),
-            Self::DigestMismatch => write!(formatter, "streamed payload SHA-256 does not match the authenticated release digest"),
+            Self::InvalidExpectedDigest => write!(
+                formatter,
+                "expected SHA-256 digest is not 64 lowercase hexadecimal characters"
+            ),
+            Self::EmptyPayload => write!(
+                formatter,
+                "zero-length payloads are not valid release packages"
+            ),
+            Self::ExceedsConfiguredLimit { declared, limit } => write!(
+                formatter,
+                "declared payload size {declared} exceeds configured limit {limit}"
+            ),
+            Self::Truncated { expected, observed } => write!(
+                formatter,
+                "payload ended early: expected {expected} bytes, received {observed}"
+            ),
+            Self::TrailingBytes { expected } => write!(
+                formatter,
+                "payload contains bytes beyond the authenticated length of {expected}"
+            ),
+            Self::DigestMismatch => write!(
+                formatter,
+                "streamed payload SHA-256 does not match the authenticated release digest"
+            ),
             Self::Io(error) => write!(formatter, "payload staging I/O failed: {error}"),
         }
     }
@@ -140,7 +158,6 @@ where
     staging.flush()?;
     Ok(observed)
 }
-
 
 fn read_retry<R: Read>(source: &mut R, buffer: &mut [u8]) -> io::Result<usize> {
     loop {

@@ -6,8 +6,8 @@
 use crate::broker_policy::{AppId, BrokerPolicy, Capability, NetworkEndpoint};
 use crate::cgroup_v2_plan::{CgroupV2Plan, CgroupV2PlanError};
 use crate::sandbox_policy::{
-    FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits,
-    SandboxProfile, SandboxProfileError,
+    FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SandboxProfile,
+    SandboxProfileError,
 };
 use std::fmt;
 
@@ -59,30 +59,42 @@ pub fn compile_sandbox_plan(
     profile: &SandboxProfile,
     broker: &BrokerPolicy,
 ) -> Result<SandboxPlan, SandboxPlanError> {
-    profile.validate_for_application(app, broker)
+    profile
+        .validate_for_application(app, broker)
         .map_err(SandboxPlanError::InvalidProfile)?;
-    let cgroup = CgroupV2Plan::from_profile(profile)
-        .map_err(SandboxPlanError::InvalidCgroupPlan)?;
+    let cgroup =
+        CgroupV2Plan::from_profile(profile).map_err(SandboxPlanError::InvalidCgroupPlan)?;
 
     let mut mounts = Vec::with_capacity(2);
-    if profile.filesystem.contains(&FilesystemAccess::PrivateAppData) {
+    if profile
+        .filesystem
+        .contains(&FilesystemAccess::PrivateAppData)
+    {
         mounts.push(SandboxMount::PrivateAppDataReadWrite);
     }
-    if profile.filesystem.contains(&FilesystemAccess::ReadOnlyRuntime) {
+    if profile
+        .filesystem
+        .contains(&FilesystemAccess::ReadOnlyRuntime)
+    {
         mounts.push(SandboxMount::RuntimeReadOnly);
     }
 
     let mut downloads = Vec::new();
-    if profile.filesystem.contains(&FilesystemAccess::UserGrantedDownloads) {
+    if profile
+        .filesystem
+        .contains(&FilesystemAccess::UserGrantedDownloads)
+    {
         let can_read = broker.has_capability(app, Capability::ReadDownloads);
         let can_write = broker.has_capability(app, Capability::WriteDownloads);
-        downloads = broker.approved_download_paths(app).into_iter().map(|root| {
-            DownloadsBrokerGrant {
+        downloads = broker
+            .approved_download_paths(app)
+            .into_iter()
+            .map(|root| DownloadsBrokerGrant {
                 relative_root: root.to_owned(),
                 can_read,
                 can_write,
-            }
-        }).collect();
+            })
+            .collect();
     }
 
     let network_endpoints = match profile.network {
@@ -104,7 +116,9 @@ pub fn compile_sandbox_plan(
 
 impl SandboxPlan {
     /// This plan is declarative and never authorizes execution by itself.
-    pub const fn grants_execution_authorization(&self) -> bool { false }
+    pub const fn grants_execution_authorization(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -133,20 +147,26 @@ mod tests {
         }
     }
 
-    fn app() -> AppId { AppId::new("publisher.product").unwrap() }
+    fn app() -> AppId {
+        AppId::new("publisher.product").unwrap()
+    }
 
     #[test]
     fn compiles_minimal_mounts_and_exact_broker_network_allowlist() {
         let mut broker = BrokerPolicy::default();
         broker.register_application(app());
         broker.grant_network_endpoint(
-            &app(), NetworkEndpoint::new("updates.example.com", 443).unwrap()
+            &app(),
+            NetworkEndpoint::new("updates.example.com", 443).unwrap(),
         );
         let plan = compile_sandbox_plan(&app(), &profile(), &broker).unwrap();
-        assert_eq!(plan.mounts, vec![
-            SandboxMount::PrivateAppDataReadWrite,
-            SandboxMount::RuntimeReadOnly,
-        ]);
+        assert_eq!(
+            plan.mounts,
+            vec![
+                SandboxMount::PrivateAppDataReadWrite,
+                SandboxMount::RuntimeReadOnly,
+            ]
+        );
         assert_eq!(plan.network_endpoints.len(), 1);
         assert_eq!(plan.network_endpoints[0].host(), "updates.example.com");
         assert!(!plan.grants_execution_authorization());
@@ -162,11 +182,14 @@ mod tests {
         p.filesystem.push(FilesystemAccess::UserGrantedDownloads);
         let plan = compile_sandbox_plan(&app(), &p, &broker).unwrap();
         assert_eq!(plan.mounts.len(), 2);
-        assert_eq!(plan.downloads, vec![DownloadsBrokerGrant {
-            relative_root: "School/Assignments".into(),
-            can_read: true,
-            can_write: false,
-        }]);
+        assert_eq!(
+            plan.downloads,
+            vec![DownloadsBrokerGrant {
+                relative_root: "School/Assignments".into(),
+                can_read: true,
+                can_write: false,
+            }]
+        );
     }
 
     #[test]
@@ -176,7 +199,8 @@ mod tests {
         broker.register_application(app());
         broker.register_application(other.clone());
         broker.grant_network_endpoint(
-            &other, NetworkEndpoint::new("updates.example.com", 443).unwrap()
+            &other,
+            NetworkEndpoint::new("updates.example.com", 443).unwrap(),
         );
         let plan = compile_sandbox_plan(&app(), &profile(), &broker).unwrap();
         assert!(plan.network_endpoints.is_empty());

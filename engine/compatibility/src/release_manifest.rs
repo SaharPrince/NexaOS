@@ -16,11 +16,18 @@ pub const MAX_RELEASE_TEXT_BYTES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ReleaseChannel { Stable, Beta, Development }
+pub enum ReleaseChannel {
+    Stable,
+    Beta,
+    Development,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ReleaseArchitecture { Amd64, Arm64 }
+pub enum ReleaseArchitecture {
+    Amd64,
+    Arm64,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,22 +93,49 @@ impl fmt::Display for ReleaseManifestError {
         match self {
             Self::InputTooLarge => write!(f, "release manifest exceeds the size limit"),
             Self::InvalidJson => write!(f, "invalid release manifest JSON"),
-            Self::UnsupportedSchemaVersion(v) => write!(f, "unsupported release manifest schema: {v}"),
+            Self::UnsupportedSchemaVersion(v) => {
+                write!(f, "unsupported release manifest schema: {v}")
+            }
             Self::InvalidIdentity(field) => write!(f, "invalid release identity field: {field}"),
-            Self::InvalidSequence => write!(f, "release sequence and security epoch must be non-zero"),
-            Self::InvalidPackageCount => write!(f, "release package count is outside the supported range"),
+            Self::InvalidSequence => {
+                write!(f, "release sequence and security epoch must be non-zero")
+            }
+            Self::InvalidPackageCount => {
+                write!(f, "release package count is outside the supported range")
+            }
             Self::DuplicatePackage(id) => write!(f, "duplicate release package identity: {id}"),
             Self::InvalidPackage(id) => write!(f, "invalid release package metadata: {id}"),
-            Self::MissingDependency { package, dependency } => write!(f, "package {package} references missing dependency {dependency}"),
+            Self::MissingDependency {
+                package,
+                dependency,
+            } => write!(
+                f,
+                "package {package} references missing dependency {dependency}"
+            ),
             Self::DependencyCycle => write!(f, "release package dependency graph contains a cycle"),
-            Self::InvalidSignatureEnvelope => write!(f, "invalid release signature envelope metadata"),
-            Self::PolicyMismatch(field) => write!(f, "release does not match the requested {field}"),
+            Self::InvalidSignatureEnvelope => {
+                write!(f, "invalid release signature envelope metadata")
+            }
+            Self::PolicyMismatch(field) => {
+                write!(f, "release does not match the requested {field}")
+            }
             Self::UpdaterTooOld => write!(f, "installed updater is older than the release minimum"),
-            Self::RollbackDetected(field) => write!(f, "release would roll back the trusted {field} floor"),
+            Self::RollbackDetected(field) => {
+                write!(f, "release would roll back the trusted {field} floor")
+            }
             Self::InvalidVersion(field) => write!(f, "invalid numeric version in {field}"),
-            Self::PayloadSizeMismatch { expected, observed } => write!(f, "payload size mismatch: expected {expected} bytes, observed {observed}"),
-            Self::PayloadDigestMismatch => write!(f, "payload SHA-256 digest does not match authenticated metadata"),
-            Self::InvalidObservedDigest => write!(f, "observed SHA-256 digest must be 64 lowercase hexadecimal characters"),
+            Self::PayloadSizeMismatch { expected, observed } => write!(
+                f,
+                "payload size mismatch: expected {expected} bytes, observed {observed}"
+            ),
+            Self::PayloadDigestMismatch => write!(
+                f,
+                "payload SHA-256 digest does not match authenticated metadata"
+            ),
+            Self::InvalidObservedDigest => write!(
+                f,
+                "observed SHA-256 digest must be 64 lowercase hexadecimal characters"
+            ),
         }
     }
 }
@@ -137,12 +171,16 @@ fn numeric_version_at_least(current: &str, minimum: &str) -> Result<bool, Releas
         if value.is_empty() || value.len() > MAX_RELEASE_TEXT_BYTES {
             return Err(ReleaseManifestError::InvalidVersion(field));
         }
-        let parsed = value.split('.').map(|part| {
-            if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(ReleaseManifestError::InvalidVersion(field));
-            }
-            part.parse::<u32>().map_err(|_| ReleaseManifestError::InvalidVersion(field))
-        }).collect::<Result<Vec<_>, _>>()?;
+        let parsed = value
+            .split('.')
+            .map(|part| {
+                if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(ReleaseManifestError::InvalidVersion(field));
+                }
+                part.parse::<u32>()
+                    .map_err(|_| ReleaseManifestError::InvalidVersion(field))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         if parsed.len() > 8 {
             return Err(ReleaseManifestError::InvalidVersion(field));
         }
@@ -151,8 +189,12 @@ fn numeric_version_at_least(current: &str, minimum: &str) -> Result<bool, Releas
 
     let mut current = parts(current, "updater_version")?;
     let mut minimum = parts(minimum, "minimum_updater_version")?;
-    while current.last() == Some(&0) { current.pop(); }
-    while minimum.last() == Some(&0) { minimum.pop(); }
+    while current.last() == Some(&0) {
+        current.pop();
+    }
+    while minimum.last() == Some(&0) {
+        minimum.pop();
+    }
     let width = current.len().max(minimum.len());
     current.resize(width, 0);
     minimum.resize(width, 0);
@@ -170,7 +212,9 @@ impl ReleasePackage {
         observed_sha256: &str,
     ) -> Result<(), ReleaseManifestError> {
         if observed_sha256.len() != 64
-            || !observed_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || !observed_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
             return Err(ReleaseManifestError::InvalidObservedDigest);
         }
@@ -193,7 +237,10 @@ impl ReleaseManifest {
     ///
     /// This method is only a policy check: it does not authenticate TUF metadata,
     /// verify payload digests, or persist/update the supplied rollback floors.
-    pub fn validate_for_policy(&self, policy: &ReleasePolicy<'_>) -> Result<(), ReleaseManifestError> {
+    pub fn validate_for_policy(
+        &self,
+        policy: &ReleasePolicy<'_>,
+    ) -> Result<(), ReleaseManifestError> {
         self.validate()?;
         if self.product != policy.product {
             return Err(ReleaseManifestError::PolicyMismatch("product"));
@@ -218,12 +265,16 @@ impl ReleaseManifest {
 
     pub fn validate(&self) -> Result<(), ReleaseManifestError> {
         if self.schema_version != RELEASE_MANIFEST_SCHEMA_VERSION {
-            return Err(ReleaseManifestError::UnsupportedSchemaVersion(self.schema_version));
+            return Err(ReleaseManifestError::UnsupportedSchemaVersion(
+                self.schema_version,
+            ));
         }
         if !valid_token(&self.product, 64)
             || !valid_text(&self.minimum_updater_version, MAX_RELEASE_TEXT_BYTES)
         {
-            return Err(ReleaseManifestError::InvalidIdentity("product/minimum_updater_version"));
+            return Err(ReleaseManifestError::InvalidIdentity(
+                "product/minimum_updater_version",
+            ));
         }
         if self.release_sequence == 0 || self.security_epoch == 0 {
             return Err(ReleaseManifestError::InvalidSequence);
@@ -248,7 +299,10 @@ impl ReleaseManifest {
                 || !valid_text(&package.version, MAX_RELEASE_TEXT_BYTES)
                 || package.size_bytes == 0
                 || package.sha256.len() != 64
-                || !package.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || !package
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
                 || package.dependencies.len() > MAX_RELEASE_DEPENDENCIES
                 || !valid_text(&package.sbom_ref, MAX_RELEASE_TEXT_BYTES)
                 || !valid_text(&package.provenance_ref, MAX_RELEASE_TEXT_BYTES)
@@ -263,7 +317,10 @@ impl ReleaseManifest {
             }
         }
 
-        let graph = self.packages.iter().map(|package| (package.id.as_str(), package))
+        let graph = self
+            .packages
+            .iter()
+            .map(|package| (package.id.as_str(), package))
             .collect::<std::collections::BTreeMap<_, _>>();
         for package in &self.packages {
             for dependency in &package.dependencies {
@@ -358,11 +415,17 @@ fn has_cycle<'a>(
     visiting: &mut BTreeSet<&'a str>,
     visited: &mut BTreeSet<&'a str>,
 ) -> bool {
-    if visited.contains(id) { return false; }
-    if !visiting.insert(id) { return true; }
+    if visited.contains(id) {
+        return false;
+    }
+    if !visiting.insert(id) {
+        return true;
+    }
     if let Some(package) = graph.get(id) {
         for dependency in &package.dependencies {
-            if has_cycle(dependency.as_str(), graph, visiting, visited) { return true; }
+            if has_cycle(dependency.as_str(), graph, visiting, visited) {
+                return true;
+            }
         }
     }
     visiting.remove(id);
@@ -371,18 +434,22 @@ fn has_cycle<'a>(
 }
 
 fn valid_token(value: &str, limit: usize) -> bool {
-    !value.is_empty() && value.len() <= limit
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    !value.is_empty()
+        && value.len() <= limit
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 fn valid_text(value: &str, limit: usize) -> bool {
-    !value.is_empty() && value.len() <= limit
-        && !value.chars().any(char::is_control)
+    !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
 
 fn valid_signature_text(value: &str) -> bool {
     value.len() == 88
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
 }
 
 #[cfg(test)]
@@ -400,20 +467,29 @@ mod tests {
             minimum_updater_version: "0.4.0".into(),
             packages: vec![
                 ReleasePackage {
-                    id: "base-system".into(), version: "13.0.2".into(),
-                    architecture: ReleaseArchitecture::Amd64, size_bytes: 1024,
-                    sha256: "a".repeat(64), dependencies: vec![],
-                    sbom_ref: "sbom:base-system".into(), provenance_ref: "build:123".into(),
+                    id: "base-system".into(),
+                    version: "13.0.2".into(),
+                    architecture: ReleaseArchitecture::Amd64,
+                    size_bytes: 1024,
+                    sha256: "a".repeat(64),
+                    dependencies: vec![],
+                    sbom_ref: "sbom:base-system".into(),
+                    provenance_ref: "build:123".into(),
                 },
                 ReleasePackage {
-                    id: "nce-runtime".into(), version: "0.1.0".into(),
-                    architecture: ReleaseArchitecture::Amd64, size_bytes: 2048,
-                    sha256: "b".repeat(64), dependencies: vec!["base-system".into()],
-                    sbom_ref: "sbom:nce-runtime".into(), provenance_ref: "build:124".into(),
+                    id: "nce-runtime".into(),
+                    version: "0.1.0".into(),
+                    architecture: ReleaseArchitecture::Amd64,
+                    size_bytes: 2048,
+                    sha256: "b".repeat(64),
+                    dependencies: vec!["base-system".into()],
+                    sbom_ref: "sbom:nce-runtime".into(),
+                    provenance_ref: "build:124".into(),
                 },
             ],
             signature: ReleaseSignatureEnvelope {
-                algorithm: "ed25519".into(), key_id: "release-2026".into(),
+                algorithm: "ed25519".into(),
+                key_id: "release-2026".into(),
                 signature: "A".repeat(88),
             },
         }
@@ -442,7 +518,10 @@ mod tests {
             }],
             "signature":{"algorithm":"ed25519","key_id":"test-key","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
         }"#;
-        assert_eq!(parse_release_manifest_json(input), Err(ReleaseManifestError::InvalidJson));
+        assert_eq!(
+            parse_release_manifest_json(input),
+            Err(ReleaseManifestError::InvalidJson)
+        );
     }
 
     #[test]
@@ -466,7 +545,9 @@ mod tests {
     fn payload_measurements_require_exact_size_and_digest_match() {
         let release = manifest();
         let package = &release.packages[0];
-        assert!(package.validate_payload_measurements(package.size_bytes, &package.sha256).is_ok());
+        assert!(package
+            .validate_payload_measurements(package.size_bytes, &package.sha256)
+            .is_ok());
         assert_eq!(
             package.validate_payload_measurements(package.size_bytes - 1, &package.sha256),
             Err(ReleaseManifestError::PayloadSizeMismatch {
@@ -516,13 +597,22 @@ mod tests {
             minimum_release_sequence: 1,
             minimum_security_epoch: 1,
         };
-        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::PolicyMismatch("product"))));
+        assert!(matches!(
+            manifest().validate_for_policy(&policy),
+            Err(ReleaseManifestError::PolicyMismatch("product"))
+        ));
         policy.product = "nexaos";
         policy.channel = ReleaseChannel::Beta;
-        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::PolicyMismatch("channel"))));
+        assert!(matches!(
+            manifest().validate_for_policy(&policy),
+            Err(ReleaseManifestError::PolicyMismatch("channel"))
+        ));
         policy.channel = ReleaseChannel::Stable;
         policy.architecture = ReleaseArchitecture::Arm64;
-        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::PolicyMismatch("architecture"))));
+        assert!(matches!(
+            manifest().validate_for_policy(&policy),
+            Err(ReleaseManifestError::PolicyMismatch("architecture"))
+        ));
     }
 
     #[test]
@@ -535,10 +625,16 @@ mod tests {
             minimum_release_sequence: 13,
             minimum_security_epoch: 4,
         };
-        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::RollbackDetected("release sequence"))));
+        assert!(matches!(
+            manifest().validate_for_policy(&policy),
+            Err(ReleaseManifestError::RollbackDetected("release sequence"))
+        ));
         policy.minimum_release_sequence = 12;
         policy.minimum_security_epoch = 5;
-        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::RollbackDetected("security epoch"))));
+        assert!(matches!(
+            manifest().validate_for_policy(&policy),
+            Err(ReleaseManifestError::RollbackDetected("security epoch"))
+        ));
     }
 
     #[test]
@@ -551,11 +647,19 @@ mod tests {
             minimum_release_sequence: 1,
             minimum_security_epoch: 1,
         };
-        assert_eq!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::UpdaterTooOld));
+        assert_eq!(
+            manifest().validate_for_policy(&policy),
+            Err(ReleaseManifestError::UpdaterTooOld)
+        );
         policy.updater_version = "0.4.10";
         let mut value = manifest();
         value.minimum_updater_version = "0.4.x".into();
-        assert_eq!(value.validate_for_policy(&policy), Err(ReleaseManifestError::InvalidVersion("minimum_updater_version")));
+        assert_eq!(
+            value.validate_for_policy(&policy),
+            Err(ReleaseManifestError::InvalidVersion(
+                "minimum_updater_version"
+            ))
+        );
     }
 
     #[test]
@@ -567,10 +671,16 @@ mod tests {
     fn rejects_duplicate_packages_and_missing_dependencies() {
         let mut value = manifest();
         value.packages.push(value.packages[0].clone());
-        assert!(matches!(value.validate(), Err(ReleaseManifestError::DuplicatePackage(_))));
+        assert!(matches!(
+            value.validate(),
+            Err(ReleaseManifestError::DuplicatePackage(_))
+        ));
         let mut value = manifest();
         value.packages[1].dependencies = vec!["missing".into()];
-        assert!(matches!(value.validate(), Err(ReleaseManifestError::MissingDependency { .. })));
+        assert!(matches!(
+            value.validate(),
+            Err(ReleaseManifestError::MissingDependency { .. })
+        ));
     }
 
     #[test]
@@ -586,7 +696,10 @@ mod tests {
         value.packages.reverse();
 
         let ordered = value.installation_order().unwrap();
-        let ids = ordered.iter().map(|package| package.id.as_str()).collect::<Vec<_>>();
+        let ids = ordered
+            .iter()
+            .map(|package| package.id.as_str())
+            .collect::<Vec<_>>();
 
         assert_eq!(ids, vec!["base-system", "nce-runtime"]);
     }
@@ -616,10 +729,16 @@ mod tests {
     fn rejects_invalid_digests_and_signature_envelopes() {
         let mut value = manifest();
         value.packages[0].sha256 = "not-a-digest".into();
-        assert!(matches!(value.validate(), Err(ReleaseManifestError::InvalidPackage(_))));
+        assert!(matches!(
+            value.validate(),
+            Err(ReleaseManifestError::InvalidPackage(_))
+        ));
         let mut value = manifest();
         value.signature.algorithm = "unknown".into();
-        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+        assert_eq!(
+            value.validate(),
+            Err(ReleaseManifestError::InvalidSignatureEnvelope)
+        );
     }
 
     #[test]
@@ -629,7 +748,10 @@ mod tests {
             Err(ReleaseManifestError::InputTooLarge)
         );
         let mut value = serde_json::to_value(manifest()).unwrap();
-        value.as_object_mut().unwrap().insert("unreviewed".into(), serde_json::Value::Bool(true));
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unreviewed".into(), serde_json::Value::Bool(true));
         assert_eq!(
             parse_release_manifest_json(&value.to_string()),
             Err(ReleaseManifestError::InvalidJson)

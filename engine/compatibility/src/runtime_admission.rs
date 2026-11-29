@@ -4,9 +4,7 @@
 //! does not create a process, reserve kernel resources, or claim runtime health.
 
 use crate::broker_policy::{AppId, BrokerPolicy};
-use crate::resource_budget::{
-    ResourceBudget, ResourceBudgetError, ResourceBudgetUsage,
-};
+use crate::resource_budget::{ResourceBudget, ResourceBudgetError, ResourceBudgetUsage};
 use crate::sandbox_plan::{compile_sandbox_plan, SandboxPlan, SandboxPlanError};
 use crate::sandbox_policy::SandboxProfile;
 use std::fmt;
@@ -41,9 +39,13 @@ pub struct RuntimeAdmissionController {
 }
 
 impl RuntimeAdmissionController {
-    pub fn new(budget: ResourceBudget) -> Self { Self { budget } }
+    pub fn new(budget: ResourceBudget) -> Self {
+        Self { budget }
+    }
 
-    pub fn budget(&self) -> &ResourceBudget { &self.budget }
+    pub fn budget(&self) -> &ResourceBudget {
+        &self.budget
+    }
 
     pub fn admit(
         &mut self,
@@ -53,9 +55,14 @@ impl RuntimeAdmissionController {
     ) -> Result<RuntimeAdmission, RuntimeAdmissionError> {
         let plan = compile_sandbox_plan(app, profile, broker)
             .map_err(RuntimeAdmissionError::SandboxPlan)?;
-        let aggregate_usage = self.budget.reserve(app.clone(), profile)
+        let aggregate_usage = self
+            .budget
+            .reserve(app.clone(), profile)
             .map_err(RuntimeAdmissionError::ResourceBudget)?;
-        Ok(RuntimeAdmission { plan, aggregate_usage })
+        Ok(RuntimeAdmission {
+            plan,
+            aggregate_usage,
+        })
     }
 
     /// Release accounting only after the supervisor has confirmed that the
@@ -71,18 +78,22 @@ mod tests {
     use crate::broker_policy::Capability;
     use crate::resource_budget::ResourceBudgetLimits;
     use crate::sandbox_policy::{
-        FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits,
-        SANDBOX_POLICY_VERSION,
+        FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SANDBOX_POLICY_VERSION,
     };
 
-    fn app() -> AppId { AppId::new("publisher.product").unwrap() }
+    fn app() -> AppId {
+        AppId::new("publisher.product").unwrap()
+    }
 
     fn profile(memory: u64) -> SandboxProfile {
         SandboxProfile {
             version: SANDBOX_POLICY_VERSION,
             network: NetworkMode::None,
             environment: HostEnvironmentMode::EmptyAllowlist,
-            filesystem: vec![FilesystemAccess::PrivateAppData, FilesystemAccess::ReadOnlyRuntime],
+            filesystem: vec![
+                FilesystemAccess::PrivateAppData,
+                FilesystemAccess::ReadOnlyRuntime,
+            ],
             limits: ResourceLimits {
                 memory_bytes: memory,
                 cpu_quota_micros: 25_000,
@@ -121,7 +132,9 @@ mod tests {
         let broker = BrokerPolicy::default();
         let mut controller = controller();
         let mut restricted = profile(512);
-        restricted.filesystem.push(FilesystemAccess::UserGrantedDownloads);
+        restricted
+            .filesystem
+            .push(FilesystemAccess::UserGrantedDownloads);
         assert!(matches!(
             controller.admit(&app(), &restricted, &broker),
             Err(RuntimeAdmissionError::SandboxPlan(_))

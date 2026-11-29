@@ -33,7 +33,9 @@ pub enum LaunchEnvironmentError {
 impl fmt::Display for LaunchEnvironmentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidPrivateDirectory(name) => write!(f, "invalid private directory for {name}"),
+            Self::InvalidPrivateDirectory(name) => {
+                write!(f, "invalid private directory for {name}")
+            }
             Self::InvalidLocale => write!(f, "invalid locale value"),
             Self::InvalidTimezone => write!(f, "invalid timezone value"),
             Self::EnvironmentTooLarge => write!(f, "constructed environment exceeds policy limit"),
@@ -54,10 +56,16 @@ pub fn build_launch_environment(
         return Err(LaunchEnvironmentError::InvalidPrivateDirectory("TMPDIR"));
     }
     if input.private_home == input.private_temp
-        || input.private_home.starts_with(&format!("{}/", input.private_temp))
-        || input.private_temp.starts_with(&format!("{}/", input.private_home))
+        || input
+            .private_home
+            .starts_with(&format!("{}/", input.private_temp))
+        || input
+            .private_temp
+            .starts_with(&format!("{}/", input.private_home))
     {
-        return Err(LaunchEnvironmentError::InvalidPrivateDirectory("overlapping HOME/TMPDIR"));
+        return Err(LaunchEnvironmentError::InvalidPrivateDirectory(
+            "overlapping HOME/TMPDIR",
+        ));
     }
 
     let mut env: BTreeMap<String, String> = BTreeMap::new();
@@ -79,7 +87,10 @@ pub fn build_launch_environment(
         env.insert("TZ".into(), timezone.clone());
     }
 
-    let total_bytes = env.iter().map(|(key, value)| key.len() + value.len() + 2).sum::<usize>();
+    let total_bytes = env
+        .iter()
+        .map(|(key, value)| key.len() + value.len() + 2)
+        .sum::<usize>();
     if total_bytes > MAX_ENVIRONMENT_BYTES {
         return Err(LaunchEnvironmentError::EnvironmentTooLarge);
     }
@@ -94,13 +105,18 @@ fn valid_private_directory(path: &str) -> bool {
         && !path.contains('\\')
         && !path.contains(':')
         && !path.chars().any(char::is_control)
-        && path.split('/').skip(1).all(|part| !part.is_empty() && part != "." && part != "..")
+        && path
+            .split('/')
+            .skip(1)
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn valid_locale(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b))
 }
 
 fn valid_timezone(value: &str) -> bool {
@@ -108,7 +124,9 @@ fn valid_timezone(value: &str) -> bool {
         && value.len() <= 128
         && !value.starts_with('/')
         && !value.split('/').any(|part| part == ".." || part.is_empty())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.+-/".contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.+-/".contains(&b))
 }
 
 #[cfg(test)]
@@ -131,9 +149,20 @@ mod tests {
         assert_eq!(env.get("TMPDIR").unwrap(), "/var/lib/nexa/apps/editor/tmp");
         assert_eq!(env.get("LANG").unwrap(), "en_US.UTF-8");
         assert_eq!(env.get("TZ").unwrap(), "Asia/Karachi");
-        for forbidden in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "SSH_AUTH_SOCK",
-            "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "WAYLAND_DISPLAY", "DISPLAY"] {
-            assert!(!env.contains_key(forbidden), "unexpected inherited variable: {forbidden}");
+        for forbidden in [
+            "PATH",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "SSH_AUTH_SOCK",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "XAUTHORITY",
+            "WAYLAND_DISPLAY",
+            "DISPLAY",
+        ] {
+            assert!(
+                !env.contains_key(forbidden),
+                "unexpected inherited variable: {forbidden}"
+            );
         }
     }
 
@@ -141,25 +170,41 @@ mod tests {
     fn rejects_path_traversal_and_overlapping_private_directories() {
         let mut value = input();
         value.private_home = "/var/lib/nexa/../host".into();
-        assert_eq!(build_launch_environment(&value), Err(LaunchEnvironmentError::InvalidPrivateDirectory("HOME")));
+        assert_eq!(
+            build_launch_environment(&value),
+            Err(LaunchEnvironmentError::InvalidPrivateDirectory("HOME"))
+        );
         let mut value = input();
         value.private_temp = "/var/lib/nexa/apps/editor/home/tmp".into();
-        assert_eq!(build_launch_environment(&value), Err(LaunchEnvironmentError::InvalidPrivateDirectory("overlapping HOME/TMPDIR")));
+        assert_eq!(
+            build_launch_environment(&value),
+            Err(LaunchEnvironmentError::InvalidPrivateDirectory(
+                "overlapping HOME/TMPDIR"
+            ))
+        );
     }
 
     #[test]
     fn rejects_invalid_locale_and_timezone() {
         let mut value = input();
         value.locale = Some("en_US.UTF-8;LD_PRELOAD=evil".into());
-        assert_eq!(build_launch_environment(&value), Err(LaunchEnvironmentError::InvalidLocale));
+        assert_eq!(
+            build_launch_environment(&value),
+            Err(LaunchEnvironmentError::InvalidLocale)
+        );
         let mut value = input();
         value.timezone = Some("../../etc/passwd".into());
-        assert_eq!(build_launch_environment(&value), Err(LaunchEnvironmentError::InvalidTimezone));
+        assert_eq!(
+            build_launch_environment(&value),
+            Err(LaunchEnvironmentError::InvalidTimezone)
+        );
     }
 
     #[test]
     fn does_not_accept_arbitrary_host_environment_pairs() {
         let env = build_launch_environment(&input()).unwrap();
-        assert!(env.keys().all(|key| ["HOME", "TMPDIR", "TMP", "TEMP", "LANG", "TZ"].contains(&key.as_str())));
+        assert!(env
+            .keys()
+            .all(|key| ["HOME", "TMPDIR", "TMP", "TEMP", "LANG", "TZ"].contains(&key.as_str())));
     }
 }
