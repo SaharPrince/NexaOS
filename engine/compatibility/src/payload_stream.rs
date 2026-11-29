@@ -221,9 +221,7 @@ mod tests {
             &mut source,
             &mut staging,
             &package,
-
             1024,
-
             TestAccumulator::default(),
         )
         .unwrap();
@@ -243,9 +241,7 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-
                 1024,
-
                 TestAccumulator::default()
             ),
             Err(PayloadStreamError::Truncated {
@@ -268,15 +264,12 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-
                 1024,
-
                 TestAccumulator::default()
             ),
             Err(PayloadStreamError::TrailingBytes { expected: 7 })
         ));
     }
-
 
     #[test]
     fn rejects_declared_size_above_configured_limit_before_reading() {
@@ -314,9 +307,7 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-
                 1024,
-
                 TestAccumulator::default()
             ),
             Err(PayloadStreamError::DigestMismatch)
@@ -324,7 +315,6 @@ mod tests {
         // Partial bytes can exist in the private sink; callers must discard it.
         assert_eq!(staging.as_slice(), &bytes[..]);
     }
-
 
     #[test]
     fn rejects_empty_payload_before_reading() {
@@ -357,9 +347,7 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-
                 1024,
-
                 TestAccumulator::default()
             ),
             Err(PayloadStreamError::InvalidExpectedDigest)
