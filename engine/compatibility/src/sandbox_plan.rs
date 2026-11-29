@@ -110,7 +110,6 @@ impl SandboxPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::broker_policy::NetworkEndpoint;
     use crate::sandbox_policy::SANDBOX_POLICY_VERSION;
 
     fn profile() -> SandboxProfile {
