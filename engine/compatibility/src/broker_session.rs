@@ -362,6 +362,31 @@ mod tests {
     }
 
     #[test]
+    fn running_failure_does_not_revoke_until_supervisor_confirms_reap() {
+        let mut lifecycle = crate::SupervisorLifecycle::new();
+        for event in [
+            crate::SupervisorEvent::BindProcessIdentity,
+            crate::SupervisorEvent::IsolationEstablished,
+            crate::SupervisorEvent::RuntimeAuthenticated,
+            crate::SupervisorEvent::AuthorizeLaunch,
+            crate::SupervisorEvent::ProcessStarted,
+            crate::SupervisorEvent::Fail,
+        ] {
+            lifecycle.apply(event).unwrap();
+        }
+
+        let mut session = BrokerSession::new(AppId::new("vendor.editor").unwrap());
+        assert!(!lifecycle.is_terminal());
+        assert!(!session.revoke_if_supervisor_terminal(&lifecycle));
+        assert!(!session.is_revoked());
+
+        lifecycle.apply(crate::SupervisorEvent::ProcessExited).unwrap();
+        assert!(lifecycle.is_terminal());
+        assert!(session.revoke_if_supervisor_terminal(&lifecycle));
+        assert!(session.is_revoked());
+    }
+
+    #[test]
     fn authenticated_constructor_binds_session_to_supervisor_app_identity() {
         let credentials = BrokerPeerCredentials::from_kernel_report(4201, 1000, 1000).unwrap();
         let launch = BrokerLaunchIdentity::from_supervisor_record(
