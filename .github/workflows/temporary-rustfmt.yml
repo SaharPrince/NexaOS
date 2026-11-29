@@ -5,6 +5,7 @@ on:
       - feat/nce-unified-compatibility-planner
     paths:
       - .github/workflows/temporary-rustfmt.yml
+      - engine/compatibility/src/launch_environment.rs
 permissions:
   contents: write
 jobs:
