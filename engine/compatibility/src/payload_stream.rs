@@ -258,8 +258,8 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-                                1024,
-TestAccumulator::default()
+                1024,
+                TestAccumulator::default()
             ),
             Err(PayloadStreamError::TrailingBytes { expected: 7 })
         ));
