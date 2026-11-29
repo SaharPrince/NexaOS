@@ -72,6 +72,10 @@ pub enum ReleaseManifestError {
     MissingDependency { package: String, dependency: String },
     DependencyCycle,
     InvalidSignatureEnvelope,
+    PolicyMismatch(&'static str),
+    UpdaterTooOld,
+    RollbackDetected(&'static str),
+    InvalidVersion(&'static str),
 }
 
 impl fmt::Display for ReleaseManifestError {
@@ -88,6 +92,10 @@ impl fmt::Display for ReleaseManifestError {
             Self::MissingDependency { package, dependency } => write!(f, "package {package} references missing dependency {dependency}"),
             Self::DependencyCycle => write!(f, "release package dependency graph contains a cycle"),
             Self::InvalidSignatureEnvelope => write!(f, "invalid release signature envelope metadata"),
+            Self::PolicyMismatch(field) => write!(f, "release does not match the requested {field}"),
+            Self::UpdaterTooOld => write!(f, "installed updater is older than the release minimum"),
+            Self::RollbackDetected(field) => write!(f, "release would roll back the trusted {field} floor"),
+            Self::InvalidVersion(field) => write!(f, "invalid numeric version in {field}"),
         }
     }
 }
@@ -103,7 +111,77 @@ pub fn parse_release_manifest_json(input: &str) -> Result<ReleaseManifest, Relea
     Ok(manifest)
 }
 
+/// Caller-supplied release constraints. The sequence and security-epoch floors
+/// must come from authenticated, durable anti-rollback state—not user-writable
+/// preferences or values copied from the candidate manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleasePolicy<'a> {
+    pub product: &'a str,
+    pub channel: ReleaseChannel,
+    pub architecture: ReleaseArchitecture,
+    pub updater_version: &'a str,
+    pub minimum_release_sequence: u64,
+    pub minimum_security_epoch: u64,
+}
+
+/// Compare strict dotted numeric versions (for example, "1.2.10") without
+/// lexicographic mistakes. Prerelease/build suffixes are intentionally rejected.
+fn numeric_version_at_least(current: &str, minimum: &str) -> Result<bool, ReleaseManifestError> {
+    fn parts(value: &str, field: &'static str) -> Result<Vec<u32>, ReleaseManifestError> {
+        if value.is_empty() || value.len() > MAX_RELEASE_TEXT_BYTES {
+            return Err(ReleaseManifestError::InvalidVersion(field));
+        }
+        let parsed = value.split('.').map(|part| {
+            if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(ReleaseManifestError::InvalidVersion(field));
+            }
+            part.parse::<u32>().map_err(|_| ReleaseManifestError::InvalidVersion(field))
+        }).collect::<Result<Vec<_>, _>>()?;
+        if parsed.len() > 8 {
+            return Err(ReleaseManifestError::InvalidVersion(field));
+        }
+        Ok(parsed)
+    }
+
+    let mut current = parts(current, "updater_version")?;
+    let mut minimum = parts(minimum, "minimum_updater_version")?;
+    while current.last() == Some(&0) { current.pop(); }
+    while minimum.last() == Some(&0) { minimum.pop(); }
+    let width = current.len().max(minimum.len());
+    current.resize(width, 0);
+    minimum.resize(width, 0);
+    Ok(current >= minimum)
+}
+
 impl ReleaseManifest {
+    /// Apply product/channel/architecture, updater-minimum and anti-rollback
+    /// policy after a maintained TUF client has authenticated this manifest.
+    ///
+    /// This method is only a policy check: it does not authenticate TUF metadata,
+    /// verify payload digests, or persist/update the supplied rollback floors.
+    pub fn validate_for_policy(&self, policy: &ReleasePolicy<'_>) -> Result<(), ReleaseManifestError> {
+        self.validate()?;
+        if self.product != policy.product {
+            return Err(ReleaseManifestError::PolicyMismatch("product"));
+        }
+        if self.channel != policy.channel {
+            return Err(ReleaseManifestError::PolicyMismatch("channel"));
+        }
+        if self.architecture != policy.architecture {
+            return Err(ReleaseManifestError::PolicyMismatch("architecture"));
+        }
+        if self.release_sequence < policy.minimum_release_sequence {
+            return Err(ReleaseManifestError::RollbackDetected("release sequence"));
+        }
+        if self.security_epoch < policy.minimum_security_epoch {
+            return Err(ReleaseManifestError::RollbackDetected("security epoch"));
+        }
+        if !numeric_version_at_least(&policy.updater_version, &self.minimum_updater_version)? {
+            return Err(ReleaseManifestError::UpdaterTooOld);
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), ReleaseManifestError> {
         if self.schema_version != RELEASE_MANIFEST_SCHEMA_VERSION {
             return Err(ReleaseManifestError::UnsupportedSchemaVersion(self.schema_version));
@@ -305,6 +383,71 @@ mod tests {
                 signature: "A".repeat(88),
             },
         }
+    }
+
+    #[test]
+    fn release_policy_accepts_matching_release_and_equal_rollback_floors() {
+        let policy = ReleasePolicy {
+            product: "nexaos",
+            channel: ReleaseChannel::Stable,
+            architecture: ReleaseArchitecture::Amd64,
+            updater_version: "0.4.10",
+            minimum_release_sequence: 12,
+            minimum_security_epoch: 4,
+        };
+        assert!(manifest().validate_for_policy(&policy).is_ok());
+    }
+
+    #[test]
+    fn release_policy_rejects_wrong_product_channel_and_architecture() {
+        let mut policy = ReleasePolicy {
+            product: "other",
+            channel: ReleaseChannel::Stable,
+            architecture: ReleaseArchitecture::Amd64,
+            updater_version: "0.4.0",
+            minimum_release_sequence: 1,
+            minimum_security_epoch: 1,
+        };
+        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::PolicyMismatch("product"))));
+        policy.product = "nexaos";
+        policy.channel = ReleaseChannel::Beta;
+        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::PolicyMismatch("channel"))));
+        policy.channel = ReleaseChannel::Stable;
+        policy.architecture = ReleaseArchitecture::Arm64;
+        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::PolicyMismatch("architecture"))));
+    }
+
+    #[test]
+    fn release_policy_rejects_sequence_and_security_epoch_rollback() {
+        let mut policy = ReleasePolicy {
+            product: "nexaos",
+            channel: ReleaseChannel::Stable,
+            architecture: ReleaseArchitecture::Amd64,
+            updater_version: "0.4.0",
+            minimum_release_sequence: 13,
+            minimum_security_epoch: 4,
+        };
+        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::RollbackDetected("release sequence"))));
+        policy.minimum_release_sequence = 12;
+        policy.minimum_security_epoch = 5;
+        assert!(matches!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::RollbackDetected("security epoch"))));
+    }
+
+    #[test]
+    fn release_policy_compares_numeric_versions_and_rejects_invalid_versions() {
+        let mut policy = ReleasePolicy {
+            product: "nexaos",
+            channel: ReleaseChannel::Stable,
+            architecture: ReleaseArchitecture::Amd64,
+            updater_version: "0.4.9",
+            minimum_release_sequence: 1,
+            minimum_security_epoch: 1,
+        };
+        assert_eq!(manifest().validate_for_policy(&policy), Err(ReleaseManifestError::UpdaterTooOld));
+        policy.updater_version = "0.4.10";
+        let mut value = manifest();
+        value.minimum_updater_version = "0.4.x".into();
+        assert_eq!(value.validate_for_policy(&policy), Err(ReleaseManifestError::InvalidVersion("minimum_updater_version")));
     }
 
     #[test]
