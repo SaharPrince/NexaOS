@@ -183,6 +183,219 @@ pub fn validate_archive_member_path(path: &str) -> Result<String, ArchivePathErr
     Ok(components.join("/"))
 }
 
+
+/// Trusted local extraction limits. These values must be selected by the OS
+/// release policy, never copied from an untrusted archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveResourceLimits {
+    pub max_entries: u64,
+    pub max_single_file_bytes: u64,
+    pub max_total_uncompressed_bytes: u64,
+    pub max_compression_ratio: u64,
+}
+
+impl Default for ArchiveResourceLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: 100_000,
+            max_single_file_bytes: 2 * 1024 * 1024 * 1024,
+            max_total_uncompressed_bytes: 8 * 1024 * 1024 * 1024,
+            max_compression_ratio: 200,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArchiveResourceError {
+    InvalidLimits,
+    EntryLimitExceeded,
+    SingleFileLimitExceeded { declared: u64, limit: u64 },
+    TotalSizeLimitExceeded { declared: u64, limit: u64 },
+    InvalidSizeMetadata,
+    CompressionRatioExceeded,
+    CounterOverflow,
+    Path(ArchivePathError),
+}
+
+impl fmt::Display for ArchiveResourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidLimits => f.write_str("archive resource limits must all be non-zero"),
+            Self::EntryLimitExceeded => f.write_str("archive contains more entries than permitted"),
+            Self::SingleFileLimitExceeded { declared, limit } => write!(f, "archive member size {declared} exceeds per-file limit {limit}"),
+            Self::TotalSizeLimitExceeded { declared, limit } => write!(f, "archive expanded size {declared} exceeds total limit {limit}"),
+            Self::InvalidSizeMetadata => f.write_str("archive directory or file size metadata is invalid"),
+            Self::CompressionRatioExceeded => f.write_str("archive member compression ratio exceeds the configured limit"),
+            Self::CounterOverflow => f.write_str("archive resource accounting overflowed"),
+            Self::Path(error) => write!(f, "archive path validation failed: {error}"),
+        }
+    }
+}
+impl std::error::Error for ArchiveResourceError {}
+
+/// Combined path-topology and resource-budget preflight for archive members.
+/// It performs no filesystem operations or extraction.
+#[derive(Debug)]
+pub struct ArchiveValidationState {
+    paths: ArchivePathRegistry,
+    limits: ArchiveResourceLimits,
+    entries_seen: u64,
+    total_uncompressed_bytes: u64,
+}
+
+impl ArchiveValidationState {
+    pub fn new(limits: ArchiveResourceLimits) -> Result<Self, ArchiveResourceError> {
+        if limits.max_entries == 0
+            || limits.max_single_file_bytes == 0
+            || limits.max_total_uncompressed_bytes == 0
+            || limits.max_compression_ratio == 0
+        {
+            return Err(ArchiveResourceError::InvalidLimits);
+        }
+        Ok(Self {
+            paths: ArchivePathRegistry::default(),
+            limits,
+            entries_seen: 0,
+            total_uncompressed_bytes: 0,
+        })
+    }
+
+    /// Atomically validate one entry against path topology and aggregate
+    /// resource limits. Size values are the archive's compressed and expanded
+    /// byte counts; the caller must independently enforce actual streamed byte
+    /// counts while extracting.
+    pub fn register_member(
+        &mut self,
+        path: &str,
+        kind: ArchiveMemberKind,
+        compressed_bytes: u64,
+        uncompressed_bytes: u64,
+    ) -> Result<(), ArchiveResourceError> {
+        let next_entries = self.entries_seen.checked_add(1)
+            .ok_or(ArchiveResourceError::CounterOverflow)?;
+        if next_entries > self.limits.max_entries {
+            return Err(ArchiveResourceError::EntryLimitExceeded);
+        }
+
+        match kind {
+            ArchiveMemberKind::RegularFile => {
+                if uncompressed_bytes > self.limits.max_single_file_bytes {
+                    return Err(ArchiveResourceError::SingleFileLimitExceeded {
+                        declared: uncompressed_bytes,
+                        limit: self.limits.max_single_file_bytes,
+                    });
+                }
+                if uncompressed_bytes > 0 {
+                    if compressed_bytes == 0 {
+                        return Err(ArchiveResourceError::InvalidSizeMetadata);
+                    }
+                    if uncompressed_bytes > compressed_bytes.saturating_mul(self.limits.max_compression_ratio) {
+                        return Err(ArchiveResourceError::CompressionRatioExceeded);
+                    }
+                }
+            }
+            ArchiveMemberKind::Directory => {
+                if compressed_bytes != 0 || uncompressed_bytes != 0 {
+                    return Err(ArchiveResourceError::InvalidSizeMetadata);
+                }
+            }
+            _ => return Err(ArchiveResourceError::Path(ArchivePathError::UnsupportedEntryKind)),
+        }
+
+        let next_total = self.total_uncompressed_bytes.checked_add(uncompressed_bytes)
+            .ok_or(ArchiveResourceError::CounterOverflow)?;
+        if next_total > self.limits.max_total_uncompressed_bytes {
+            return Err(ArchiveResourceError::TotalSizeLimitExceeded {
+                declared: next_total,
+                limit: self.limits.max_total_uncompressed_bytes,
+            });
+        }
+
+        // Path registration is the only remaining fallible operation. Budget
+        // counters are updated only after it succeeds, so rejected members
+        // cannot consume capacity or partially mutate accounting.
+        self.paths.register(path, kind).map_err(ArchiveResourceError::Path)?;
+        self.entries_seen = next_entries;
+        self.total_uncompressed_bytes = next_total;
+        Ok(())
+    }
+
+    pub fn entries_seen(&self) -> u64 {
+        self.entries_seen
+    }
+
+    pub fn total_uncompressed_bytes(&self) -> u64 {
+        self.total_uncompressed_bytes
+    }
+}
+
+#[cfg(test)]
+mod resource_budget_tests {
+    use super::*;
+
+    #[test]
+    fn enforces_entry_file_and_total_expansion_limits() {
+        let limits = ArchiveResourceLimits {
+            max_entries: 2,
+            max_single_file_bytes: 10,
+            max_total_uncompressed_bytes: 12,
+            max_compression_ratio: 10,
+        };
+        let mut state = ArchiveValidationState::new(limits).unwrap();
+        state.register_member("bin", ArchiveMemberKind::Directory, 0, 0).unwrap();
+        state.register_member("bin/a", ArchiveMemberKind::RegularFile, 2, 10).unwrap();
+        assert_eq!(state.total_uncompressed_bytes(), 10);
+        assert!(matches!(
+            state.register_member("bin/b", ArchiveMemberKind::RegularFile, 1, 3),
+            Err(ArchiveResourceError::EntryLimitExceeded)
+        ));
+        assert_eq!(state.entries_seen(), 2);
+        assert_eq!(state.total_uncompressed_bytes(), 10);
+    }
+
+    #[test]
+    fn rejects_compression_bombs_and_zero_compressed_nonempty_files() {
+        let limits = ArchiveResourceLimits {
+            max_entries: 10,
+            max_single_file_bytes: 1024,
+            max_total_uncompressed_bytes: 2048,
+            max_compression_ratio: 5,
+        };
+        let mut state = ArchiveValidationState::new(limits).unwrap();
+        assert_eq!(
+            state.register_member("huge.bin", ArchiveMemberKind::RegularFile, 1, 6),
+            Err(ArchiveResourceError::CompressionRatioExceeded)
+        );
+        assert_eq!(
+            state.register_member("empty-source.bin", ArchiveMemberKind::RegularFile, 0, 1),
+            Err(ArchiveResourceError::InvalidSizeMetadata)
+        );
+        assert_eq!(state.entries_seen(), 0);
+    }
+
+    #[test]
+    fn failed_path_registration_does_not_consume_budget() {
+        let mut state = ArchiveValidationState::new(ArchiveResourceLimits::default()).unwrap();
+        state.register_member("opt/runtime", ArchiveMemberKind::RegularFile, 4, 4).unwrap();
+        assert!(matches!(
+            state.register_member("opt/runtime/child", ArchiveMemberKind::RegularFile, 1, 1),
+            Err(ArchiveResourceError::Path(ArchivePathError::ParentNotDirectory))
+        ));
+        assert_eq!(state.entries_seen(), 1);
+        assert_eq!(state.total_uncompressed_bytes(), 4);
+    }
+
+    #[test]
+    fn rejects_directory_with_nonzero_size_metadata() {
+        let mut state = ArchiveValidationState::new(ArchiveResourceLimits::default()).unwrap();
+        assert_eq!(
+            state.register_member("usr", ArchiveMemberKind::Directory, 0, 1),
+            Err(ArchiveResourceError::InvalidSizeMetadata)
+        );
+        assert_eq!(state.entries_seen(), 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
