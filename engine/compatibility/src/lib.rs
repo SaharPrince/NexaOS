@@ -29,6 +29,7 @@ mod runtime_selection;
 mod sandbox_policy;
 mod sandbox_plan;
 mod resource_budget;
+mod runtime_admission;
 mod cgroup_v2_plan;
 mod cgroup_v2_adapter;
 mod linux_host_preflight;
@@ -76,6 +77,7 @@ pub use linux_host_preflight::{probe_current_linux_host, KernelRelease, KernelRe
 pub use cgroup_v2_adapter::{attach_held_process, prepare_cgroup, AttachProcessError, CgroupIdentity, CgroupSetupError, CgroupV2Backend, PreparedCgroup, MAX_CGROUP_NAME_BYTES};
 pub use cgroup_v2_plan::{CgroupV2Control, CgroupV2Plan, CgroupV2PlanError, CgroupV2Setting, ProcessResourceLimits};
 pub use sandbox_plan::{compile_sandbox_plan, DownloadsBrokerGrant, SandboxMount, SandboxPlan, SandboxPlanError};
+pub use runtime_admission::{RuntimeAdmission, RuntimeAdmissionController, RuntimeAdmissionError};
 pub use resource_budget::{ResourceBudget, ResourceBudgetError, ResourceBudgetLimits, ResourceBudgetUsage, ResourceDimension, ResourceReservation};
 pub use sandbox_policy::{
     FilesystemAccess, HostEnvironmentMode, NetworkMode, ResourceLimits, SandboxProfile,
