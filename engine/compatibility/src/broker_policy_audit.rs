@@ -40,12 +40,26 @@ pub struct PolicyAuditLog {
 }
 impl PolicyAuditLog {
     pub fn new(capacity: usize) -> Result<Self, PolicyAuditError> {
+        Self::with_baseline_revision(capacity, None)
+    }
+
+    /// Start a fresh in-memory log after loading a trusted persisted policy.
+    /// The first new audit record must be exactly baseline_revision + 1.
+    /// This does not restore historical audit entries or authenticate the baseline.
+    pub fn with_baseline_revision(
+        capacity: usize,
+        baseline_revision: Option<u64>,
+    ) -> Result<Self, PolicyAuditError> {
         if capacity == 0 || capacity > MAX_POLICY_AUDIT_RECORDS {
             return Err(PolicyAuditError::InvalidCapacity);
         }
+        if baseline_revision == Some(0) {
+            return Err(PolicyAuditError::RevisionConflict);
+        }
         Ok(Self {
             records: VecDeque::with_capacity(capacity), capacity, retained_changes: 0,
-            next_sequence: 1, last_revision: None, evicted_records: 0, evicted_changes: 0,
+            next_sequence: 1, last_revision: baseline_revision,
+            evicted_records: 0, evicted_changes: 0,
         })
     }
     pub fn records(&self) -> &VecDeque<PolicyAuditRecord> { &self.records }
@@ -139,6 +153,22 @@ mod tests {
         assert_eq!(log.record_committed(3, vec![change()]), Err(PolicyAuditError::RevisionConflict));
         assert_eq!(log.records().len(), 1);
         assert_eq!(log.record_committed(2, vec![change()]), Ok(()));
+    }
+
+    #[test]
+    fn can_continue_after_a_trusted_existing_policy_revision() {
+        let mut log = PolicyAuditLog::with_baseline_revision(4, Some(17)).unwrap();
+        assert_eq!(log.record_committed(17, vec![change()]), Err(PolicyAuditError::RevisionConflict));
+        log.record_committed(18, vec![change()]).unwrap();
+        assert_eq!(log.records()[0].policy_revision, 18);
+    }
+
+    #[test]
+    fn rejects_zero_baseline_revision() {
+        assert_eq!(
+            PolicyAuditLog::with_baseline_revision(4, Some(0)).err(),
+            Some(PolicyAuditError::RevisionConflict)
+        );
     }
 
 }
