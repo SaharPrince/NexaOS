@@ -404,20 +404,12 @@ mod tests {
         let bytes = b"short payload";
         let mut hasher = Sha256DigestAccumulator::new();
         hasher.update(bytes);
-        let package = package(
-            bytes.len() as u64 + 1,
-            encode_lower_hex(&hasher.finalize()),
-        );
+        let package = package(bytes.len() as u64 + 1, encode_lower_hex(&hasher.finalize()));
         let mut source = Cursor::new(bytes);
         let mut staging = TransactionalMemorySink::default();
 
         assert!(matches!(
-            stream_verify_and_stage_transactional_sha256(
-                &mut source,
-                &mut staging,
-                &package,
-                1024,
-            ),
+            stream_verify_and_stage_transactional_sha256(&mut source, &mut staging, &package, 1024,),
             Err(PayloadStreamError::Truncated { .. })
         ));
         assert!(staging.discarded);
