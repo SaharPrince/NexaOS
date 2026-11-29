@@ -94,6 +94,7 @@ pub enum BrokerDecision { Allow(Capability), Deny(DenyReason) }
 struct AppGrant {
     capabilities: BTreeSet<Capability>,
     endpoints: BTreeSet<NetworkEndpoint>,
+    #[serde(default)]
     download_paths: BTreeSet<String>,
 }
 
