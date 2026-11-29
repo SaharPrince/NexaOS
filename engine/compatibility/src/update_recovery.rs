@@ -1,9 +1,10 @@
 //! Crash-recovery planning for the inactive-slot update transaction.
 //!
 //! This module computes a conservative next boot target from a validated
-//! journal snapshot. It does not write the journal or change bootloader state.
-//! The caller MUST durably commit `updated_snapshot` before honoring a
-//! candidate boot target; otherwise a power loss can replay an attempt.
+//! journal snapshot. The coordinator commits each recovery decision with
+//! compare-and-swap before asking a platform boot-control adapter to select a
+//! slot. The actual protected storage and boot-control implementations remain
+//! platform responsibilities.
 
 use crate::{encode_update_journal_json, UpdateJournalError, UpdateJournalSnapshot, UpdatePhase, UpdateEvent};
 
@@ -117,9 +118,10 @@ mod tests {
         }
     }
     #[derive(Default)]
-    struct RecordingBootControl { selected: Option<String> }
+    struct RecordingBootControl { selected: Option<String>, fail: bool }
     impl UpdateBootControl for RecordingBootControl {
         fn select_recovery_boot_slot(&mut self, slot_id: &str) -> Result<(), &'static str> {
+            if self.fail { return Err("simulated boot-control failure"); }
             self.selected = Some(slot_id.to_owned());
             Ok(())
         }
@@ -183,14 +185,26 @@ mod tests {
     }
 
     #[test]
-    fn preboot_phases_keep_previous_slot_and_do_not_change_journal() {
+    fn preboot_phases_keep_previous_slot_and_advance_recovery_revision() {
         for phase in [UpdatePhase::Created, UpdatePhase::MetadataAuthenticated, UpdatePhase::PayloadsVerified, UpdatePhase::Staged] {
             let plan = plan_update_recovery(&snapshot(phase, 0)).unwrap();
             assert_eq!(plan.boot_slot_id.as_deref(), Some("slot-a"));
             assert_eq!(plan.updated_snapshot.unwrap().revision, 8);
         }
     }
+    #[test]
+    fn boot_control_failure_does_not_undo_the_durable_attempt_record() {
+        let mut backend = MemoryBackend(Some(snapshot(UpdatePhase::AwaitingReboot, 1)));
+        let mut boot = RecordingBootControl { selected: None, fail: true };
+        assert_eq!(apply_update_recovery(&mut backend, &mut boot),
+            Err(UpdateRecoveryApplyError::BootControl("simulated boot-control failure")));
+        let persisted = backend.0.as_ref().unwrap();
+        assert_eq!(persisted.revision, 8);
+        assert_eq!(persisted.transaction.as_ref().unwrap().phase, UpdatePhase::BootingCandidate);
+        assert!(boot.selected.is_none());
+    }
 }
+
 /// Boot-control adapter used by the recovery coordinator. Implementations must
 /// validate the slot identifier against the trusted slot inventory and make
 /// the selection durable before returning success.
