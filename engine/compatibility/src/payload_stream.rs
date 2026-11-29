@@ -71,8 +71,11 @@ impl From<io::Error> for PayloadStreamError {
 /// The package metadata MUST already have been authenticated through the
 /// TUF-authorized release-manifest target. max_payload_bytes MUST come from
 /// trusted local product policy, not from the candidate package. The hasher MUST
-/// be backed by a reviewed SHA-256 implementation. The sink MUST be a newly created, private staging
-/// object that is not visible to applications or launch code.
+/// be backed by a reviewed SHA-256 implementation. The sink MUST be a newly
+/// created, private staging object that is not visible to applications or launch
+/// code. The source MUST enforce a finite read timeout: the final trailing-byte
+/// check waits for EOF, and a generic `Read` implementation cannot impose a
+/// deadline itself.
 ///
 /// This function writes bytes before the final digest is known. If it returns
 /// any error, the caller MUST discard the entire staging object. A successful
@@ -228,6 +231,45 @@ mod tests {
 
         assert_eq!(copied, bytes.len() as u64);
         assert_eq!(staging.as_slice(), &bytes[..]);
+    }
+
+    struct InterruptOnce<R> {
+        inner: R,
+        interrupted: bool,
+    }
+
+    impl<R: Read> Read for InterruptOnce<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            }
+            self.inner.read(buffer)
+        }
+    }
+
+    #[test]
+    fn retries_interrupted_source_reads() {
+        let bytes = b"interrupted then successful";
+        let package = package(bytes.len() as u64, test_digest(bytes));
+        let mut source = InterruptOnce {
+            inner: Cursor::new(bytes),
+            interrupted: false,
+        };
+        let mut staging = Vec::new();
+
+        let copied = stream_verify_and_stage(
+            &mut source,
+            &mut staging,
+            &package,
+            1024,
+            TestAccumulator::default(),
+        )
+        .unwrap();
+
+        assert_eq!(copied, bytes.len() as u64);
+        assert_eq!(staging.as_slice(), &bytes[..]);
+        assert!(source.interrupted);
     }
 
     #[test]
