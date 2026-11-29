@@ -258,7 +258,8 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-                TestAccumulator::default()
+                                1024,
+TestAccumulator::default()
             ),
             Err(PayloadStreamError::TrailingBytes { expected: 7 })
         ));
@@ -301,12 +302,13 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-                TestAccumulator::default()
+                                1024,
+TestAccumulator::default()
             ),
             Err(PayloadStreamError::DigestMismatch)
         ));
         // Partial bytes can exist in the private sink; callers must discard it.
-        assert_eq!(staging, bytes);
+        assert_eq!(staging.as_slice(), &bytes[..]);
     }
 
     #[test]
@@ -320,7 +322,8 @@ mod tests {
                 &mut source,
                 &mut staging,
                 &package,
-                TestAccumulator::default()
+                                1024,
+TestAccumulator::default()
             ),
             Err(PayloadStreamError::InvalidExpectedDigest)
         ));
