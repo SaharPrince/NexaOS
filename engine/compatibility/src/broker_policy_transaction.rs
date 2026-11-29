@@ -223,7 +223,8 @@ mod tests {
     fn commit_requires_exact_preview_confirmation() {
         let mut tx = BrokerPolicyTransaction::begin(snapshot(1)).unwrap();
         tx.grant_capability(&app(), Capability::ReadDownloads);
-        assert_eq!(tx.commit(&mut MemoryBackend(Some(snapshot(1)))).err(), Some(BrokerPolicyTransactionError::ReviewRequired));
+        let mut unreviewed = tx.clone();
+        assert_eq!(unreviewed.commit(&mut MemoryBackend(Some(snapshot(1)))).err(), Some(BrokerPolicyTransactionError::ReviewRequired));
         let incorrect = Vec::new();
         assert_eq!(tx.confirm_preview(&incorrect), Err(BrokerPolicyTransactionError::PreviewMismatch));
         let displayed = tx.preview();
