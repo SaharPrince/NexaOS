@@ -45,12 +45,12 @@ pub fn plan_update_recovery(
     let mut replacement = snapshot.clone();
     let (boot_slot_id, reason, changed) = match transaction.phase {
         UpdatePhase::AwaitingReboot => {
-            replacement.transaction.as_mut().expect("transaction was checked").apply(UpdateEvent::BeginCandidateBoot)
+            replacement.transaction.as_mut().ok_or(UpdateJournalError::InvalidTransactionState)?.apply(UpdateEvent::BeginCandidateBoot)
                 .map_err(|_| UpdateJournalError::InvalidTransactionState)?;
             (transaction.candidate_slot_id.clone(), UpdateRecoveryReason::ContinueCandidateAttempt, true)
         }
         UpdatePhase::BootingCandidate => {
-            replacement.transaction.as_mut().expect("transaction was checked").apply(UpdateEvent::RecordBootFailure)
+            replacement.transaction.as_mut().ok_or(UpdateJournalError::InvalidTransactionState)?.apply(UpdateEvent::RecordBootFailure)
                 .map_err(|_| UpdateJournalError::InvalidTransactionState)?;
             (transaction.previous_slot_id.clone(), UpdateRecoveryReason::InterruptedCandidateBoot, true)
         }

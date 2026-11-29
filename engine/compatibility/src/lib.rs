@@ -36,7 +36,7 @@ pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerReque
 pub use broker_session::{BrokerSession, BrokerSessionError};
 pub use broker_decision_log::{BrokerDecisionLog, BrokerDecisionLogError, BrokerDecisionRecord, MAX_BROKER_DECISION_LOG_CAPACITY};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum BrokerRecordedAuthorizationError {
     Session(BrokerSessionError),
     Log(BrokerDecisionLogError),
