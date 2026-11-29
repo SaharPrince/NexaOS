@@ -15,3 +15,4 @@ path = "src/main.rs"
 nexa-inspect = { path = "../pe-inspector" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true

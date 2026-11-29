@@ -8,6 +8,7 @@
 
 use crate::release_manifest::ReleasePackage;
 use std::fmt;
+use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 
 /// Fixed upper bound on memory used for streaming payload transfer.
@@ -23,6 +24,46 @@ pub trait Sha256Accumulator {
 
     /// Finalize and return the raw 32-byte SHA-256 digest.
     fn finalize(self) -> [u8; 32];
+}
+
+/// Production SHA-256 accumulator backed by the RustCrypto `sha2` crate.
+#[derive(Default)]
+pub struct Sha256DigestAccumulator(Sha256);
+
+impl Sha256DigestAccumulator {
+    pub fn new() -> Self {
+        Self(Sha256::new())
+    }
+}
+
+impl Sha256Accumulator for Sha256DigestAccumulator {
+    fn update(&mut self, bytes: &[u8]) {
+        Digest::update(&mut self.0, bytes);
+    }
+
+    fn finalize(self) -> [u8; 32] {
+        self.0.finalize().into()
+    }
+}
+
+/// Production entry point that always uses the built-in SHA-256 implementation.
+pub fn stream_verify_and_stage_sha256<R, W>(
+    source: &mut R,
+    staging: &mut W,
+    package: &ReleasePackage,
+    max_payload_bytes: u64,
+) -> Result<u64, PayloadStreamError>
+where
+    R: Read,
+    W: Write,
+{
+    stream_verify_and_stage(
+        source,
+        staging,
+        package,
+        max_payload_bytes,
+        Sha256DigestAccumulator::new(),
+    )
 }
 
 #[derive(Debug)]
@@ -228,6 +269,32 @@ mod tests {
         let mut accumulator = TestAccumulator::default();
         accumulator.update(bytes);
         encode_lower_hex(&accumulator.finalize())
+    }
+
+    #[test]
+    fn production_hasher_matches_the_sha256_known_answer_vector() {
+        let mut hasher = Sha256DigestAccumulator::new();
+        hasher.update(b"abc");
+        assert_eq!(
+            encode_lower_hex(&hasher.finalize()),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn production_stream_entry_point_verifies_real_sha256() {
+        let bytes = b"abc";
+        let package = package(
+            bytes.len() as u64,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+        );
+        let mut source = Cursor::new(bytes);
+        let mut staging = Vec::new();
+        assert_eq!(
+            stream_verify_and_stage_sha256(&mut source, &mut staging, &package, 1024),
+            Ok(3)
+        );
+        assert_eq!(staging, bytes);
     }
 
     #[test]
