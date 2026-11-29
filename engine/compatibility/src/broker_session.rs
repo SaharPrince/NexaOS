@@ -104,6 +104,27 @@ impl BrokerSession {
         self.revoked
     }
 
+    /// Revoke this peer after the trusted supervisor has confirmed a terminal
+    /// lifecycle state. The adapter must first observe process exit and finish
+    /// its platform-specific wait/reap operation before advancing the lifecycle.
+    ///
+    /// The lifecycle is a data-only model, not proof of process termination.
+    /// This method closes the integration gap only when called by that trusted
+    /// adapter; it does not poll a PID or monitor peer liveness itself.
+    ///
+    /// Returns true only when this call changes the session from active to
+    /// revoked. Repeated notifications are harmless and return false.
+    pub fn revoke_if_supervisor_terminal(
+        &mut self,
+        lifecycle: &crate::SupervisorLifecycle,
+    ) -> bool {
+        if !lifecycle.is_terminal() || self.revoked {
+            return false;
+        }
+        self.revoke();
+        true
+    }
+
     /// Sequence and authorize one parsed request. The request ID is
     /// consumed before the policy decision, so denied operations cannot be
     /// replayed. Peer authentication and transport integrity remain external
@@ -319,6 +340,25 @@ mod tests {
         ));
         assert!(log.records().is_empty());
         assert_eq!(session.last_request_id(), 0);
+    }
+
+    #[test]
+    fn supervisor_terminal_state_revokes_peer_session_idempotently() {
+        let mut lifecycle = crate::SupervisorLifecycle::new();
+        lifecycle.apply(crate::SupervisorEvent::BindProcessIdentity).unwrap();
+        lifecycle.apply(crate::SupervisorEvent::IsolationEstablished).unwrap();
+        lifecycle.apply(crate::SupervisorEvent::RuntimeAuthenticated).unwrap();
+        lifecycle.apply(crate::SupervisorEvent::AuthorizeLaunch).unwrap();
+        lifecycle.apply(crate::SupervisorEvent::ProcessStarted).unwrap();
+
+        let mut session = BrokerSession::new(AppId::new("vendor.editor").unwrap());
+        assert!(!session.revoke_if_supervisor_terminal(&lifecycle));
+        assert!(!session.is_revoked());
+
+        lifecycle.apply(crate::SupervisorEvent::ProcessExited).unwrap();
+        assert!(session.revoke_if_supervisor_terminal(&lifecycle));
+        assert!(session.is_revoked());
+        assert!(!session.revoke_if_supervisor_terminal(&lifecycle));
     }
 
     #[test]
