@@ -212,13 +212,15 @@ mod tests {
     }
 
     #[test]
-    fn log_capacity_is_checked_before_state_mutation() {
+    fn bounded_log_eviction_does_not_block_valid_lifecycle_transitions() {
         let mut lifecycle = SupervisorLifecycle::new();
         let mut log = SupervisorEventLog::new(1).unwrap();
         lifecycle.apply_recorded(SupervisorEvent::BindProcessIdentity, &mut log).unwrap();
         lifecycle.apply_recorded(SupervisorEvent::IsolationEstablished, &mut log).unwrap();
-        assert_eq!(lifecycle.phase(), SupervisorPhase::IdentityBound);
+        assert_eq!(lifecycle.phase(), SupervisorPhase::IsolationEstablished);
         assert_eq!(log.records().len(), 1);
+        assert_eq!(log.evicted_records(), 1);
+        assert_eq!(log.records()[0].previous_phase, SupervisorPhase::IdentityBound);
     }
 
     #[test]
