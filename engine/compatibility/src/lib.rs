@@ -16,6 +16,7 @@ mod broker_policy_audit;
 mod dependency_hints;
 mod broker_protocol;
 mod broker_session;
+mod broker_peer_identity;
 mod broker_decision_log;
 mod catalogue;
 mod launch_coordinator;
@@ -43,6 +44,7 @@ mod supervisor_event_log;
 pub use supervised_admission::{SupervisedAdmissionController, SupervisedAdmissionError, SupervisedAdmissionEventError, SupervisedRuntimeAdmission};
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_session::{BrokerSession, BrokerSessionError};
+pub use broker_peer_identity::{BrokerLaunchIdentity, BrokerPeerBinding, BrokerPeerCredentials, BrokerPeerIdentityError};
 pub use broker_decision_log::{BrokerDecisionLog, BrokerDecisionLogError, BrokerDecisionRecord, MAX_BROKER_DECISION_LOG_CAPACITY};
 
 #[derive(Debug, PartialEq, Eq)]

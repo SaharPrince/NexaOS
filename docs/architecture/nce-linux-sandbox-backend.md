@@ -134,3 +134,10 @@ Process attachment must be bound to the supervisor-owned child identity, not mer
 ## Bounded supervisor lifecycle diagnostics
 
 The lifecycle model can now apply transitions through a bounded in-memory event log. Records contain only sequence number, typed event, previous/next phase, and failure-pending state; they intentionally omit paths, command arguments, environment values, and process command lines. Capacity and sequence availability are checked before lifecycle mutation, and invalid transitions are not recorded. The log evicts oldest entries at capacity and is not persistent, tamper-evident, or a substitute for OS audit facilities. Events remain assertions from the trusted adapter, not proof that process operations occurred.
+
+
+## Broker peer-identity validation boundary
+
+The compatibility crate now models the exact comparison between a kernel-reported peer credential tuple (PID, UID, GID) and the supervisor-owned launch identity. The resulting binding takes its app ID only from the launch record; mismatched PID, UID, or GID fails closed. This prevents a parsed request's app ID from becoming the authorization identity.
+
+This is a pure validation model, not an authenticated transport. The production adapter must obtain credentials directly from the kernel (for example, Unix-domain socket peer credentials), retain a stable process handle such as a pidfd, and ensure the launch record belongs to the held child. A numeric PID can be reused and does not prove ancestry, executable identity, or that the peer is still the same process. Do not enable broker operations based on this model alone; socket authentication, stable process identity, transport lifecycle, and supervisor integration remain required.
