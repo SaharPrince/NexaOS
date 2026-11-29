@@ -323,14 +323,14 @@ mod tests {
 
     #[test]
     fn policy_snapshot_rejects_unknown_fields_and_malformed_json() {
-        assert_eq!(
+        assert!(matches!(
             BrokerPolicy::parse_snapshot(r#"{"applications":{},"unexpected":true}"#),
             Err(BrokerPolicySnapshotError::InvalidJson)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             BrokerPolicy::parse_snapshot("{"),
             Err(BrokerPolicySnapshotError::InvalidJson)
-        );
+        ));
     }
 
     #[test]
