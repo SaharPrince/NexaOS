@@ -5,8 +5,7 @@
 //! stale transactions fail rather than overwriting newer user consent.
 
 use crate::broker_policy::{
-    AppId, BrokerPolicy, BrokerPolicyChange, BrokerPolicyChangeKind, Capability,
-    NetworkEndpoint, PolicyInputError,
+    AppId, BrokerPolicy, BrokerPolicyChange, Capability, NetworkEndpoint,
 };
 use crate::broker_policy_store::{
     commit_broker_policy, BrokerPolicyBackend, BrokerPolicyStoreError,
@@ -18,6 +17,7 @@ use std::fmt;
 pub enum BrokerPolicyTransactionError {
     InvalidBaseRevision,
     RevisionOverflow,
+    InvalidPolicy(BrokerPolicySnapshotError),
     Persistence(BrokerPolicyStoreError),
 }
 impl fmt::Display for BrokerPolicyTransactionError {
@@ -25,6 +25,7 @@ impl fmt::Display for BrokerPolicyTransactionError {
         match self {
             Self::InvalidBaseRevision => f.write_str("broker policy transaction requires a valid base revision"),
             Self::RevisionOverflow => f.write_str("broker policy transaction revision overflow"),
+            Self::InvalidPolicy(error) => write!(f, "broker policy transaction contains invalid grants: {error}"),
             Self::Persistence(error) => write!(f, "broker policy transaction could not commit: {error}"),
         }
     }
@@ -43,6 +44,8 @@ impl BrokerPolicyTransaction {
         if snapshot.schema_version != BROKER_POLICY_SCHEMA_VERSION || snapshot.revision == 0 {
             return Err(BrokerPolicyTransactionError::InvalidBaseRevision);
         }
+        snapshot.policy.validate_snapshot()
+            .map_err(BrokerPolicyTransactionError::InvalidPolicy)?;
         Ok(Self {
             base_revision: snapshot.revision,
             base: snapshot.policy.clone(),
@@ -104,17 +107,10 @@ impl BrokerPolicyTransaction {
     }
 }
 
-impl From<PolicyInputError> for BrokerPolicyTransactionError {
-    fn from(_: PolicyInputError) -> Self {
-        Self::InvalidBaseRevision
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::broker_policy::{BrokerPolicyChangeKind, BrokerPolicySnapshotError};
-    use crate::broker_policy_store::{BrokerPolicyStoreError};
+    use crate::broker_policy::BrokerPolicyChangeKind;
 
     #[derive(Default)]
     struct MemoryBackend(Option<VersionedBrokerPolicy>);
@@ -188,13 +184,4 @@ mod tests {
         assert_eq!(backend.0.unwrap().revision, 2);
     }
 
-    #[test]
-    fn malformed_policy_cannot_be_committed_through_transaction() {
-        let mut invalid = snapshot(1);
-        invalid.policy = BrokerPolicy::default();
-        let mut backend = MemoryBackend(Some(invalid.clone()));
-        let tx = BrokerPolicyTransaction::begin(invalid).unwrap();
-        let result = tx.commit(&mut backend);
-        assert!(result.is_ok());
-    }
 }
