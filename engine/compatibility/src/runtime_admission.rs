@@ -120,8 +120,10 @@ mod tests {
     fn failed_policy_validation_does_not_consume_resource_budget() {
         let broker = BrokerPolicy::default();
         let mut controller = controller();
+        let mut restricted = profile(512);
+        restricted.filesystem.push(FilesystemAccess::UserGrantedDownloads);
         assert!(matches!(
-            controller.admit(&app(), &profile(512), &broker),
+            controller.admit(&app(), &restricted, &broker),
             Err(RuntimeAdmissionError::SandboxPlan(_))
         ));
         assert_eq!(controller.budget().usage(), ResourceBudgetUsage::default());
