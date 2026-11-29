@@ -291,8 +291,8 @@ mod tests {
         let mut source = Cursor::new(bytes);
         let mut staging = Vec::new();
         assert_eq!(
-            stream_verify_and_stage_sha256(&mut source, &mut staging, &package, 1024),
-            Ok(3)
+            stream_verify_and_stage_sha256(&mut source, &mut staging, &package, 1024).unwrap(),
+            3
         );
         assert_eq!(staging, bytes);
     }
