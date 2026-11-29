@@ -31,6 +31,7 @@ mod cgroup_v2_adapter;
 mod linux_host_preflight;
 mod runtime_invocation;
 mod supervisor_lifecycle;
+mod supervisor_event_log;
 
 pub use broker_protocol::{parse_broker_request, BrokerProtocolError, BrokerRequest, BROKER_PROTOCOL_VERSION, MAX_BROKER_FRAME_BYTES};
 pub use broker_session::{BrokerSession, BrokerSessionError};
@@ -75,7 +76,14 @@ pub use sandbox_policy::{
 };
 pub use runtime_selection::{select_runtime_components, RuntimeComponentRequirement, RuntimeSelection, RuntimeSelectionError, RuntimeSelectionRequest, RuntimeWorkload};
 pub use runtime_invocation::{RuntimeInvocationError, RuntimeInvocationPlan, MAX_RUNTIME_ARGUMENTS, MAX_RUNTIME_ARGUMENTS_BYTES, MAX_RUNTIME_ARGUMENT_BYTES, MAX_RUNTIME_PATH_BYTES};
-pub use supervisor_lifecycle::{SupervisorEvent, SupervisorLifecycle, SupervisorPhase, SupervisorTransitionError};
+pub use supervisor_lifecycle::{
+    SupervisorEvent, SupervisorLifecycle, SupervisorPhase, SupervisorRecordedTransitionError,
+    SupervisorTransitionError,
+};
+pub use supervisor_event_log::{
+    SupervisorEventLog, SupervisorEventLogError, SupervisorEventRecord,
+    MAX_SUPERVISOR_EVENT_LOG_CAPACITY,
+};
 pub use archive_policy::{validate_archive_member_path, ArchiveMemberKind, ArchivePathError, ArchivePathRegistry, ArchiveResourceError, ArchiveResourceLimits, ArchiveValidationState, MAX_ARCHIVE_MEMBER_PATH_BYTES, MAX_ARCHIVE_PATH_COMPONENTS};
 pub use update_transaction::{UpdateEvent, UpdatePhase, UpdateTransaction, UpdateTransitionError, MAX_BOOT_ATTEMPTS, UPDATE_TRANSACTION_SCHEMA_VERSION};
 pub use update_journal::{commit_update_journal, encode_update_journal_json, parse_update_journal_json, UpdateJournalBackend, UpdateJournalError, UpdateJournalSnapshot, MAX_SLOT_ID_BYTES, MAX_UPDATE_JOURNAL_BYTES, UPDATE_JOURNAL_SCHEMA_VERSION};

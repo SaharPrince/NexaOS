@@ -52,6 +52,21 @@ impl fmt::Display for SupervisorTransitionError {
 
 impl std::error::Error for SupervisorTransitionError {}
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum SupervisorRecordedTransitionError {
+    Transition(SupervisorTransitionError),
+    Log(crate::SupervisorEventLogError),
+}
+impl fmt::Display for SupervisorRecordedTransitionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Transition(error) => write!(f, "supervisor transition rejected: {error}"),
+            Self::Log(error) => write!(f, "supervisor transition log unavailable: {error}"),
+        }
+    }
+}
+impl std::error::Error for SupervisorRecordedTransitionError {}
+
 /// Monotonic, fail-closed lifecycle state. This is a pure state model only.
 ///
 /// `ProcessExited` means the trusted adapter has observed termination and
@@ -81,6 +96,25 @@ impl SupervisorLifecycle {
 
     pub const fn failure_pending(&self) -> bool {
         self.failure_pending
+    }
+
+    /// Apply a lifecycle event and append the resulting transition to a
+    /// bounded in-memory diagnostic log. Capacity/sequence availability is
+    /// checked before mutating lifecycle state, so a log failure cannot leave
+    /// an unrecorded state transition. This is not a durable audit trail.
+    pub fn apply_recorded(
+        &mut self,
+        event: SupervisorEvent,
+        log: &mut SupervisorEventLog,
+    ) -> Result<SupervisorPhase, SupervisorRecordedTransitionError> {
+        log.ensure_recordable()
+            .map_err(SupervisorRecordedTransitionError::Log)?;
+        let previous = self.phase;
+        let next = self.apply(event)
+            .map_err(SupervisorRecordedTransitionError::Transition)?;
+        log.record(previous, event, next, self.failure_pending)
+            .map_err(SupervisorRecordedTransitionError::Log)?;
+        Ok(next)
     }
 
     pub fn apply(
@@ -151,6 +185,40 @@ mod tests {
             lifecycle.apply(event).unwrap();
         }
         lifecycle
+    }
+
+    #[test]
+    fn recorded_transitions_capture_phase_and_failure_state() {
+        let mut lifecycle = SupervisorLifecycle::new();
+        let mut log = SupervisorEventLog::new(4).unwrap();
+        assert_eq!(
+            lifecycle.apply_recorded(SupervisorEvent::BindProcessIdentity, &mut log),
+            Ok(SupervisorPhase::IdentityBound)
+        );
+        assert_eq!(log.records().len(), 1);
+        assert_eq!(log.records()[0].previous_phase, SupervisorPhase::Prepared);
+        assert_eq!(log.records()[0].event, SupervisorEvent::BindProcessIdentity);
+        assert_eq!(log.records()[0].next_phase, SupervisorPhase::IdentityBound);
+        assert!(!log.records()[0].failure_pending);
+    }
+
+    #[test]
+    fn invalid_event_does_not_create_a_transition_record() {
+        let mut lifecycle = SupervisorLifecycle::new();
+        let mut log = SupervisorEventLog::new(4).unwrap();
+        assert!(lifecycle.apply_recorded(SupervisorEvent::ProcessStarted, &mut log).is_err());
+        assert_eq!(lifecycle.phase(), SupervisorPhase::Prepared);
+        assert!(log.records().is_empty());
+    }
+
+    #[test]
+    fn log_capacity_is_checked_before_state_mutation() {
+        let mut lifecycle = SupervisorLifecycle::new();
+        let mut log = SupervisorEventLog::new(1).unwrap();
+        lifecycle.apply_recorded(SupervisorEvent::BindProcessIdentity, &mut log).unwrap();
+        lifecycle.apply_recorded(SupervisorEvent::IsolationEstablished, &mut log).unwrap();
+        assert_eq!(lifecycle.phase(), SupervisorPhase::IdentityBound);
+        assert_eq!(log.records().len(), 1);
     }
 
     #[test]
