@@ -72,3 +72,13 @@ NCE-007C remains open until the transport, kernel peer authentication, superviso
 The planner now has a pure BrokerPeerCredentials value, a supervisor-owned BrokerLaunchIdentity, and exact PID/UID/GID comparison producing a BrokerPeerBinding. BrokerSession::from_peer_credentials consumes that binding and derives the session app ID from the launch record. The previous direct BrokerSession::new(app_id) constructor is now test-only, so production callers cannot create a broker session by supplying an app ID alone.
 
 This narrows the API but does not establish credential provenance: only a future Linux adapter can prove that the credential tuple came directly from the kernel. It must also retain a pidfd or equivalent stable process handle and revoke the session when that process exits. Until that adapter exists, the NCE-007C gate remains open and no broker operation may be exposed to an untrusted process.
+
+
+
+## Session binding and terminal revocation model
+
+Every `BrokerSession` now contains a `BrokerPeerBinding`; the type no longer permits an unbound session state. The binding accessor returns a required reference rather than an optional value. This is an internal invariant only: it does not prove that the adapter obtained the credential tuple from the kernel.
+
+A session also exposes a terminal `revoke()` transition. After revocation, request acceptance, ordinary authorization, and logged authorization all fail with `PeerRevoked`, without advancing the request sequence or appending a decision record. The transition is idempotent. The trusted transport/supervisor adapter must invoke it after pidfd/process-exit notification, disconnect, expiry, or other loss of authority; this pure session object does not monitor those events or cancel already-running OS operations.
+
+The production integration must serialize revocation with request dispatch and cancel/close any in-flight broker work and descriptors. NCE-007C remains open until that adapter and lifecycle enforcement exist.
