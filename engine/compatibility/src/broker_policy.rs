@@ -193,6 +193,17 @@ impl BrokerPolicy {
 }
 
 impl BrokerPolicy {
+    pub(crate) fn has_download_path_grants(&self, app: &AppId) -> bool {
+        self.applications.get(app).is_some_and(|grant| !grant.download_paths.is_empty())
+    }
+
+    pub(crate) fn has_download_capability(&self, app: &AppId) -> bool {
+        self.applications.get(app).is_some_and(|grant| {
+            grant.capabilities.contains(&Capability::ReadDownloads)
+                || grant.capabilities.contains(&Capability::WriteDownloads)
+        })
+    }
+
     pub fn register_application(&mut self, app: AppId) {
         self.applications.entry(app).or_default();
     }

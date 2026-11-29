@@ -6,6 +6,7 @@
 //! enforces and verifies every requested control.
 
 use std::fmt;
+use crate::broker_policy::{AppId, BrokerPolicy};
 
 pub const SANDBOX_POLICY_VERSION: u16 = 1;
 pub const MAX_SANDBOX_PATH_BYTES: usize = 1024;
@@ -53,6 +54,8 @@ pub enum SandboxProfileError {
     OverlappingDirectories,
     DuplicateFilesystemAccess,
     MissingRequiredFilesystemAccess(&'static str),
+    MissingDownloadCapability,
+    MissingDownloadPathGrant,
 }
 impl fmt::Display for SandboxProfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -63,12 +66,34 @@ impl fmt::Display for SandboxProfileError {
             Self::OverlappingDirectories => write!(f, "app-data and runtime directories must not overlap"),
             Self::DuplicateFilesystemAccess => write!(f, "duplicate filesystem access declaration"),
             Self::MissingRequiredFilesystemAccess(name) => write!(f, "required filesystem access is missing: {name}"),
+            Self::MissingDownloadCapability => write!(f, "Downloads access requires an explicit broker read or write capability"),
+            Self::MissingDownloadPathGrant => write!(f, "Downloads access requires at least one user-approved path scope"),
         }
     }
 }
 impl std::error::Error for SandboxProfileError {}
 
 impl SandboxProfile {
+    /// Validate the profile together with the app's broker grants. A
+    /// Downloads mount is not accepted unless the broker policy independently
+    /// grants an operation and at least one user-approved directory scope.
+    pub fn validate_for_application(
+        &self,
+        app: &AppId,
+        broker_policy: &BrokerPolicy,
+    ) -> Result<(), SandboxProfileError> {
+        self.validate()?;
+        if self.filesystem.contains(&FilesystemAccess::UserGrantedDownloads) {
+            if !broker_policy.has_download_capability(app) {
+                return Err(SandboxProfileError::MissingDownloadCapability);
+            }
+            if !broker_policy.has_download_path_grants(app) {
+                return Err(SandboxProfileError::MissingDownloadPathGrant);
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), SandboxProfileError> {
         if self.version != SANDBOX_POLICY_VERSION {
             return Err(SandboxProfileError::UnsupportedVersion);
@@ -156,6 +181,46 @@ mod tests {
             app_data_directory: "/var/lib/nexa/apps/example".into(),
             runtime_directory: "/usr/lib/nexa/runtime/wine".into(),
         }
+    }
+
+
+    #[test]
+    fn downloads_mount_requires_broker_capability_and_user_path_scope() {
+        let app = AppId::new("publisher.product").unwrap();
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app.clone());
+        let mut p = profile();
+        p.filesystem.push(FilesystemAccess::UserGrantedDownloads);
+        assert_eq!(
+            p.validate_for_application(&app, &policy),
+            Err(SandboxProfileError::MissingDownloadCapability)
+        );
+
+        policy.grant_capability(&app, crate::broker_policy::Capability::ReadDownloads);
+        assert_eq!(
+            p.validate_for_application(&app, &policy),
+            Err(SandboxProfileError::MissingDownloadPathGrant)
+        );
+
+        assert!(policy.grant_download_path(&app, "School"));
+        assert!(p.validate_for_application(&app, &policy).is_ok());
+    }
+
+    #[test]
+    fn downloads_mount_does_not_accept_grants_for_another_application() {
+        let app = AppId::new("publisher.product").unwrap();
+        let other = AppId::new("publisher.other").unwrap();
+        let mut policy = BrokerPolicy::default();
+        policy.register_application(app.clone());
+        policy.register_application(other.clone());
+        policy.grant_capability(&other, crate::broker_policy::Capability::ReadDownloads);
+        policy.grant_download_path(&other, "School");
+        let mut p = profile();
+        p.filesystem.push(FilesystemAccess::UserGrantedDownloads);
+        assert_eq!(
+            p.validate_for_application(&app, &policy),
+            Err(SandboxProfileError::MissingDownloadCapability)
+        );
     }
 
     #[test]
