@@ -10,7 +10,7 @@ use crate::{
     RuntimeArchitecture, RuntimeComponentKind, RuntimeManifest,
     RuntimeSelectionError, RuntimeSelectionRequest, SandboxProfile, SandboxProfileError,
     SecurityGates, RuntimeProfile, probe_current_linux_host, LinuxHostPreflight,
-    CgroupV2Plan, CgroupV2PlanError,
+    CgroupV2Plan, CgroupV2PlanError, RuntimeInvocationPlan, RuntimeInvocationError,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -71,6 +71,53 @@ impl fmt::Display for LaunchPreparationError {
     }
 }
 impl std::error::Error for LaunchPreparationError {}
+
+/// A complete non-executing preparation result paired with a shell-free
+/// invocation description. Neither value proves that runtime files are
+/// authentic, paths are safely opened, or a sandbox has been enforced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchPreparationBundle {
+    pub assessment: LaunchAssessment,
+    pub invocation: RuntimeInvocationPlan,
+}
+
+#[derive(Debug)]
+pub enum LaunchBundleError {
+    Preparation(LaunchPreparationError),
+    InvalidInvocation(RuntimeInvocationError),
+}
+
+impl fmt::Display for LaunchBundleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Preparation(error) => write!(f, "launch preparation failed: {error}"),
+            Self::InvalidInvocation(error) => write!(f, "runtime invocation rejected: {error}"),
+        }
+    }
+}
+impl std::error::Error for LaunchBundleError {}
+
+/// Compose the complete non-executing assessment with a bounded invocation
+/// plan. Arguments remain separate values and are never converted to a shell
+/// command. The returned bundle is still not launch authorization.
+pub fn prepare_launch_assessment_with_invocation(
+    request: &LaunchPreparationRequest<'_>,
+    runtime_entrypoint: &str,
+    working_directory: &str,
+    executable: &str,
+    runtime_arguments: &[String],
+) -> Result<LaunchPreparationBundle, LaunchBundleError> {
+    let assessment = prepare_launch_assessment(request)
+        .map_err(LaunchBundleError::Preparation)?;
+    let invocation = RuntimeInvocationPlan::new(
+        runtime_entrypoint,
+        working_directory,
+        executable,
+        runtime_arguments,
+    ).map_err(LaunchBundleError::InvalidInvocation)?;
+
+    Ok(LaunchPreparationBundle { assessment, invocation })
+}
 
 /// Produces a complete, non-executing preparation assessment.
 /// A successful result is not permission to launch.

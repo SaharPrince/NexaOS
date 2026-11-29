@@ -56,7 +56,11 @@ pub use broker_policy::{
     NetworkEndpoint, PolicyInputError,
 };
 pub use launch_environment::{build_launch_environment, LaunchEnvironmentError, LaunchEnvironmentInput, MAX_ENVIRONMENT_BYTES};
-pub use launch_coordinator::{prepare_launch_assessment, LaunchAssessment, LaunchPreparationError, LaunchPreparationRequest, SelectedRuntimeComponent};
+pub use launch_coordinator::{
+    prepare_launch_assessment, prepare_launch_assessment_with_invocation, LaunchAssessment,
+    LaunchBundleError, LaunchPreparationBundle, LaunchPreparationError,
+    LaunchPreparationRequest, SelectedRuntimeComponent,
+};
 pub use catalogue::{
     parse_catalogue_json, AppCompatibilityRecord, CatalogueError, CompatibilityCatalogue,
     CompatibilityStatus, ExecutionMode, RuntimeArchitecture, TestDimension, TestOutcome,
