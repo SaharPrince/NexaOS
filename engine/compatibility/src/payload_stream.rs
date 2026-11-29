@@ -1,10 +1,11 @@
 //! Bounded streaming payload staging and digest-verification boundary.
 //!
-//! This module does not implement SHA-256 or authenticate the expected digest.
-//! The caller must obtain the ReleasePackage from a release manifest that was
-//! itself authorized as a TUF target, and must supply a reviewed SHA-256
-//! accumulator. Bytes are written only to a private staging sink. On ANY error,
-//! the caller must discard that staging object; it must never be promoted.
+//! This module computes SHA-256 and bounds streamed payload staging. It does
+//! not authenticate release metadata or install packages. The caller must
+//! obtain ReleasePackage from a TUF-authorized target. The low-level API writes
+//! to a caller-owned private sink; the transactional API additionally requires
+//! the sink to discard partial data on every failure and commit only after the
+//! digest and exact length have been verified.
 
 use crate::release_manifest::ReleasePackage;
 use sha2::{Digest, Sha256};
@@ -14,10 +15,8 @@ use std::io::{self, Read, Write};
 /// Fixed upper bound on memory used for streaming payload transfer.
 pub const PAYLOAD_STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
-/// Adapter for a maintained SHA-256 implementation.
-///
-/// Production callers must implement this with a reviewed cryptographic crate.
-/// This trait is an integration seam, not a cryptographic implementation.
+/// Adapter for a SHA-256 implementation. Production code should use
+/// Sha256DigestAccumulator rather than supplying an unreviewed implementation.
 pub trait Sha256Accumulator {
     /// Add the exact bytes successfully read from the source stream.
     fn update(&mut self, bytes: &[u8]);
@@ -75,6 +74,10 @@ pub enum PayloadStreamError {
     TrailingBytes { expected: u64 },
     DigestMismatch,
     Io(io::Error),
+    StagingDiscardFailed {
+        operation: Box<PayloadStreamError>,
+        discard: io::Error,
+    },
 }
 
 impl fmt::Display for PayloadStreamError {
@@ -105,6 +108,10 @@ impl fmt::Display for PayloadStreamError {
                 "streamed payload SHA-256 does not match the authenticated release digest"
             ),
             Self::Io(error) => write!(formatter, "payload staging I/O failed: {error}"),
+            Self::StagingDiscardFailed { operation, discard } => write!(
+                formatter,
+                "payload staging failed ({operation}) and the staging sink could not be discarded ({discard})"
+            ),
         }
     }
 }
@@ -113,6 +120,7 @@ impl std::error::Error for PayloadStreamError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
+            Self::StagingDiscardFailed { discard, .. } => Some(discard),
             _ => None,
         }
     }
@@ -126,6 +134,9 @@ impl From<io::Error> for PayloadStreamError {
 
 /// Stream exactly the package's declared number of bytes into a private staging
 /// sink, calculate SHA-256 incrementally, and flush only after the digest matches.
+///
+/// This low-level API cannot discard a partially written sink. Callers that need
+/// failure cleanup should prefer stream_verify_and_stage_transactional_sha256.
 ///
 /// The package metadata MUST already have been authenticated through the
 /// TUF-authorized release-manifest target. max_payload_bytes MUST come from
@@ -200,6 +211,55 @@ where
     Ok(observed)
 }
 
+/// A staging sink that can atomically publish verified bytes or discard them.
+///
+/// Implementations must keep staged bytes private until commit succeeds. commit
+/// must publish atomically; discard must remove all staged bytes and leave no
+/// application-visible payload. A filesystem implementation should use a
+/// private same-filesystem temporary object and descriptor-relative operations.
+pub trait TransactionalPayloadSink: Write {
+    /// Atomically publish the staged payload after verification succeeds.
+    fn commit(&mut self) -> io::Result<()>;
+
+    /// Remove all staged bytes. Must be safe to call after any partial write.
+    fn discard(&mut self) -> io::Result<()>;
+}
+
+/// Verify a payload using the built-in SHA-256 implementation and enforce
+/// commit-or-discard semantics for a transactional staging sink.
+pub fn stream_verify_and_stage_transactional_sha256<R, S>(
+    source: &mut R,
+    staging: &mut S,
+    package: &ReleasePackage,
+    max_payload_bytes: u64,
+) -> Result<u64, PayloadStreamError>
+where
+    R: Read,
+    S: TransactionalPayloadSink,
+{
+    let result = stream_verify_and_stage_sha256(source, staging, package, max_payload_bytes);
+    match result {
+        Ok(bytes) => match staging.commit() {
+            Ok(()) => Ok(bytes),
+            Err(error) => discard_after_failure(staging, PayloadStreamError::Io(error)),
+        },
+        Err(error) => discard_after_failure(staging, error),
+    }
+}
+
+fn discard_after_failure<S: TransactionalPayloadSink>(
+    staging: &mut S,
+    operation: PayloadStreamError,
+) -> Result<u64, PayloadStreamError> {
+    match staging.discard() {
+        Ok(()) => Err(operation),
+        Err(discard) => Err(PayloadStreamError::StagingDiscardFailed {
+            operation: Box::new(operation),
+            discard,
+        }),
+    }
+}
+
 fn read_retry<R: Read>(source: &mut R, buffer: &mut [u8]) -> io::Result<usize> {
     loop {
         match source.read(buffer) {
@@ -269,6 +329,148 @@ mod tests {
         let mut accumulator = TestAccumulator::default();
         accumulator.update(bytes);
         encode_lower_hex(&accumulator.finalize())
+    }
+
+    #[derive(Default)]
+    struct TransactionalMemorySink {
+        bytes: Vec<u8>,
+        committed: bool,
+        discarded: bool,
+        fail_commit: bool,
+        fail_discard: bool,
+    }
+
+    impl Write for TransactionalMemorySink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TransactionalPayloadSink for TransactionalMemorySink {
+        fn commit(&mut self) -> io::Result<()> {
+            if self.fail_commit {
+                return Err(io::Error::other("simulated commit failure"));
+            }
+            self.committed = true;
+            Ok(())
+        }
+
+        fn discard(&mut self) -> io::Result<()> {
+            if self.fail_discard {
+                return Err(io::Error::other("simulated discard failure"));
+            }
+            self.bytes.clear();
+            self.discarded = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn transactional_sink_commits_only_after_real_digest_verification() {
+        let bytes = b"transactional release payload";
+        let package = package(
+            bytes.len() as u64,
+            "".to_string(),
+        );
+        let mut package = package;
+        package.sha256 = {
+            let mut hasher = Sha256DigestAccumulator::new();
+            hasher.update(bytes);
+            encode_lower_hex(&hasher.finalize())
+        };
+        let mut source = Cursor::new(bytes);
+        let mut staging = TransactionalMemorySink::default();
+
+        assert_eq!(
+            stream_verify_and_stage_transactional_sha256(
+                &mut source,
+                &mut staging,
+                &package,
+                1024,
+            )
+            .unwrap(),
+            bytes.len() as u64
+        );
+        assert!(staging.committed);
+        assert!(!staging.discarded);
+        assert_eq!(staging.bytes, bytes);
+    }
+
+    #[test]
+    fn transactional_sink_discards_bytes_after_digest_mismatch() {
+        let bytes = b"untrusted payload";
+        let package = package(bytes.len() as u64, "00".repeat(32));
+        let mut source = Cursor::new(bytes);
+        let mut staging = TransactionalMemorySink::default();
+
+        assert!(matches!(
+            stream_verify_and_stage_transactional_sha256(
+                &mut source,
+                &mut staging,
+                &package,
+                1024,
+            ),
+            Err(PayloadStreamError::DigestMismatch)
+        ));
+        assert!(staging.discarded);
+        assert!(!staging.committed);
+        assert!(staging.bytes.is_empty());
+    }
+
+    #[test]
+    fn transactional_sink_discards_bytes_after_commit_failure() {
+        let bytes = b"verified but unpublishable";
+        let mut hasher = Sha256DigestAccumulator::new();
+        hasher.update(bytes);
+        let package = package(bytes.len() as u64, encode_lower_hex(&hasher.finalize()));
+        let mut source = Cursor::new(bytes);
+        let mut staging = TransactionalMemorySink {
+            fail_commit: true,
+            ..TransactionalMemorySink::default()
+        };
+
+        assert!(matches!(
+            stream_verify_and_stage_transactional_sha256(
+                &mut source,
+                &mut staging,
+                &package,
+                1024,
+            ),
+            Err(PayloadStreamError::Io(_))
+        ));
+        assert!(staging.discarded);
+        assert!(!staging.committed);
+        assert!(staging.bytes.is_empty());
+    }
+
+    #[test]
+    fn reports_when_failed_staging_cannot_be_discarded() {
+        let bytes = b"mismatch";
+        let package = package(bytes.len() as u64, "00".repeat(32));
+        let mut source = Cursor::new(bytes);
+        let mut staging = TransactionalMemorySink {
+            fail_discard: true,
+            ..TransactionalMemorySink::default()
+        };
+
+        assert!(matches!(
+            stream_verify_and_stage_transactional_sha256(
+                &mut source,
+                &mut staging,
+                &package,
+                1024,
+            ),
+            Err(PayloadStreamError::StagingDiscardFailed {
+                operation,
+                ..
+            }) if matches!(*operation, PayloadStreamError::DigestMismatch)
+        ));
+        assert!(!staging.committed);
     }
 
     #[test]
