@@ -11,6 +11,7 @@ use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrokerSessionError {
+    PeerRevoked,
     ApplicationIdentityMismatch,
     ReplayedOrOutOfOrderRequest { previous: u64, received: u64 },
 }
@@ -18,6 +19,7 @@ pub enum BrokerSessionError {
 impl fmt::Display for BrokerSessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::PeerRevoked => f.write_str("broker peer session has been revoked"),
             Self::ApplicationIdentityMismatch => f.write_str("broker request application identity does not match the authenticated peer binding"),
             Self::ReplayedOrOutOfOrderRequest { previous, received } => write!(f, "broker request ID {received} is not greater than the last accepted ID {previous}"),
         }
@@ -34,6 +36,7 @@ pub struct BrokerSession {
     bound_app: AppId,
     peer_binding: BrokerPeerBinding,
     last_request_id: u64,
+    revoked: bool,
 }
 
 impl BrokerSession {
@@ -68,6 +71,7 @@ impl BrokerSession {
             bound_app: binding.app_id().clone(),
             peer_binding: binding,
             last_request_id: 0,
+            revoked: false,
         })
     }
 
@@ -85,6 +89,19 @@ impl BrokerSession {
 
     pub fn last_request_id(&self) -> u64 {
         self.last_request_id
+    }
+
+    /// Mark this session unusable after the trusted transport/supervisor
+    /// observes peer exit, disconnect, or loss of its stable process handle.
+    ///
+    /// This is a local state transition only. The platform adapter is
+    /// responsible for observing peer liveness and invoking revocation.
+    pub fn revoke(&mut self) {
+        self.revoked = true;
+    }
+
+    pub fn is_revoked(&self) -> bool {
+        self.revoked
     }
 
     /// Sequence and authorize one parsed request. The request ID is
@@ -126,6 +143,9 @@ impl BrokerSession {
     /// authorization decision denies the operation. This prevents replay of a
     /// denied request with altered surrounding transport state.
     pub fn accept(&mut self, request: &BrokerRequest) -> Result<(), BrokerSessionError> {
+        if self.revoked {
+            return Err(BrokerSessionError::PeerRevoked);
+        }
         if request.app_id != self.bound_app {
             return Err(BrokerSessionError::ApplicationIdentityMismatch);
         }
@@ -263,6 +283,42 @@ mod tests {
         ).unwrap();
         let mut session = BrokerSession::new(AppId::new("vendor.editor").unwrap());
         assert_eq!(session.accept(&parsed), Ok(()));
+    }
+
+
+    #[test]
+    fn revoked_session_rejects_requests_without_advancing_sequence() {
+        let mut session = BrokerSession::new(AppId::new("vendor.editor").unwrap());
+        session.accept(&request(3, "vendor.editor")).unwrap();
+        session.revoke();
+
+        assert!(session.is_revoked());
+        assert_eq!(session.last_request_id(), 3);
+        assert_eq!(
+            session.accept(&request(4, "vendor.editor")),
+            Err(BrokerSessionError::PeerRevoked)
+        );
+        assert_eq!(session.last_request_id(), 3);
+    }
+
+    #[test]
+    fn revoked_session_cannot_authorize_or_write_a_decision_record() {
+        let app = AppId::new("vendor.editor").unwrap();
+        let mut session = BrokerSession::new(app.clone());
+        let policy = BrokerPolicy::default();
+        let mut log = crate::BrokerDecisionLog::new(4).unwrap();
+        session.revoke();
+
+        assert_eq!(
+            session.authorize_next(&request(1, "vendor.editor"), &policy),
+            Err(BrokerSessionError::PeerRevoked)
+        );
+        assert!(matches!(
+            session.authorize_next_recorded(&request(1, "vendor.editor"), &policy, &mut log),
+            Err(crate::BrokerRecordedAuthorizationError::Session(BrokerSessionError::PeerRevoked))
+        ));
+        assert!(log.records().is_empty());
+        assert_eq!(session.last_request_id(), 0);
     }
 
     #[test]
