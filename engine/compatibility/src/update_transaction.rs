@@ -77,11 +77,10 @@ impl UpdateTransaction {
         previous_slot_id: String,
         candidate_slot_id: String,
     ) -> Result<Self, UpdateTransitionError> {
-        if release_sequence == 0 || security_epoch == 0
-            || !valid_slot_id(&previous_slot_id)
-            || !valid_slot_id(&candidate_slot_id)
-            || previous_slot_id == candidate_slot_id
-        {
+        if !valid_slot_id(&previous_slot_id) || !valid_slot_id(&candidate_slot_id) {
+            return Err(UpdateTransitionError::InvalidSlotIdentity);
+        }
+        if release_sequence == 0 || security_epoch == 0 || previous_slot_id == candidate_slot_id {
             return Err(UpdateTransitionError::InvalidTransition {
                 phase: UpdatePhase::Created,
                 event: UpdateEvent::AuthenticateMetadata,
