@@ -179,7 +179,11 @@ fn apply_and_verify<B: CgroupV2Backend>(
         let actual = backend
             .read_control(identity, setting.control.filename())
             .map_err(CgroupSetupError::Backend)?;
-        if actual.trim() != setting.value {
+        // cgroup v2 control files expose one line terminated by a single
+        // newline. Accept that kernel framing, but do not use trim(): accepting
+        // arbitrary surrounding whitespace can hide malformed backend reads.
+        let observed = actual.strip_suffix('\n').unwrap_or(&actual);
+        if observed != setting.value || observed.contains(['\n', '\r']) {
             return Err(CgroupSetupError::ReadbackMismatch {
                 control: setting.control.filename(),
                 expected: setting.value.clone(),
@@ -254,7 +258,7 @@ mod tests {
             if self.mismatch && filename == "memory.max" {
                 return Ok("1".into());
             }
-            Ok(value)
+            Ok(format!("{value}\n"))
         }
         fn attach_process_if_held(
             &mut self,
@@ -348,6 +352,43 @@ mod tests {
         assert!(matches!(result, Err(CgroupSetupError::ReadbackMismatch { .. })));
         assert!(backend.removed);
         assert!(!backend.attached);
+    }
+
+    #[test]
+    fn rejects_noncanonical_control_readback_whitespace() {
+        struct WhitespaceBackend(FakeBackend, String);
+        impl CgroupV2Backend for WhitespaceBackend {
+            fn available_controllers(&mut self) -> Result<Vec<String>, String> {
+                self.0.available_controllers()
+            }
+            fn create_group(&mut self, id: &CgroupIdentity) -> Result<(), String> {
+                self.0.create_group(id)
+            }
+            fn write_control(&mut self, id: &CgroupIdentity, setting: &CgroupV2Setting) -> Result<(), String> {
+                self.0.write_control(id, setting)
+            }
+            fn read_control(&mut self, id: &CgroupIdentity, filename: &'static str) -> Result<String, String> {
+                if filename == "memory.max" { return Ok(self.1.clone()); }
+                self.0.read_control(id, filename)
+            }
+            fn attach_process_if_held(&mut self, id: &CgroupIdentity, pid: u32) -> Result<(), AttachProcessError> {
+                self.0.attach_process_if_held(id, pid)
+            }
+            fn remove_empty_group(&mut self, id: &CgroupIdentity) -> Result<(), String> {
+                self.0.remove_empty_group(id)
+            }
+        }
+
+        for malformed in ["536870912  \n", " 536870912\n", "536870912\n\n", "536870912\r\n"] {
+            let mut backend = WhitespaceBackend(backend(), malformed.into());
+            let result = prepare_cgroup(
+                &mut backend,
+                CgroupIdentity::new("nexa-app-123").unwrap(),
+                &plan(),
+            );
+            assert!(matches!(result, Err(CgroupSetupError::ReadbackMismatch { .. })));
+            assert!(backend.0.removed);
+        }
     }
 
     #[test]
