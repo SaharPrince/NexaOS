@@ -172,6 +172,69 @@ impl ReleaseManifest {
         }
         Ok(())
     }
+
+    /// Return a deterministic dependency-first installation order.
+    ///
+    /// This only plans package ordering. It does not authenticate metadata,
+    /// verify payload bytes, install files, or authorize execution.
+    pub fn installation_order(&self) -> Result<Vec<&ReleasePackage>, ReleaseManifestError> {
+        self.validate()?;
+
+        let packages = self
+            .packages
+            .iter()
+            .map(|package| (package.id.as_str(), package))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut remaining_dependencies = self
+            .packages
+            .iter()
+            .map(|package| (package.id.as_str(), package.dependencies.len()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut dependents = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+
+        for package in &self.packages {
+            for dependency in &package.dependencies {
+                dependents
+                    .entry(dependency.as_str())
+                    .or_default()
+                    .push(package.id.as_str());
+            }
+        }
+        for children in dependents.values_mut() {
+            children.sort_unstable();
+        }
+
+        // A sorted ready set makes the result independent of manifest order.
+        let mut ready = remaining_dependencies
+            .iter()
+            .filter_map(|(id, count)| (*count == 0).then_some(*id))
+            .collect::<BTreeSet<_>>();
+        let mut ordered = Vec::with_capacity(self.packages.len());
+
+        while let Some(id) = ready.pop_first() {
+            let Some(package) = packages.get(id) else {
+                return Err(ReleaseManifestError::InvalidPackage(id.to_owned()));
+            };
+            ordered.push(*package);
+
+            if let Some(children) = dependents.get(id) {
+                for child in children {
+                    let Some(count) = remaining_dependencies.get_mut(child) else {
+                        return Err(ReleaseManifestError::InvalidPackage((*child).to_owned()));
+                    };
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        ready.insert(child);
+                    }
+                }
+            }
+        }
+
+        if ordered.len() != self.packages.len() {
+            return Err(ReleaseManifestError::DependencyCycle);
+        }
+        Ok(ordered)
+    }
 }
 
 fn has_cycle<'a>(
@@ -261,6 +324,28 @@ mod tests {
         let mut value = manifest();
         value.packages[0].dependencies = vec!["nce-runtime".into()];
         assert_eq!(value.validate(), Err(ReleaseManifestError::DependencyCycle));
+    }
+
+    #[test]
+    fn installation_order_places_dependencies_first_and_ignores_manifest_order() {
+        let mut value = manifest();
+        value.packages.reverse();
+
+        let ordered = value.installation_order().unwrap();
+        let ids = ordered.iter().map(|package| package.id.as_str()).collect::<Vec<_>>();
+
+        assert_eq!(ids, vec!["base-system", "nce-runtime"]);
+    }
+
+    #[test]
+    fn installation_order_rejects_cycles_even_after_validation_changes() {
+        let mut value = manifest();
+        value.packages[0].dependencies = vec!["nce-runtime".into()];
+
+        assert_eq!(
+            value.installation_order(),
+            Err(ReleaseManifestError::DependencyCycle)
+        );
     }
 
     #[test]
