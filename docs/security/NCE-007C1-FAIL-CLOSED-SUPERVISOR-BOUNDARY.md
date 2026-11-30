@@ -27,3 +27,35 @@ The profile is still a plan, not a runnable launcher or enforcement receipt. The
 ## Explicit limitations
 
 This is not a completed security boundary. It does not execute Bubblewrap, spawn Wine, launch a Windows executable, install Landlock or seccomp, apply cgroup limits, or supervise process trees. The current Linux launch backend remains unavailable; all launches stay blocked. The desktop remains preview-only. No unsandboxed fallback is allowed.
+
+
+## Reuse-first component review — 2026-11-30
+
+NexaOS will prefer maintained upstream components over implementing low-level isolation mechanisms itself. The following options were reviewed before selecting the next integration work:
+
+| Concern | Reuse candidate | Decision |
+| --- | --- | --- |
+| Namespaces and filesystem view | [Bubblewrap](https://github.com/containers/bubblewrap) | Keep as the namespace/mount construction layer. Its own security policy documentation makes clear that the caller remains responsible for the actual policy. |
+| Complete desktop sandbox architecture | [Flatpak sandbox model](https://github.com/flatpak/flatpak/wiki/Sandbox) | Use as a reference for combining Bubblewrap, seccomp, transient systemd scopes, PID-namespace reaping, and filtered desktop IPC. Do not assume Flatpak's generic syscall policy is automatically compatible with Wine. |
+| Wine + Bubblewrap wrapper | [Sandwine](https://github.com/hartwork/sandwine) | Evaluated, not selected as the security backend. Its documented limitations include no seccomp filtering, no CPU/memory/disk resource limits, no known external security audit, and an explicit warning that it is not intended for known-malicious software. It is GPL-3.0-or-later, so no code is copied into this MIT-licensed workspace. |
+| Filesystem restrictions | [Rust Landlock](https://github.com/landlock-lsm/rust-landlock) | Preferred maintained Rust API instead of writing Landlock syscalls and ABI handling from scratch. Kernel support and the exact policy still need runtime verification. |
+| Syscall filtering | [libseccomp](https://github.com/seccomp/libseccomp) and its Rust bindings | Prefer the established libseccomp filter compiler/API and Bubblewrap's seccomp-FD support. The Wine syscall profile must be reviewed and compatibility-tested; no permissive fallback. |
+| CPU, memory, process and I/O limits | [systemd resource control](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control) | Prefer systemd-managed cgroup controls (including MemoryHigh/MemoryMax, CPUQuota, TasksMax and I/O limits) over a custom cgroup manager. Fail closed when required controllers or a trusted user manager are unavailable. |
+| Process-tree lifecycle | Bubblewrap PID namespace plus a systemd transient scope | Prefer existing PID-namespace reaping and systemd cgroup lifecycle management over a new process-tree manager. The combined behavior still requires integration tests. |
+
+### Implementation boundary
+
+- Do not copy or vendor Sandwine code. Its limitations do not meet NexaOS's required security baseline.
+- Do not write a custom seccomp BPF compiler, Landlock syscall wrapper, or cgroup controller.
+- Custom Rust should be limited to NexaOS-specific policy, safe descriptor handoff, composing the upstream tools, and verifying the resulting runtime state.
+- The Flatpak model is a reference architecture, not proof that its default syscall policy works for Wine or Windows games.
+- GUI, audio, GPU, controller, and Wayland integration must use narrowly scoped portals or mediated interfaces. Broad host desktop sockets and credentials remain prohibited.
+- All integrations remain non-executable until verified in disposable Linux VMs using benign purpose-built fixtures. Missing kernel features, systemd controllers, Bubblewrap options, or policy checks must block launch rather than silently weaken isolation.
+
+### Upstream references
+
+- [Bubblewrap security model](https://github.com/containers/bubblewrap/blob/main/SECURITY.md)
+- [Flatpak sandbox architecture](https://github.com/flatpak/flatpak/wiki/Sandbox)
+- [Rust Landlock crate documentation](https://docs.rs/landlock/latest/landlock/)
+- [libseccomp documentation](https://docs.rs/libseccomp/latest/libseccomp/)
+- [systemd resource-control documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control)
