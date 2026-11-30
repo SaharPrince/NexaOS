@@ -875,6 +875,127 @@ mod tests {
         LaunchSpec::new("demo-app", PathBuf::from("/opt/nexa/apps/demo.exe")).unwrap()
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn descriptor_inheritance_child_probe() {
+        let Ok(allowed) = std::env::var("NEXA_TEST_HANDOFF_ALLOWED_FDS") else {
+            return;
+        };
+        let denied: i32 = std::env::var("NEXA_TEST_HANDOFF_DENIED_FD")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let allowed: Vec<i32> = allowed
+            .split(',')
+            .map(|value| value.parse().unwrap())
+            .collect();
+        assert_eq!(allowed.len(), 4);
+        for fd in &allowed {
+            assert!(
+                unsafe { libc::fcntl(*fd, libc::F_GETFD) } >= 0,
+                "whitelisted descriptor {fd} did not survive exec"
+            );
+        }
+        let mut contents = String::new();
+        std::fs::File::open(format!("/proc/self/fd/{}", allowed[0]))
+            .unwrap()
+            .read_to_string(&mut contents)
+            .unwrap();
+        assert_eq!(contents, "approved descriptor");
+        assert_eq!(unsafe { libc::fcntl(denied, libc::F_GETFD) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EBADF),
+            "unapproved descriptor must be closed during exec"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn descriptor_handoff_keeps_only_the_four_pinned_sources() {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::process::Command;
+
+        let root = std::env::temp_dir().join(format!(
+            "nexa-fd-handoff-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let approved_path = root.join("approved.txt");
+        let mut approved_source = std::fs::File::create(&approved_path).unwrap();
+        approved_source.write_all(b"approved descriptor").unwrap();
+        approved_source.sync_all().unwrap();
+        let mut other_sources = Vec::new();
+        for index in 0..3 {
+            let path = root.join(format!("approved-{index}.txt"));
+            other_sources.push(std::fs::File::create(path).unwrap());
+        }
+        let denied_path = root.join("not-approved.txt");
+        let denied_source = std::fs::File::create(denied_path).unwrap();
+
+        let mut pinned = Vec::new();
+        for (index, source_fd) in [
+            approved_source.as_raw_fd(),
+            other_sources[0].as_raw_fd(),
+            other_sources[1].as_raw_fd(),
+            other_sources[2].as_raw_fd(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let fd = unsafe {
+                libc::fcntl(
+                    source_fd,
+                    libc::F_DUPFD_CLOEXEC,
+                    10_000 + index as libc::c_int,
+                )
+            };
+            assert!(fd >= 0, "could not duplicate approved descriptor");
+            pinned.push(unsafe { std::fs::File::from_raw_fd(fd) });
+        }
+        let denied_fd = unsafe {
+            libc::fcntl(
+                denied_source.as_raw_fd(),
+                libc::F_DUPFD_CLOEXEC,
+                10_010,
+            )
+        };
+        assert!(denied_fd >= 0, "could not duplicate unapproved descriptor");
+        let denied = unsafe { std::fs::File::from_raw_fd(denied_fd) };
+
+        let allowed_fds = pinned
+            .iter()
+            .map(|file| file.as_raw_fd().to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let denied_fd = denied.as_raw_fd();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "tests::descriptor_inheritance_child_probe",
+                "--nocapture",
+            ])
+            .env("NEXA_TEST_HANDOFF_ALLOWED_FDS", allowed_fds)
+            .env("NEXA_TEST_HANDOFF_DENIED_FD", denied_fd.to_string());
+        install_descriptor_handoff(
+            &mut command,
+            [
+                pinned[0].as_raw_fd(),
+                pinned[1].as_raw_fd(),
+                pinned[2].as_raw_fd(),
+                pinned[3].as_raw_fd(),
+            ],
+        )
+        .unwrap();
+
+        let status = command.status().unwrap();
+        assert!(status.success(), "descriptor-handoff child failed: {status}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn bubblewrap_plan_uses_mandatory_isolation_and_no_shell() {
