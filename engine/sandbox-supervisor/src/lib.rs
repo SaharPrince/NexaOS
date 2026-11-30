@@ -29,9 +29,10 @@ impl LaunchSpec {
         if !executable.as_os_str().to_string_lossy().starts_with("/") {
             return Err(GateError::ExecutablePathMustBeAbsolute);
         }
-        if executable.components().any(|component| {
-            matches!(component, std::path::Component::ParentDir)
-        }) {
+        if executable
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
             return Err(GateError::ExecutablePathContainsTraversal);
         }
         if !executable
