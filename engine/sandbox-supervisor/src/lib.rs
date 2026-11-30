@@ -29,6 +29,11 @@ impl LaunchSpec {
         if !executable.as_os_str().to_string_lossy().starts_with("/") {
             return Err(GateError::ExecutablePathMustBeAbsolute);
         }
+        if executable.components().any(|component| {
+            matches!(component, std::path::Component::ParentDir)
+        }) {
+            return Err(GateError::ExecutablePathContainsTraversal);
+        }
         if !executable
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case(std::ffi::OsStr::new("exe")))
@@ -89,6 +94,7 @@ pub enum GateError {
     InvalidApplicationId,
     ExecutablePathMustBeAbsolute,
     UnsupportedExecutableType,
+    ExecutablePathContainsTraversal,
     BackendUnavailable,
     EnforcementIncomplete,
 }
@@ -186,6 +192,11 @@ mod tests {
             LaunchSpec::new("demo", PathBuf::from("/tmp/program.sh")).unwrap_err(),
             GateError::UnsupportedExecutableType
         );
+        assert_eq!(
+            LaunchSpec::new("demo", PathBuf::from("/tmp/../outside.exe")).unwrap_err(),
+            GateError::ExecutablePathContainsTraversal
+        );
+        assert!(LaunchSpec::new("demo", PathBuf::from("/tmp/APP.EXE")).is_ok());
     }
 
     #[test]
