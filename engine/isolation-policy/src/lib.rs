@@ -6,7 +6,7 @@
 //! A future Linux backend must consume this plan only after its kernel/API
 //! requirements and adversarial integration tests have been reviewed.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 const MAX_APP_ID_LEN: usize = 64;
 const MAX_RUNTIME_ROOTS: usize = 16;
@@ -209,27 +209,39 @@ impl IsolationProfile {
     }
 }
 
+// NexaOS is a Linux target. Validate the serialized POSIX path syntax
+// independently of the host running workspace tests (including Windows CI).
 fn validate_host_path(path: &Path) -> Result<(), PolicyError> {
-    if !path.is_absolute() {
+    let value = path.to_string_lossy();
+    if !value.starts_with('/') {
         return Err(PolicyError::RelativeHostPath);
     }
-    if path
-        .components()
-        .any(|component| !matches!(component, Component::RootDir | Component::Normal(_)))
+    if value.contains('\\0') {
+        return Err(PolicyError::NonNormalizedHostPath);
+    }
+    if value == "/" {
+        return Err(PolicyError::HostRootNotAllowed);
+    }
+    if value
+        .split('/')
+        .skip(1)
+        .any(|component| component.is_empty() || component == "." || component == "..")
     {
         return Err(PolicyError::NonNormalizedHostPath);
-    }
-    if path.to_string_lossy().contains('\0') {
-        return Err(PolicyError::NonNormalizedHostPath);
-    }
-    if path == Path::new("/") {
-        return Err(PolicyError::HostRootNotAllowed);
     }
     Ok(())
 }
 
 fn paths_overlap(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
+    let left = left.to_string_lossy();
+    let right = right.to_string_lossy();
+    left == right
+        || left
+            .strip_prefix(right.as_ref())
+            .is_some_and(|suffix| suffix.starts_with('/'))
+        || right
+            .strip_prefix(left.as_ref())
+            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
