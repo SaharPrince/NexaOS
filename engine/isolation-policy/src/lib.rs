@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(
             UserFileGrant::new(
                 GrantId::parse("nul-path").unwrap(),
-                PathBuf::from("/home/user/bad\\0path"),
+                PathBuf::from("/home/user/bad\0path"),
                 AccessMode::ReadOnly
             )
             .unwrap_err(),
