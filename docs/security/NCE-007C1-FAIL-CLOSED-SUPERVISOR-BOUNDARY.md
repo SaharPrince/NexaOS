@@ -84,3 +84,10 @@ These tests exercise the existing canonical-path containment checks. They do **n
 The live-session smoke test now checks the installed Bubblewrap help output for both `--ro-bind-fd` (descriptor-based executable binding) and `--seccomp` (seccomp filter descriptor support), rather than treating a successful `bwrap --version` as proof that the required options exist. The guest report and host-side validator both require this capability evidence.
 
 This is an option-presence check only. It does not prove that a seccomp policy is loaded, that the filter is correct, or that an actual isolated launch is safe.
+
+
+### Writable-path hardening
+
+The planner now rejects group- or world-writable runtime, app-store, and state-root directories, and rejects group- or world-writable Bubblewrap, Wine, and selected executable files. Per-app writable state remains restricted to owner-only permissions. Regression tests cover writable app-store and runtime roots.
+
+This is a permission-mode check, not a complete trust/ownership proof. The installer must still establish trusted ownership, immutable or verified runtime contents, and safe update semantics before the planner can be used by a launcher.
