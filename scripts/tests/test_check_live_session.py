@@ -28,6 +28,14 @@ class SessionReportValidationTests(unittest.TestCase):
             validate_report(report),
         )
 
+    def test_rejects_missing_bubblewrap_runtime_check(self):
+        report = self.passing_report()
+        del report["checks"]["bubblewrap_binary"]
+        self.assertIn(
+            "required check failed: bubblewrap_binary",
+            validate_report(report),
+        )
+
     def test_rejects_unknown_schema(self):
         report = self.passing_report()
         report["schema_version"] = 2
