@@ -28,8 +28,8 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
 
     // These paths are part of the fixed Bubblewrap layout, not caller input.
     for path in [Path::new("/home/nexa"), Path::new("/tmp")] {
-        let metadata = std::fs::symlink_metadata(path)
-            .map_err(|_| GateError::LandlockEnforcementFailed)?;
+        let metadata =
+            std::fs::symlink_metadata(path).map_err(|_| GateError::LandlockEnforcementFailed)?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
             return Err(GateError::LandlockEnforcementFailed);
         }
