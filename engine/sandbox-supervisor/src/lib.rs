@@ -991,6 +991,14 @@ mod tests {
             status.success(),
             "descriptor-handoff child failed: {status}"
         );
+        // The whitelist is applied only in the forked child; the supervisor's
+        // own descriptors retain Rust's CLOEXEC default after spawning.
+        for file in &pinned {
+            let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFD) };
+            assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        }
+        let denied_flags = unsafe { libc::fcntl(denied.as_raw_fd(), libc::F_GETFD) };
+        assert!(denied_flags >= 0 && denied_flags & libc::FD_CLOEXEC != 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1192,6 +1200,18 @@ mod tests {
         let bwrap = layout.plan(&request).unwrap();
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
         let plan = SystemdScopePlan::from_bubblewrap(limits, bwrap);
+        let prepared = plan.prepare_command().unwrap();
+        assert_eq!(prepared.get_program(), "/usr/bin/systemd-run");
+        let prepared_args: Vec<String> = prepared
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        for fd in plan._bubblewrap.pinned_source_fds() {
+            assert!(
+                prepared_args.iter().any(|arg| arg == &fd.to_string()),
+                "systemd-run args must retain pinned descriptor {fd}"
+            );
+        }
         let args: Vec<String> = plan
             .args
             .iter()
