@@ -878,6 +878,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn descriptor_inheritance_child_probe() {
+        use std::io::Read;
+
         let Ok(allowed) = std::env::var("NEXA_TEST_HANDOFF_ALLOWED_FDS") else {
             return;
         };
@@ -913,6 +915,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn descriptor_handoff_keeps_only_the_four_pinned_sources() {
+        use std::io::Write;
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::process::Command;
 
