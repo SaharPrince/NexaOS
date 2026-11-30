@@ -35,8 +35,21 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
         }
     }
 
-    let abi = ABI::V1;
+    // ABI V5 is the minimum: it includes cross-directory reference,
+    // truncation, and device-ioctl rights in addition to basic file access.
+    // HardRequirement rejects kernels that cannot enforce every selected bit.
+    let abi = ABI::V5;
     let read_execute = AccessFs::from_read(abi) | AccessFs::Execute;
+    let private_write = AccessFs::WriteFile
+        | AccessFs::RemoveDir
+        | AccessFs::RemoveFile
+        | AccessFs::MakeDir
+        | AccessFs::MakeReg
+        | AccessFs::MakeSock
+        | AccessFs::MakeFifo
+        | AccessFs::MakeSym
+        | AccessFs::Refer
+        | AccessFs::Truncate;
     let status = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_all(abi))
@@ -51,12 +64,12 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
         .map_err(|_| GateError::LandlockEnforcementFailed)?
         .add_rule(PathBeneath::new(
             PathFd::new("/home/nexa").map_err(|_| GateError::LandlockEnforcementFailed)?,
-            AccessFs::from_all(abi),
+            private_write,
         ))
         .map_err(|_| GateError::LandlockEnforcementFailed)?
         .add_rule(PathBeneath::new(
             PathFd::new("/tmp").map_err(|_| GateError::LandlockEnforcementFailed)?,
-            AccessFs::from_all(abi),
+            private_write,
         ))
         .map_err(|_| GateError::LandlockEnforcementFailed)?
         .restrict_self()
