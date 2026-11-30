@@ -712,11 +712,8 @@ mod tests {
     fn rejects_module_names_that_alias_through_the_dll_suffix() {
         let mut alias = module();
         alias.name = "KERNEL32".into();
-        let error = ExportCatalogue::new(
-            vec![module(), alias],
-            ExportCatalogueLimits::default(),
-        )
-        .unwrap_err();
+        let error = ExportCatalogue::new(vec![module(), alias], ExportCatalogueLimits::default())
+            .unwrap_err();
         assert_eq!(
             error,
             ExportCatalogueError::DuplicateModuleName { index: 1 }
