@@ -344,6 +344,15 @@ mod tests {
             .unwrap_err(),
             PolicyError::HostRootNotAllowed
         );
+        assert_eq!(
+            UserFileGrant::new(
+                GrantId::parse("nul-path").unwrap(),
+                PathBuf::from("/home/user/bad\\0path"),
+                AccessMode::ReadOnly
+            )
+            .unwrap_err(),
+            PolicyError::NonNormalizedHostPath
+        );
     }
 
     #[test]
@@ -466,8 +475,9 @@ mod tests {
         );
         assert_eq!(result.unwrap_err(), PolicyError::TooManyUserGrants);
     }
+
     #[test]
-    fn too_many_roots_and_grants_are_rejected() {
+    fn too_many_runtime_roots_are_rejected() {
         let roots = (0..=MAX_RUNTIME_ROOTS)
             .map(|index| PathBuf::from(format!("/opt/nexa/runtime-{index}")))
             .collect();
