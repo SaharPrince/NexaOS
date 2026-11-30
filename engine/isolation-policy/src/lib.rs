@@ -212,7 +212,9 @@ impl IsolationProfile {
 // NexaOS is a Linux target. Validate the serialized POSIX path syntax
 // independently of the host running workspace tests (including Windows CI).
 fn validate_host_path(path: &Path) -> Result<(), PolicyError> {
-    let value = path.to_string_lossy();
+    let value = path
+        .to_str()
+        .ok_or(PolicyError::NonNormalizedHostPath)?;
     if !value.starts_with('/') {
         return Err(PolicyError::RelativeHostPath);
     }
@@ -233,14 +235,17 @@ fn validate_host_path(path: &Path) -> Result<(), PolicyError> {
 }
 
 fn paths_overlap(left: &Path, right: &Path) -> bool {
-    let left = left.to_string_lossy();
-    let right = right.to_string_lossy();
+    // Both paths have already passed UTF-8 validation. Treat any unexpected
+    // conversion failure as overlap so callers fail closed.
+    let (Some(left), Some(right)) = (left.to_str(), right.to_str()) else {
+        return true;
+    };
     left == right
         || left
-            .strip_prefix(right.as_ref())
+            .strip_prefix(right)
             .is_some_and(|suffix| suffix.starts_with('/'))
         || right
-            .strip_prefix(left.as_ref())
+            .strip_prefix(left)
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
@@ -440,6 +445,50 @@ mod tests {
             vec![],
         );
         assert_eq!(result.unwrap_err(), PolicyError::OverlappingHostPaths);
+    }
+
+    #[test]
+    fn sibling_paths_with_shared_prefix_are_not_treated_as_overlapping() {
+        let result = IsolationProfile::new(
+            app_id(),
+            PathBuf::from("/var/lib/nexa/apps/demo-app"),
+            PathBuf::from("/var/tmp/nexa/demo-app"),
+            vec![PathBuf::from("/usr/lib/nexa/runtime")],
+            vec![
+                UserFileGrant::new(
+                    GrantId::parse("docs").unwrap(),
+                    PathBuf::from("/home/user/Documents"),
+                    AccessMode::ReadOnly,
+                )
+                .unwrap(),
+                UserFileGrant::new(
+                    GrantId::parse("docs-old").unwrap(),
+                    PathBuf::from("/home/user/Documents-old"),
+                    AccessMode::ReadOnly,
+                )
+                .unwrap(),
+            ],
+        );
+        assert!(result.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_host_paths_are_rejected() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let path = PathBuf::from(std::ffi::OsString::from_vec(vec![
+            b'/', b't', b'm', b'p', b'/', 0xff,
+        ]));
+        assert_eq!(
+            UserFileGrant::new(
+                GrantId::parse("non-utf8").unwrap(),
+                path,
+                AccessMode::ReadOnly,
+            )
+            .unwrap_err(),
+            PolicyError::NonNormalizedHostPath
+        );
     }
 
     #[test]
