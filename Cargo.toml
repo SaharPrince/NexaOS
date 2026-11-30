@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["engine/pe-inspector", "engine/desktop-shell", "engine/isolation-policy"]
+members = ["engine/pe-inspector", "engine/desktop-shell", "engine/isolation-policy", "engine/sandbox-supervisor"]
 exclude = ["fuzz"]
 
 [workspace.package]
