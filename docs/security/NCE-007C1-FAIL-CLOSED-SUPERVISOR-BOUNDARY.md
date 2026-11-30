@@ -66,3 +66,14 @@ NexaOS will prefer maintained upstream components over implementing low-level is
 The current planner canonicalizes the executable path and then opens it by pathname. Retaining the resulting file descriptor prevents the file contents from being swapped after it is opened, but the canonicalize-then-open sequence is still vulnerable to a concurrent directory/symlink replacement before the open. The metadata comparison does not make that lookup atomic.
 
 Before any launcher is implemented, replace this with capability-based, directory-relative opening under the already-open managed app-store directory. Prefer a maintained API such as [cap-std](https://docs.rs/cap-std/latest/cap_std/fs/struct.Dir.html), which resolves paths relative to a directory capability and prevents traversal/symlink escapes, or [rustix openat2](https://docs.rs/rustix/latest/rustix/fs/fn.openat2.html) with strict resolution flags. Keep the returned file descriptor pinned and pass that descriptor to Bubblewrap. Add regression tests for symlink escapes and concurrent path replacement. If the required kernel/API guarantee is unavailable, reject the launch.
+
+
+### Filesystem escape regression coverage
+
+The supervisor planner now has explicit regression tests for three static escape attempts:
+
+- An application executable symlink resolving outside the managed applications directory.
+- A Wine binary symlink resolving outside the dedicated runtime root.
+- A per-application writable-state symlink resolving outside the managed state root.
+
+These tests exercise the existing canonical-path containment checks. They do **not** close the concurrent canonicalize-then-open race; capability-based directory-relative opening remains a separate mandatory gate before launch is enabled.
