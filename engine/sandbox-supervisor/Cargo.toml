@@ -1,0 +1,11 @@
+[package]
+name = "nexa-sandbox-supervisor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Fail-closed launch authorization boundary for the NexaOS sandbox supervisor"
+
+[lib]
+path = "src/lib.rs"
