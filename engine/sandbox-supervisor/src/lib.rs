@@ -30,7 +30,7 @@ impl LaunchSpec {
         }
         if !executable
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(std::ffi::OsStr::new("exe")))
         {
             return Err(GateError::UnsupportedExecutableType);
         }
