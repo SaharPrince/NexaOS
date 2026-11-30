@@ -295,19 +295,28 @@ fn validate_certificate_table(d: &[u8], offset: u32, size: u32) -> Result<()> {
         if record_length < 8 {
             return Err(PeError::Invalid("invalid WIN_CERTIFICATE length"));
         }
-        if !record_length.is_multiple_of(8) {
-            return Err(PeError::Invalid(
-                "WIN_CERTIFICATE length does not include 8-byte alignment padding",
-            ));
-        }
-        if record_length > remaining {
+        // PE producers exist with both representations: dwLength may include
+        // alignment padding, or the table may carry zero padding after dwLength.
+        // The next entry always begins at the next 8-byte boundary.
+        let aligned_length = record_length
+            .checked_add(7)
+            .ok_or(PeError::OutOfBounds("WIN_CERTIFICATE record"))?
+            & !7;
+        if aligned_length > remaining {
             return Err(PeError::OutOfBounds("WIN_CERTIFICATE record"));
         }
-        // The PE format defines dwLength as the finalized record length,
-        // including any padding required to reach the next 8-byte boundary.
-        cursor = cursor
+        let padding_start = cursor
             .checked_add(record_length)
             .ok_or(PeError::OutOfBounds("WIN_CERTIFICATE record"))?;
+        let next_cursor = cursor
+            .checked_add(aligned_length)
+            .ok_or(PeError::OutOfBounds("WIN_CERTIFICATE record"))?;
+        if d[padding_start..next_cursor].iter().any(|byte| *byte != 0) {
+            return Err(PeError::Invalid(
+                "WIN_CERTIFICATE alignment padding is not zero",
+            ));
+        }
+        cursor = next_cursor;
     }
 
     Ok(())
@@ -1488,19 +1497,43 @@ mod tests {
     }
 
     #[test]
-    fn rejects_certificate_length_that_excludes_alignment_padding() {
+    fn accepts_certificate_length_that_excludes_alignment_padding() {
         let mut b = pe64();
         let security_dir = 0x98 + 112 + 4 * 8;
         b[security_dir..security_dir + 4].copy_from_slice(&0x258u32.to_le_bytes());
         b[security_dir + 4..security_dir + 8].copy_from_slice(&16u32.to_le_bytes());
-        // The physical slot is 16 bytes, but dwLength incorrectly says 12.
+        // dwLength covers the 8-byte header and 4-byte payload. The physical
+        // table slot is rounded to 16 bytes and the remaining padding is zero.
         b[0x258..0x25c].copy_from_slice(&12u32.to_le_bytes());
+        assert!(inspect(&b).is_ok());
+    }
+
+    #[test]
+    fn rejects_nonzero_certificate_alignment_padding() {
+        let mut b = pe64();
+        let security_dir = 0x98 + 112 + 4 * 8;
+        b[security_dir..security_dir + 4].copy_from_slice(&0x258u32.to_le_bytes());
+        b[security_dir + 4..security_dir + 8].copy_from_slice(&16u32.to_le_bytes());
+        b[0x258..0x25c].copy_from_slice(&12u32.to_le_bytes());
+        b[0x264] = 0x7f;
         assert!(matches!(
             inspect(&b),
             Err(PeError::Invalid(
-                "WIN_CERTIFICATE length does not include 8-byte alignment padding"
+                "WIN_CERTIFICATE alignment padding is not zero"
             ))
         ));
+    }
+
+    #[test]
+    fn accepts_mixed_certificate_lengths_with_rounded_table_offsets() {
+        let mut b = pe64();
+        let security_dir = 0x98 + 112 + 4 * 8;
+        b[security_dir..security_dir + 4].copy_from_slice(&0x258u32.to_le_bytes());
+        b[security_dir + 4..security_dir + 8].copy_from_slice(&24u32.to_le_bytes());
+        // First entry: dwLength=12, rounded slot=16. Second entry: dwLength=8.
+        b[0x258..0x25c].copy_from_slice(&12u32.to_le_bytes());
+        b[0x268..0x26c].copy_from_slice(&8u32.to_le_bytes());
+        assert!(inspect(&b).is_ok());
     }
 
     #[test]
