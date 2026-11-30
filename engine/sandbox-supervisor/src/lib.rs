@@ -218,6 +218,51 @@ fn open_file_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, Gat
     Ok(file)
 }
 
+/// Open a directory beneath a trusted root using descriptor-relative openat2.
+/// The returned descriptor pins the directory inode for a later Bubblewrap bind.
+#[cfg(target_os = "linux")]
+fn open_directory_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, GateError> {
+    use rustix::fs::{openat2, Mode, OFlags, ResolveFlags};
+
+    let relative = candidate
+        .strip_prefix(root)
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+
+    let root_fd = std::fs::File::open(root).map_err(|_| GateError::InvalidSandboxLayout)?;
+    let fd = openat2(
+        &root_fd,
+        relative,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+        ResolveFlags::BENEATH
+            | ResolveFlags::NO_SYMLINKS
+            | ResolveFlags::NO_MAGICLINKS
+            | ResolveFlags::NO_XDEV,
+    )
+    .map_err(|_| GateError::InvalidSandboxLayout)?;
+    let directory = std::fs::File::from(fd);
+    if !directory
+        .metadata()
+        .map_err(|_| GateError::InvalidSandboxLayout)?
+        .is_dir()
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+    Ok(directory)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_directory_beneath(_root: &Path, _candidate: &Path) -> Result<std::fs::File, GateError> {
+    Err(GateError::InvalidSandboxLayout)
+}
+
 #[cfg(not(target_os = "linux"))]
 fn open_file_beneath(_root: &Path, _candidate: &Path) -> Result<std::fs::File, GateError> {
     // Bubblewrap's Linux security profile must never degrade to a weaker
@@ -234,6 +279,8 @@ pub struct BubblewrapPlan {
     // Keeping this File alive pins the executable inode while the plan exists.
     // A future spawner must deliberately pass this FD through exec to bwrap.
     _pinned_executable: std::fs::File,
+    // Pins the per-app writable state directory used by --bind-fd.
+    _pinned_state: std::fs::File,
 }
 
 #[cfg(unix)]
@@ -279,8 +326,9 @@ impl BubblewrapLayout {
         let state_root_metadata = state_root
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
-        let state_metadata = state_root
-            .join(spec.app_id())
+        let state_path = state_root.join(spec.app_id());
+        let pinned_state = open_directory_beneath(&state_root, &state_path)?;
+        let state_metadata = pinned_state
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
 
@@ -297,11 +345,6 @@ impl BubblewrapLayout {
             || !apps.is_dir()
             || !state_root.is_dir()
         {
-            return Err(GateError::InvalidSandboxLayout);
-        }
-
-        let state = canonical_file(&state_root.join(spec.app_id()))?;
-        if !state.is_dir() || !state.starts_with(&state_root) {
             return Err(GateError::InvalidSandboxLayout);
         }
 
@@ -371,8 +414,10 @@ impl BubblewrapLayout {
         arg!("/home");
         arg!("--dir");
         arg!("/home/nexa");
-        arg!("--bind");
-        args.push(state.as_os_str().to_owned());
+        arg!("--bind-fd");
+        args.push(std::ffi::OsString::from(
+            std::os::fd::AsRawFd::as_raw_fd(&pinned_state).to_string(),
+        ));
         arg!("/home/nexa");
         arg!("--chdir");
         arg!("/home/nexa");
@@ -398,6 +443,7 @@ impl BubblewrapLayout {
             args,
             app_id: spec.app_id().to_owned(),
             _pinned_executable: pinned_executable,
+            _pinned_state: pinned_state,
         })
     }
 }
