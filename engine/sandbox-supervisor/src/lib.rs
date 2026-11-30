@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
     use landlock::{
-        AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
         RulesetCreatedAttr, RulesetStatus, ABI,
     };
 
@@ -44,7 +44,6 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
         .create()
         .map_err(|_| GateError::LandlockEnforcementFailed)?
         .no_new_privs(true)
-        .map_err(|_| GateError::LandlockEnforcementFailed)?
         .add_rule(PathBeneath::new(
             PathFd::new("/").map_err(|_| GateError::LandlockEnforcementFailed)?,
             read_execute,
