@@ -153,8 +153,8 @@ pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
         .map_err(|_| GateError::SeccompEnforcementFailed)?;
 
     for name in DENIED_SYSCALLS {
-        let syscall = ScmpSyscall::from_name(name)
-            .map_err(|_| GateError::SeccompEnforcementFailed)?;
+        let syscall =
+            ScmpSyscall::from_name(name).map_err(|_| GateError::SeccompEnforcementFailed)?;
         filter
             .add_rule(ScmpAction::Errno(libc::EPERM), syscall)
             .map_err(|_| GateError::SeccompEnforcementFailed)?;
