@@ -172,12 +172,17 @@ pub fn authorize_launch(spec: &LaunchSpec) -> Result<LaunchPermit, GateError> {
 /// remains disabled until descriptor-pinned executable binding, Landlock,
 /// seccomp, cgroup limits, and process-tree supervision are wired and tested.
 /// Paths are passed as individual arguments; no shell is involved.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(unix)]
+#[derive(Debug)]
 pub struct BubblewrapPlan {
     pub program: PathBuf,
     pub args: Vec<std::ffi::OsString>,
+    // Keeping this File alive pins the executable inode while the plan exists.
+    // A future spawner must deliberately pass this FD through exec to bwrap.
+    _pinned_executable: std::fs::File,
 }
 
+#[cfg(unix)]
 #[derive(Debug, Clone)]
 pub struct BubblewrapLayout {
     pub bubblewrap: PathBuf,
@@ -188,6 +193,7 @@ pub struct BubblewrapLayout {
     pub wine_in_sandbox: PathBuf,
 }
 
+#[cfg(unix)]
 impl BubblewrapLayout {
     /// Build a restrictive baseline profile. All directories must already be
     /// provisioned by the trusted installer; this method never creates them.
@@ -203,8 +209,20 @@ impl BubblewrapLayout {
         let apps = canonical_file(&self.apps_root)?;
         let state_root = canonical_file(&self.app_state_root)?;
         let executable = canonical_file(spec.executable_path())?;
+        let pinned_executable = std::fs::File::open(&executable)
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        use std::os::unix::fs::MetadataExt;
+        let pinned_metadata = pinned_executable
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let resolved_metadata = executable
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
 
-        if !bwrap.is_file()
+        if !pinned_metadata.is_file()
+            || pinned_metadata.dev() != resolved_metadata.dev()
+            || pinned_metadata.ino() != resolved_metadata.ino()
+            || !bwrap.is_file()
             || !runtime.is_dir()
             || !apps.is_dir()
             || !state_root.is_dir()
@@ -271,7 +289,10 @@ impl BubblewrapLayout {
         arg!("--dir");
         arg!("/app");
         arg!("--ro-bind");
-        args.push(executable.as_os_str().to_owned());
+        arg!("--ro-bind-fd");
+        args.push(std::ffi::OsString::from(
+            std::os::fd::AsRawFd::as_raw_fd(&pinned_executable).to_string(),
+        ));
         args.push(sandbox_exe.as_os_str().to_owned());
         arg!("--dir");
         arg!("/home");
@@ -302,6 +323,7 @@ impl BubblewrapLayout {
         Ok(BubblewrapPlan {
             program: bwrap,
             args,
+            _pinned_executable: pinned_executable,
         })
     }
 }
@@ -355,6 +377,7 @@ mod tests {
             "--unshare-net",
             "--unshare-uts",
             "--ro-bind",
+            "--ro-bind-fd",
             "--clearenv",
             "--die-with-parent",
             "--new-session",
