@@ -174,6 +174,51 @@ pub fn authorize_launch(spec: &LaunchSpec) -> Result<LaunchPermit, GateError> {
 /// remains disabled until descriptor-pinned executable binding, Landlock,
 /// seccomp, cgroup limits, and process-tree supervision are wired and tested.
 /// Paths are passed as individual arguments; no shell is involved.
+/// Open a regular file beneath an already trusted root using Linux openat2.
+/// Every path component is resolved by the kernel relative to the root FD;
+/// symlinks, magic links, mount crossings, and escapes are rejected. There is
+/// deliberately no pathname-based fallback when openat2 is unavailable.
+#[cfg(target_os = "linux")]
+fn open_file_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, GateError> {
+    use rustix::fs::{openat2, Mode, OFlags, ResolveFlags};
+
+    let relative = candidate
+        .strip_prefix(root)
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+    if relative.as_os_str().is_empty()
+        || relative.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+
+    // The root itself is provisioned by the trusted installer. Once opened,
+    // all untrusted descendant lookup is anchored to this stable directory FD.
+    let root_fd = std::fs::File::open(root).map_err(|_| GateError::InvalidSandboxLayout)?;
+    let fd = openat2(
+        &root_fd,
+        relative,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+        ResolveFlags::BENEATH
+            | ResolveFlags::NO_SYMLINKS
+            | ResolveFlags::NO_MAGICLINKS
+            | ResolveFlags::NO_XDEV,
+    )
+    .map_err(|_| GateError::InvalidSandboxLayout)?;
+    let file = std::fs::File::from(fd);
+    if !file.metadata().map_err(|_| GateError::InvalidSandboxLayout)?.is_file() {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+    Ok(file)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_file_beneath(_root: &Path, _candidate: &Path) -> Result<std::fs::File, GateError> {
+    // Bubblewrap's Linux security profile must never degrade to a weaker
+    // pathname-based open on another Unix platform.
+    Err(GateError::InvalidSandboxLayout)
+}
+
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct BubblewrapPlan {
@@ -211,14 +256,9 @@ impl BubblewrapLayout {
         let runtime = canonical_file(&self.runtime_root)?;
         let apps = canonical_file(&self.apps_root)?;
         let state_root = canonical_file(&self.app_state_root)?;
-        let executable = canonical_file(spec.executable_path())?;
-        let pinned_executable =
-            std::fs::File::open(&executable).map_err(|_| GateError::InvalidSandboxLayout)?;
+        let pinned_executable = open_file_beneath(&apps, spec.executable_path())?;
         use std::os::unix::fs::MetadataExt;
         let pinned_metadata = pinned_executable
-            .metadata()
-            .map_err(|_| GateError::InvalidSandboxLayout)?;
-        let resolved_metadata = executable
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
         let bwrap_metadata = bwrap
@@ -246,14 +286,10 @@ impl BubblewrapLayout {
             || state_root_metadata.mode() & 0o022 != 0
             || pinned_metadata.mode() & 0o022 != 0
             || state_metadata.mode() & 0o077 != 0
-            || pinned_metadata.dev() != resolved_metadata.dev()
-            || pinned_metadata.ino() != resolved_metadata.ino()
             || !bwrap.is_file()
             || !runtime.is_dir()
             || !apps.is_dir()
             || !state_root.is_dir()
-            || !executable.is_file()
-            || !executable.starts_with(&apps)
         {
             return Err(GateError::InvalidSandboxLayout);
         }
@@ -276,14 +312,13 @@ impl BubblewrapLayout {
                 .strip_prefix("/")
                 .map_err(|_| GateError::InvalidSandboxLayout)?,
         );
-        let wine = canonical_file(&wine_host_path)?;
+        let wine = open_file_beneath(&runtime, &wine_host_path)?;
         let wine_metadata = wine
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
         if !wine.is_file()
             || wine_metadata.mode() & 0o111 == 0
             || wine_metadata.mode() & 0o022 != 0
-            || !wine.starts_with(&runtime)
         {
             return Err(GateError::InvalidSandboxLayout);
         }
@@ -801,6 +836,53 @@ mod tests {
             },
             LaunchSpec::new("demo-app", exe).unwrap(),
         )
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn openat2_pins_executable_inode_across_path_replacement() {
+        use std::io::Read;
+        use std::os::unix::fs::MetadataExt;
+
+        let root = std::env::temp_dir().join(format!("nexa-openat2-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let apps = root.join("apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        let executable = apps.join("demo.exe");
+        std::fs::write(&executable, b"original pinned fixture").unwrap();
+
+        let mut pinned = open_file_beneath(&apps, &executable).unwrap();
+        let pinned_inode = pinned.metadata().unwrap().ino();
+        let replacement = apps.join("replacement.exe");
+        std::fs::write(&replacement, b"replacement fixture").unwrap();
+        std::fs::rename(&replacement, &executable).unwrap();
+
+        assert_ne!(pinned_inode, std::fs::metadata(&executable).unwrap().ino());
+        let mut contents = Vec::new();
+        pinned.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, b"original pinned fixture");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn openat2_rejects_symlinked_descendant_components() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("nexa-openat2-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let apps = root.join("apps");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("demo.exe"), b"outside fixture").unwrap();
+        symlink(&outside, apps.join("linked")).unwrap();
+
+        assert!(matches!(
+            open_file_beneath(&apps, &apps.join("linked/demo.exe")),
+            Err(GateError::InvalidSandboxLayout)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
