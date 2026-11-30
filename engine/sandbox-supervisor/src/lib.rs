@@ -8,6 +8,72 @@
 
 use std::path::{Path, PathBuf};
 
+/// Apply the mandatory Landlock filesystem policy from a dedicated, single-threaded
+/// launcher helper immediately before exec. This must not run in the supervisor.
+#[cfg(target_os = "linux")]
+pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
+    use landlock::{
+        AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        RulesetCreatedAttr, RulesetStatus, ABI,
+    };
+
+    // Landlock restrict_self() applies to the calling thread. Requiring exactly
+    // one thread makes the subsequent exec inherit the only restricted thread.
+    let task_count = std::fs::read_dir("/proc/self/task")
+        .map_err(|_| GateError::LandlockEnforcementFailed)?
+        .count();
+    if task_count != 1 {
+        return Err(GateError::LandlockEnforcementFailed);
+    }
+
+    // These paths are part of the fixed Bubblewrap layout, not caller input.
+    for path in [Path::new("/home/nexa"), Path::new("/tmp")] {
+        let metadata = std::fs::symlink_metadata(path)
+            .map_err(|_| GateError::LandlockEnforcementFailed)?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(GateError::LandlockEnforcementFailed);
+        }
+    }
+
+    let abi = ABI::V1;
+    let read_execute = AccessFs::from_read(abi) | AccessFs::Execute;
+    let status = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(abi))
+        .map_err(|_| GateError::LandlockEnforcementFailed)?
+        .create()
+        .map_err(|_| GateError::LandlockEnforcementFailed)?
+        .no_new_privs(true)
+        .map_err(|_| GateError::LandlockEnforcementFailed)?
+        .add_rule(PathBeneath::new(
+            PathFd::new("/").map_err(|_| GateError::LandlockEnforcementFailed)?,
+            read_execute,
+        ))
+        .map_err(|_| GateError::LandlockEnforcementFailed)?
+        .add_rule(PathBeneath::new(
+            PathFd::new("/home/nexa").map_err(|_| GateError::LandlockEnforcementFailed)?,
+            AccessFs::from_all(abi),
+        ))
+        .map_err(|_| GateError::LandlockEnforcementFailed)?
+        .add_rule(PathBeneath::new(
+            PathFd::new("/tmp").map_err(|_| GateError::LandlockEnforcementFailed)?,
+            AccessFs::from_all(abi),
+        ))
+        .map_err(|_| GateError::LandlockEnforcementFailed)?
+        .restrict_self()
+        .map_err(|_| GateError::LandlockEnforcementFailed)?;
+
+    if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {
+        return Err(GateError::LandlockEnforcementFailed);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
+    Err(GateError::BackendUnavailable)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchSpec {
     app_id: String,
@@ -101,6 +167,7 @@ pub enum GateError {
     InvalidSandboxLayout,
     InvalidResourcePolicy,
     ResourceVerificationFailed,
+    LandlockEnforcementFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
