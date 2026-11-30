@@ -357,6 +357,81 @@ impl BubblewrapLayout {
     }
 }
 
+/// Bounded per-application resource policy for a future systemd transient scope.
+///
+/// This only constructs an argument vector. It does not contact systemd or prove
+/// that a cgroup was created; launch authorization remains unavailable.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemdResourceLimits {
+    memory_max_bytes: u64,
+    cpu_quota_percent: u32,
+    tasks_max: u32,
+    io_weight: u16,
+}
+
+#[cfg(unix)]
+impl SystemdResourceLimits {
+    pub fn new(
+        memory_max_bytes: u64,
+        cpu_quota_percent: u32,
+        tasks_max: u32,
+        io_weight: u16,
+    ) -> Result<Self, GateError> {
+        const MIN_MEMORY: u64 = 64 * 1024 * 1024;
+        const MAX_MEMORY: u64 = 64 * 1024 * 1024 * 1024;
+        if !(MIN_MEMORY..=MAX_MEMORY).contains(&memory_max_bytes)
+            || !(1..=1000).contains(&cpu_quota_percent)
+            || !(1..=4096).contains(&tasks_max)
+            || !(1..=10_000).contains(&io_weight)
+        {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+        Ok(Self {
+            memory_max_bytes,
+            cpu_quota_percent,
+            tasks_max,
+            io_weight,
+        })
+    }
+}
+
+/// Argument-vector-only systemd scope wrapper around a Bubblewrap plan.
+/// The caller must later verify the resulting cgroup properties before any
+/// enforcement receipt can be issued; these arguments alone are not evidence.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct SystemdScopePlan {
+    pub program: PathBuf,
+    pub args: Vec<std::ffi::OsString>,
+}
+
+#[cfg(unix)]
+impl SystemdScopePlan {
+    pub fn from_bubblewrap(
+        limits: SystemdResourceLimits,
+        bubblewrap: &BubblewrapPlan,
+    ) -> Self {
+        use std::ffi::OsString;
+        let mut args = vec![
+            OsString::from("--user"),
+            OsString::from("--scope"),
+            OsString::from("--quiet"),
+            OsString::from(format!("--property=MemoryMax={}", limits.memory_max_bytes)),
+            OsString::from(format!("--property=CPUQuota={}%", limits.cpu_quota_percent)),
+            OsString::from(format!("--property=TasksMax={}", limits.tasks_max)),
+            OsString::from(format!("--property=IOWeight={}", limits.io_weight)),
+            OsString::from("--"),
+            bubblewrap.program.as_os_str().to_owned(),
+        ];
+        args.extend(bubblewrap.args.iter().cloned());
+        Self {
+            program: PathBuf::from("/usr/bin/systemd-run"),
+            args,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +527,44 @@ mod tests {
             layout.plan(&launch),
             Err(GateError::InvalidSandboxLayout)
         ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn systemd_resource_policy_rejects_unbounded_or_out_of_range_values() {
+        assert!(SystemdResourceLimits::new(64 * 1024 * 1024, 100, 128, 100).is_ok());
+        assert!(SystemdResourceLimits::new(1, 100, 128, 100).is_err());
+        assert!(SystemdResourceLimits::new(65 * 1024 * 1024 * 1024, 100, 128, 100).is_err());
+        assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 0, 128, 100).is_err());
+        assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 1001, 128, 100).is_err());
+        assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 100, 0, 100).is_err());
+        assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 100, 4097, 100).is_err());
+        assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 100, 128, 0).is_err());
+        assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 100, 128, 10_001).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn systemd_scope_plan_wraps_bubblewrap_without_a_shell() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (layout, request) = create_symlink_test_layout(&root);
+        let bwrap = layout.plan(&request).unwrap();
+        let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
+        let plan = SystemdScopePlan::from_bubblewrap(limits, &bwrap);
+        let args: Vec<String> = plan.args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert_eq!(plan.program, PathBuf::from("/usr/bin/systemd-run"));
+        assert!(args.contains(&"--user".to_string()));
+        assert!(args.contains(&"--scope".to_string()));
+        assert!(args.contains(&"--property=MemoryMax=536870912".to_string()));
+        assert!(args.contains(&"--property=CPUQuota=150%".to_string()));
+        assert!(args.contains(&"--property=TasksMax=256".to_string()));
+        assert!(args.contains(&"--property=IOWeight=500".to_string()));
+        assert!(args.contains(&"--".to_string()));
+        assert!(args.iter().all(|arg| arg != "sh" && arg != "-c"));
+        assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
