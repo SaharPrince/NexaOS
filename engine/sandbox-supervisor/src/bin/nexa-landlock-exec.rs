@@ -1,0 +1,106 @@
+//! Minimal single-threaded Landlock launcher.
+//!
+//! The production invocation is fixed to the NexaOS Wine binary and selected
+//! PE mount. It applies the filesystem policy before replacing itself with Wine.
+//! --self-test is a harmless CI probe; it never starts Wine or executes a PE.
+use std::process::ExitCode;
+
+#[cfg(target_os = "linux")]
+fn main() -> ExitCode {
+    use std::ffi::OsStr;
+    use std::os::unix::process::CommandExt;
+
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == OsStr::new("--self-test") {
+        return match self_test() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("NexaOS Landlock self-test failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    // Do not accept caller-selected commands or paths. The launcher and app
+    // mount are fixed by Bubblewrap's reviewed profile.
+    if args.len() != 2
+        || args[0] != OsStr::new("/usr/bin/wine")
+        || args[1] != OsStr::new("/app/program.exe")
+    {
+        eprintln!("usage: nexa-landlock-exec /usr/bin/wine /app/program.exe");
+        return ExitCode::FAILURE;
+    }
+
+    if let Err(error) = nexa_sandbox_supervisor::enforce_landlock_filesystem_policy() {
+        eprintln!("NexaOS refused launch: required Landlock policy was not enforced: {error:?}");
+        return ExitCode::FAILURE;
+    }
+
+    // exec() replaces this single-threaded helper. No intermediate shell or
+    // extra process is created, and Wine inherits the Landlock restrictions.
+    let error = std::process::Command::new("/usr/bin/wine")
+        .arg("/app/program.exe")
+        .exec();
+    eprintln!("NexaOS could not exec the fixed Wine runtime: {error}");
+    ExitCode::FAILURE
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() -> ExitCode {
+    eprintln!("nexa-landlock-exec is available only on Linux");
+    ExitCode::FAILURE
+}
+
+#[cfg(target_os = "linux")]
+fn self_test() -> Result<(), String> {
+    use std::fs;
+    use std::io::ErrorKind;
+    use std::path::PathBuf;
+
+    let home_state = PathBuf::from("/home/nexa");
+    let private_tmp = PathBuf::from("/tmp");
+    let denied_root = PathBuf::from("/var/tmp");
+    let metadata = fs::symlink_metadata(&denied_root)
+        .map_err(|error| format!("inspect /var/tmp: {error}"))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("/var/tmp is not a real directory".to_string());
+    }
+
+    let suffix = std::process::id();
+    let state_file = home_state.join(format!(".nexa-landlock-state-{suffix}"));
+    let tmp_file = private_tmp.join(format!(".nexa-landlock-tmp-{suffix}"));
+    let denied_dir = denied_root.join(format!("nexa-landlock-deny-{suffix}"));
+    let denied_file = denied_dir.join("after-policy");
+
+    if denied_dir.exists() || state_file.exists() || tmp_file.exists() {
+        return Err("a self-test path already exists".to_string());
+    }
+
+    fs::create_dir(&denied_dir).map_err(|error| format!("prepare denied path: {error}"))?;
+    fs::write(denied_dir.join("before-policy"), b"prepared")
+        .map_err(|error| format!("prepare denied fixture: {error}"))?;
+
+    nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
+        .map_err(|error| format!("apply required policy: {error:?}"))?;
+
+    fs::write(&state_file, b"state")
+        .map_err(|error| format!("app-state write should be allowed: {error}"))?;
+    fs::write(&tmp_file, b"temporary")
+        .map_err(|error| format!("private /tmp write should be allowed: {error}"))?;
+    let state_contents =
+        fs::read(&state_file).map_err(|error| format!("read app state: {error}"))?;
+    if state_contents != b"state" {
+        return Err("app-state read returned unexpected contents".to_string());
+    }
+
+    match fs::write(&denied_file, b"must be denied") {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
+        Err(error) => return Err(format!("outside-path denial returned unexpected error: {error}")),
+        Ok(()) => return Err("Landlock unexpectedly permitted a write outside approved paths".to_string()),
+    }
+
+    fs::remove_file(&state_file).map_err(|error| format!("remove app-state probe: {error}"))?;
+    fs::remove_file(&tmp_file).map_err(|error| format!("remove /tmp probe: {error}"))?;
+    println!("Landlock enforced: app state and /tmp writable; /var/tmp write denied");
+    Ok(())
+}
