@@ -662,6 +662,22 @@ mod tests {
             verify_systemd_scope_properties(weak, limits, "nexa-app-demo-app.scope"),
             Err(GateError::ResourceVerificationFailed)
         );
+
+        let wrong_unit = concat!(
+            "ActiveState=active\\nSubState=running\\n",
+            "ControlGroup=/user.slice/nexa-app-another-app.scope\\n",
+            "MemoryMax=536870912\\nCPUQuotaPerSecUSec=1500000\\n",
+            "TasksMax=256\\nIOWeight=500\\nKillMode=control-group\\n",
+            "NoNewPrivileges=yes\\n"
+        );
+        assert_eq!(
+            verify_systemd_scope_properties(
+                wrong_unit,
+                limits,
+                "nexa-app-demo-app.scope"
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
     }
 
     #[cfg(unix)]
