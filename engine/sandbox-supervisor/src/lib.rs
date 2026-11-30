@@ -186,7 +186,9 @@ fn open_file_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, Gat
         .strip_prefix(root)
         .map_err(|_| GateError::InvalidSandboxLayout)?;
     if relative.as_os_str().is_empty()
-        || relative.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
     {
         return Err(GateError::InvalidSandboxLayout);
     }
@@ -206,7 +208,10 @@ fn open_file_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, Gat
     )
     .map_err(|_| GateError::InvalidSandboxLayout)?;
     let file = std::fs::File::from(fd);
-    if !file.metadata().map_err(|_| GateError::InvalidSandboxLayout)?.is_file() {
+    if !file
+        .metadata()
+        .map_err(|_| GateError::InvalidSandboxLayout)?
+        .is_file()
         return Err(GateError::InvalidSandboxLayout);
     }
     Ok(file)
@@ -316,9 +321,7 @@ impl BubblewrapLayout {
         let wine_metadata = wine
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
-        if !wine.is_file()
-            || wine_metadata.mode() & 0o111 == 0
-            || wine_metadata.mode() & 0o022 != 0
+        if !wine_metadata.is_file() || wine_metadata.mode() & 0o111 == 0 || wine_metadata.mode() & 0o022 != 0
         {
             return Err(GateError::InvalidSandboxLayout);
         }
