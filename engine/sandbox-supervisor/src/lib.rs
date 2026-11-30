@@ -860,6 +860,16 @@ mod tests {
         }
         assert!(!args.iter().any(|arg| arg == "sh" || arg == "-c"));
         assert!(!args.iter().any(|arg| arg.contains("state/demo-app")));
+        assert_eq!(
+            args.iter().filter(|arg| *arg == "--ro-bind-fd").count(),
+            3,
+            "app executable, Landlock helper, and Wine must each be bound from pinned descriptors"
+        );
+        assert_eq!(
+            args.iter().filter(|arg| *arg == "--bind-fd").count(),
+            1,
+            "private app state must be bound from its pinned directory descriptor"
+        );
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1130,6 +1140,32 @@ mod tests {
         let mut contents = Vec::new();
         pinned.read_to_end(&mut contents).unwrap();
         assert_eq!(contents, b"original pinned fixture");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn openat2_pins_wine_runtime_inode_across_path_replacement() {
+        use std::io::Read;
+        use std::os::unix::fs::MetadataExt;
+
+        let root = std::env::temp_dir().join(format!("nexa-openat2-wine-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let runtime = root.join("runtime");
+        std::fs::create_dir_all(runtime.join("usr/bin")).unwrap();
+        let wine = runtime.join("usr/bin/wine");
+        std::fs::write(&wine, b"original pinned Wine fixture").unwrap();
+
+        let mut pinned = open_file_beneath(&runtime, &wine).unwrap();
+        let pinned_inode = pinned.metadata().unwrap().ino();
+        let replacement = runtime.join("usr/bin/replacement");
+        std::fs::write(&replacement, b"replacement Wine fixture").unwrap();
+        std::fs::rename(&replacement, &wine).unwrap();
+
+        assert_ne!(pinned_inode, std::fs::metadata(&wine).unwrap().ino());
+        let mut contents = Vec::new();
+        pinned.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, b"original pinned Wine fixture");
         std::fs::remove_dir_all(root).unwrap();
     }
 
