@@ -25,7 +25,9 @@ impl Write for FailureSink {
     }
 }
 impl TransactionalPayloadSink for FailureSink {
-    fn commit(&mut self) -> io::Result<()> { Ok(()) }
+    fn commit(&mut self) -> io::Result<()> {
+        Ok(())
+    }
     fn discard(&mut self) -> io::Result<()> {
         self.bytes.clear();
         self.discarded = true;
@@ -33,7 +35,10 @@ impl TransactionalPayloadSink for FailureSink {
     }
 }
 
-struct ReadFailure { inner: Cursor<Vec<u8>>, fail_after: usize }
+struct ReadFailure {
+    inner: Cursor<Vec<u8>>,
+    fail_after: usize,
+}
 impl Read for ReadFailure {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let position = self.inner.position() as usize;
@@ -45,7 +50,6 @@ impl Read for ReadFailure {
         self.inner.read(&mut buffer[..request])
     }
 }
-
 
 fn package(size_bytes: u64, sha256: String) -> ReleasePackage {
     ReleasePackage {
@@ -71,7 +75,10 @@ fn transactional_sink_discards_after_write_failure() {
     let bytes = b"payload with a failing staging writer";
     let package = valid_package(bytes);
     let mut source = Cursor::new(bytes);
-    let mut sink = FailureSink { fail_write: true, ..FailureSink::default() };
+    let mut sink = FailureSink {
+        fail_write: true,
+        ..FailureSink::default()
+    };
     assert!(matches!(
         stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024),
         Err(PayloadStreamError::Io(_))
@@ -85,8 +92,14 @@ fn transactional_sink_discards_after_flush_failure() {
     let bytes = b"payload with a failing flush";
     let package = valid_package(bytes);
     let mut source = Cursor::new(bytes);
-    let mut sink = FailureSink { fail_flush: true, ..FailureSink::default() };
-    assert!(matches!(stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024), Err(PayloadStreamError::Io(_))));
+    let mut sink = FailureSink {
+        fail_flush: true,
+        ..FailureSink::default()
+    };
+    assert!(matches!(
+        stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024),
+        Err(PayloadStreamError::Io(_))
+    ));
     assert!(sink.discarded);
     assert!(sink.bytes.is_empty());
 }
@@ -95,9 +108,15 @@ fn transactional_sink_discards_after_flush_failure() {
 fn transactional_sink_discards_after_source_read_failure() {
     let bytes = b"source fails after a partial read";
     let package = valid_package(bytes);
-    let mut source = ReadFailure { inner: Cursor::new(bytes.to_vec()), fail_after: 7 };
+    let mut source = ReadFailure {
+        inner: Cursor::new(bytes.to_vec()),
+        fail_after: 7,
+    };
     let mut sink = FailureSink::default();
-    assert!(matches!(stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024), Err(PayloadStreamError::Io(_))));
+    assert!(matches!(
+        stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024),
+        Err(PayloadStreamError::Io(_))
+    ));
     assert!(sink.discarded);
     assert!(sink.bytes.is_empty());
 }

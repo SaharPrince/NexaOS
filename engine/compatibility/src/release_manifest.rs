@@ -452,9 +452,10 @@ fn valid_signature_text(value: &str) -> bool {
         return false;
     }
     let encoded = &value.as_bytes()[..86];
-    if !encoded.iter().all(|byte| {
-        byte.is_ascii_alphanumeric() || matches!(*byte, b'+' | b'/')
-    }) {
+    if !encoded
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'+' | b'/'))
+    {
         return false;
     }
 
@@ -520,7 +521,10 @@ mod tests {
         assert!(value.validate().is_ok());
 
         value.signature.signature = format!("{}=A", "A".repeat(86));
-        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+        assert_eq!(
+            value.validate(),
+            Err(ReleaseManifestError::InvalidSignatureEnvelope)
+        );
 
         value.signature.signature = format!("{}==", "A".repeat(85)) + "B";
         assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
