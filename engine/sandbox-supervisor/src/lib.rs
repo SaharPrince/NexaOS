@@ -742,6 +742,8 @@ mod tests {
             "--ro-bind",
             "--ro-bind-fd",
             "--bind-fd",
+            "/usr/lib/nexaos/nexa-landlock-exec",
+            "/usr/bin/wine",
             "--clearenv",
             "--die-with-parent",
             "--new-session",
@@ -1176,6 +1178,26 @@ mod tests {
         let (layout, request) = create_symlink_test_layout(&root);
         let wine = root.join("runtime/usr/bin/wine");
         std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o2755)).unwrap();
+
+        assert!(matches!(
+            layout.plan(&request),
+            Err(GateError::InvalidSandboxLayout)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_rejects_setuid_landlock_helper() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "nexa-bwrap-setuid-landlock-helper-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let (layout, request) = create_symlink_test_layout(&root);
+        let helper = root.join("runtime/usr/lib/nexaos/nexa-landlock-exec");
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o4755)).unwrap();
 
         assert!(matches!(
             layout.plan(&request),
