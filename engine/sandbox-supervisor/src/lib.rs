@@ -646,6 +646,7 @@ mod tests {
             assert!(args.iter().any(|arg| arg == required), "missing {required}");
         }
         assert!(!args.iter().any(|arg| arg == "sh" || arg == "-c"));
+        assert!(!args.iter().any(|arg| arg.contains("state/demo-app")));
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
         std::fs::remove_dir_all(root).unwrap();
     }
