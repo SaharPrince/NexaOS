@@ -62,7 +62,7 @@ impl GrantId {
         let valid_start = value
             .as_bytes()
             .first()
-            .is_some_and(u8::is_ascii_lowercase);
+            .is_some_and(|b| b.is_ascii_lowercase());
         if !valid_start
             || value.len() > 48
             || !value
