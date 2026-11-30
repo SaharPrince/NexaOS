@@ -108,3 +108,12 @@ This is still not a systemd client and does not query the manager. The parser on
 
 
 The transient scope now receives a deterministic per-app unit name (`nexa-app-<validated-app-id>.scope`). The read-back verifier requires the returned cgroup path to end in that exact unit name, preventing a successful response for an unrelated scope from satisfying this check. The caller must still verify the actual process membership and effective cgroup-v2 files; matching a unit name alone is not proof that the intended process is contained.
+
+
+### Descriptor-relative executable and Wine lookup
+
+The planner now uses the maintained `rustix` `openat2` API on Linux for both the selected application executable and the Wine binary. Lookup is anchored to an opened managed-root directory descriptor and requests `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV`; the final file is opened read-only with close-on-exec and no-follow flags, then retained by the plan. There is no fallback to ordinary pathname opening if the kernel lacks `openat2` or rejects the requested resolution policy. The same approach is required for the app-state directory and other bind sources before a launcher can be enabled.
+
+Regression tests cover symlinked descendant components and replacement of the pathname after the file descriptor has been opened: the retained descriptor continues to reference the originally opened inode. This proves descriptor pinning after successful resolution, not the trustworthiness of the root directory itself. The installer must provision root directories with trusted ownership and non-writable parent paths; state-directory lookup/bind still needs equivalent descriptor-relative handling.
+
+The dependency is Linux-targeted, so Windows builds do not compile or link Linux syscall APIs. The non-Linux Unix planner path fails closed rather than reverting to pathname-based opening.
