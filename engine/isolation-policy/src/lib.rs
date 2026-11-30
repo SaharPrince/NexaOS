@@ -37,9 +37,9 @@ impl AppId {
             .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
         if !valid_start
             || value.len() > MAX_APP_ID_LEN
-            || !value
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_' || b == b'.')
+            || !value.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_' || b == b'.'
+            })
             || value == "."
             || value == ".."
         {
@@ -98,13 +98,13 @@ impl UserFileGrant {
     /// This validates lexical path shape only. It does not resolve symlinks,
     /// pin an inode, or protect against TOCTOU races; a real backend must use
     /// file-descriptor-based resolution and kernel enforcement.
-    pub fn new(
-        id: GrantId,
-        host_path: PathBuf,
-        access: AccessMode,
-    ) -> Result<Self, PolicyError> {
+    pub fn new(id: GrantId, host_path: PathBuf, access: AccessMode) -> Result<Self, PolicyError> {
         validate_host_path(&host_path)?;
-        Ok(Self { id, host_path, access })
+        Ok(Self {
+            id,
+            host_path,
+            access,
+        })
     }
 }
 
@@ -151,7 +151,10 @@ impl IsolationProfile {
         }
 
         for (index, grant) in user_grants.iter().enumerate() {
-            if user_grants[..index].iter().any(|prior| prior.id == grant.id) {
+            if user_grants[..index]
+                .iter()
+                .any(|prior| prior.id == grant.id)
+            {
                 return Err(PolicyError::DuplicateGrantId);
             }
         }
@@ -210,7 +213,13 @@ fn validate_host_path(path: &Path) -> Result<(), PolicyError> {
     if !path.is_absolute() {
         return Err(PolicyError::RelativeHostPath);
     }
-    if path.components().any(|component| !matches!(component, Component::RootDir | Component::Normal(_))) {
+    if path
+        .components()
+        .any(|component| !matches!(component, Component::RootDir | Component::Normal(_)))
+    {
+        return Err(PolicyError::NonNormalizedHostPath);
+    }
+    if path.to_string_lossy().contains('\0') {
         return Err(PolicyError::NonNormalizedHostPath);
     }
     if path == Path::new("/") {
@@ -285,7 +294,15 @@ mod tests {
 
     #[test]
     fn app_identity_is_restricted_to_a_stable_slug() {
-        for invalid in ["", "../escape", "Uppercase", "two words", ".", "..", "app/name"] {
+        for invalid in [
+            "",
+            "../escape",
+            "Uppercase",
+            "two words",
+            ".",
+            "..",
+            "app/name",
+        ] {
             assert_eq!(AppId::parse(invalid), Err(PolicyError::InvalidAppId));
         }
         assert_eq!(AppId::parse("app_01.test").unwrap().as_str(), "app_01.test");
@@ -340,14 +357,24 @@ mod tests {
                 && mount.access == AccessMode::ReadWrite
                 && mount.purpose == MountPurpose::PrivateState
         }));
-        assert!(!plan.mounts.iter().any(|mount| mount.host_path == Path::new("/home")));
-        assert!(!plan.mounts.iter().any(|mount| mount.host_path == Path::new("/")));
+        assert!(!plan
+            .mounts
+            .iter()
+            .any(|mount| mount.host_path == Path::new("/home")));
+        assert!(!plan
+            .mounts
+            .iter()
+            .any(|mount| mount.host_path == Path::new("/")));
     }
 
     #[test]
     fn runtime_roots_are_always_read_only() {
         let plan = profile().plan();
-        let runtime = plan.mounts.iter().find(|mount| mount.purpose == MountPurpose::Runtime).unwrap();
+        let runtime = plan
+            .mounts
+            .iter()
+            .find(|mount| mount.purpose == MountPurpose::Runtime)
+            .unwrap();
         assert_eq!(runtime.access, AccessMode::ReadOnly);
     }
 
@@ -368,10 +395,17 @@ mod tests {
         )
         .unwrap();
         let plan = profile.plan();
-        let selected = plan.mounts.iter().find(|mount| {
-            mount.purpose == MountPurpose::UserGrant(GrantId::parse("selected-docs").unwrap())
-        }).unwrap();
-        assert_eq!(selected.guest_path, Path::new("/run/nexa/grants/selected-docs"));
+        let selected = plan
+            .mounts
+            .iter()
+            .find(|mount| {
+                mount.purpose == MountPurpose::UserGrant(GrantId::parse("selected-docs").unwrap())
+            })
+            .unwrap();
+        assert_eq!(
+            selected.guest_path,
+            Path::new("/run/nexa/grants/selected-docs")
+        );
         assert_eq!(selected.access, AccessMode::ReadOnly);
     }
 
@@ -393,7 +427,8 @@ mod tests {
             GrantId::parse("docs").unwrap(),
             PathBuf::from("/home/user/Documents"),
             AccessMode::ReadOnly,
-        ).unwrap();
+        )
+        .unwrap();
         let second = UserFileGrant::new(
             GrantId::parse("docs").unwrap(),
             PathBuf::from("/home/user/Downloads"),
@@ -409,6 +444,27 @@ mod tests {
         assert_eq!(result.unwrap_err(), PolicyError::DuplicateGrantId);
     }
 
+    #[test]
+    fn too_many_user_grants_are_rejected() {
+        let grants = (0..=MAX_USER_GRANTS)
+            .map(|index| {
+                UserFileGrant::new(
+                    GrantId::parse(format!("grant-{index}")).unwrap(),
+                    PathBuf::from(format!("/home/user/grant-{index}")),
+                    AccessMode::ReadOnly,
+                )
+                .unwrap()
+            })
+            .collect();
+        let result = IsolationProfile::new(
+            app_id(),
+            PathBuf::from("/var/lib/nexa/apps/demo-app"),
+            PathBuf::from("/var/tmp/nexa/demo-app"),
+            vec![],
+            grants,
+        );
+        assert_eq!(result.unwrap_err(), PolicyError::TooManyUserGrants);
+    }
     #[test]
     fn too_many_roots_and_grants_are_rejected() {
         let roots = (0..=MAX_RUNTIME_ROOTS)
