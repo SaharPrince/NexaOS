@@ -218,8 +218,17 @@ impl BubblewrapLayout {
         let resolved_metadata = executable
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let bwrap_metadata = bwrap
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let state_metadata = state_root
+            .join(spec.app_id())
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
 
         if !pinned_metadata.is_file()
+            || bwrap_metadata.mode() & 0o111 == 0
+            || state_metadata.mode() & 0o077 != 0
             || pinned_metadata.dev() != resolved_metadata.dev()
             || pinned_metadata.ino() != resolved_metadata.ino()
             || !bwrap.is_file()
@@ -251,7 +260,13 @@ impl BubblewrapLayout {
                 .map_err(|_| GateError::InvalidSandboxLayout)?,
         );
         let wine = canonical_file(&wine_host_path)?;
-        if !wine.is_file() || !wine.starts_with(&runtime) {
+        let wine_metadata = wine
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        if !wine.is_file()
+            || wine_metadata.mode() & 0o111 == 0
+            || !wine.starts_with(&runtime)
+        {
             return Err(GateError::InvalidSandboxLayout);
         }
 
@@ -346,6 +361,11 @@ mod tests {
         std::fs::create_dir_all(runtime.join("usr/bin")).unwrap();
         std::fs::create_dir_all(&apps).unwrap();
         std::fs::create_dir_all(state_root.join("demo-app")).unwrap();
+        std::fs::set_permissions(
+            state_root.join("demo-app"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
         let bwrap = root.join("bwrap");
         let wine = runtime.join("usr/bin/wine");
         let exe = apps.join("demo.exe");
