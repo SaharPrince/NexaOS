@@ -414,7 +414,10 @@ mod tests {
             wine_in_sandbox: PathBuf::from("/usr/bin/wine"),
         };
         let launch = LaunchSpec::new("demo-app", outside).unwrap();
-        assert_eq!(layout.plan(&launch), Err(GateError::InvalidSandboxLayout));
+        assert!(matches!(
+            layout.plan(&launch),
+            Err(GateError::InvalidSandboxLayout)
+        ));
         std::fs::remove_dir_all(root).unwrap();
     }
 
