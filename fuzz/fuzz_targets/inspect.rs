@@ -1,11 +1,11 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use nexa_inspect::inspect;
+use nexa_inspect::{inspect, plan_image_layout, ImageLayoutLimits};
 
 fn decode_hex_seed(data: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(data).ok()?;
-    let hex = text.strip_prefix("NEXA-PE-HEX\n")?;
+    let hex = text.strip_prefix("NEXA-PE-HEX\\n")?;
     let digits: Vec<u8> = hex
         .bytes()
         .filter(|byte| !byte.is_ascii_whitespace())
@@ -25,10 +25,23 @@ fn decode_hex_seed(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    // The checked-in corpus uses a text-safe hex envelope so the seed fixtures
-    // can be reviewed in Git. Decode recognized fixtures before parsing;
-    // arbitrary libFuzzer mutations are still passed to the parser directly.
+    // The checked-in corpus uses a text-safe hex envelope so seed fixtures
+    // remain reviewable in Git. Arbitrary libFuzzer mutations are passed
+    // directly to the parser.
     let decoded = decode_hex_seed(data);
     let input = decoded.as_deref().unwrap_or(data);
-    let _ = inspect(input);
+
+    // Exercise the data-only parser and the bounded image-layout planner as
+    // one pipeline. The strict cap keeps malformed size fields from turning
+    // a fuzz iteration into unbounded memory use. No executable is launched.
+    if let Ok(report) = inspect(input) {
+        let _ = plan_image_layout(
+            &report,
+            input.len() as u64,
+            ImageLayoutLimits {
+                max_image_size: 64 * 1024 * 1024,
+                max_sections: 96,
+            },
+        );
+    }
 });
