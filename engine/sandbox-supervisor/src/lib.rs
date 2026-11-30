@@ -278,6 +278,7 @@ pub enum GateError {
     ResourceVerificationFailed,
     LandlockEnforcementFailed,
     SeccompEnforcementFailed,
+    DescriptorHandoffFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -462,6 +463,21 @@ pub struct BubblewrapPlan {
     _pinned_landlock_helper: std::fs::File,
     // Pins the verified Wine runtime file, not just its mutable pathname.
     _pinned_wine: std::fs::File,
+}
+
+#[cfg(target_os = "linux")]
+impl BubblewrapPlan {
+    /// The exact source descriptors referenced by the fixed Bubblewrap args.
+    /// These are the only descriptors that may survive the systemd-run exec.
+    fn pinned_source_fds(&self) -> [std::os::fd::RawFd; 4] {
+        use std::os::fd::AsRawFd;
+        [
+            self._pinned_executable.as_raw_fd(),
+            self._pinned_state.as_raw_fd(),
+            self._pinned_landlock_helper.as_raw_fd(),
+            self._pinned_wine.as_raw_fd(),
+        ]
+    }
 }
 
 #[cfg(unix)]
@@ -756,8 +772,68 @@ pub struct SystemdScopePlan {
     _bubblewrap: BubblewrapPlan,
 }
 
+/// Configure a child process so only an explicit descriptor allowlist survives exec.
+/// This function must only be used for the immediately-following spawn; it does not
+/// change the parent process's FD flags.
+#[cfg(target_os = "linux")]
+fn install_descriptor_handoff(
+    command: &mut std::process::Command,
+    descriptors: [std::os::fd::RawFd; 4],
+) -> Result<(), GateError> {
+    // Validate the whitelist in the parent before installing a pre-exec hook.
+    for (index, fd) in descriptors.iter().enumerate() {
+        if *fd < 3
+            || descriptors[..index].iter().any(|previous| previous == fd)
+            || unsafe { libc::fcntl(*fd, libc::F_GETFD) } == -1
+        {
+            return Err(GateError::DescriptorHandoffFailed);
+        }
+    }
+
+    use std::os::unix::process::CommandExt;
+    // close_range(CLOEXEC) prevents every unrelated descriptor from crossing
+    // exec. Only the four descriptors referenced by bwrap's --*-bind-fd args
+    // are then made inheritable. There is intentionally no fallback on kernels
+    // that lack close_range(CLOSE_RANGE_CLOEXEC).
+    unsafe {
+        command.pre_exec(move || {
+            let result = libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            );
+            if result == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            for fd in descriptors {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 impl SystemdScopePlan {
+    /// Prepare the systemd-run command with strict descriptor inheritance.
+    /// No process is started by this method; callers must still verify the
+    /// created scope and its child process before any launch permit is issued.
+    #[cfg(target_os = "linux")]
+    pub fn prepare_command(&self) -> Result<std::process::Command, GateError> {
+        let mut command = std::process::Command::new(&self.program);
+        command.args(&self.args);
+        install_descriptor_handoff(&mut command, self._bubblewrap.pinned_source_fds())?;
+        Ok(command)
+    }
+
     pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: BubblewrapPlan) -> Self {
         use std::ffi::OsString;
         let unit_name = format!("nexa-app-{}.scope", bubblewrap.app_id);
