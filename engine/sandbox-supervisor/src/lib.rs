@@ -322,7 +322,9 @@ impl BubblewrapLayout {
         let wine_metadata = wine
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
-        if !wine_metadata.is_file() || wine_metadata.mode() & 0o111 == 0 || wine_metadata.mode() & 0o022 != 0
+        if !wine_metadata.is_file()
+            || wine_metadata.mode() & 0o111 == 0
+            || wine_metadata.mode() & 0o022 != 0
         {
             return Err(GateError::InvalidSandboxLayout);
         }
