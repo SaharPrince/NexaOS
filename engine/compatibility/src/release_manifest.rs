@@ -527,13 +527,22 @@ mod tests {
         );
 
         value.signature.signature = format!("{}==", "A".repeat(85)) + "B";
-        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+        assert_eq!(
+            value.validate(),
+            Err(ReleaseManifestError::InvalidSignatureEnvelope)
+        );
 
         value.signature.signature = format!("{}==", "A".repeat(84)) + "!!";
-        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+        assert_eq!(
+            value.validate(),
+            Err(ReleaseManifestError::InvalidSignatureEnvelope)
+        );
 
         value.signature.signature = "A".repeat(87);
-        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+        assert_eq!(
+            value.validate(),
+            Err(ReleaseManifestError::InvalidSignatureEnvelope)
+        );
     }
 
     #[test]
