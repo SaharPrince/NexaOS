@@ -20,6 +20,7 @@ REQUIRED_CHECKS = (
     "task_manager_sampling",
     "qt_mouse_activation",
     "file_browser_dialog",
+    "bubblewrap_binary",
 )
 MAX_REPORT_BYTES = 8192
 
