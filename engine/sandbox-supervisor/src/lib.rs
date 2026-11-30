@@ -100,6 +100,7 @@ pub enum GateError {
     EnforcementIncomplete,
     InvalidSandboxLayout,
     InvalidResourcePolicy,
+    ResourceVerificationFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -397,6 +398,51 @@ impl SystemdResourceLimits {
     }
 }
 
+/// Parse systemd's read-back properties and compare them with the requested
+/// resource policy. This validates text supplied by a future trusted systemd
+/// query; it does not itself query systemd or prove process membership.
+#[cfg(unix)]
+fn verify_systemd_scope_properties(
+    output: &str,
+    limits: SystemdResourceLimits,
+) -> Result<(), GateError> {
+    use std::collections::BTreeMap;
+
+    let mut properties = BTreeMap::new();
+    for line in output.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(GateError::ResourceVerificationFailed);
+        };
+        if key.is_empty() || value.is_empty() || properties.insert(key, value).is_some() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+
+    let expected_cpu_quota = u64::from(limits.cpu_quota_percent) * 10_000;
+    let expected = [
+        ("ActiveState", "active".to_string()),
+        ("SubState", "running".to_string()),
+        ("MemoryMax", limits.memory_max_bytes.to_string()),
+        ("CPUQuotaPerSecUSec", expected_cpu_quota.to_string()),
+        ("TasksMax", limits.tasks_max.to_string()),
+        ("IOWeight", limits.io_weight.to_string()),
+        ("KillMode", "control-group".to_string()),
+        ("NoNewPrivileges", "yes".to_string()),
+    ];
+    for (key, value) in expected {
+        if properties.get(key).copied() != Some(value.as_str()) {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    let cgroup = properties
+        .get("ControlGroup")
+        .ok_or(GateError::ResourceVerificationFailed)?;
+    if !cgroup.starts_with('/') || *cgroup == "/" || cgroup.contains("/../") {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(())
+}
+
 /// Argument-vector-only systemd scope wrapper around a Bubblewrap plan.
 /// The caller must later verify the resulting cgroup properties before any
 /// enforcement receipt can be issued; these arguments alone are not evidence.
@@ -552,6 +598,59 @@ mod tests {
         assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 100, 4097, 100).is_err());
         assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 100, 128, 0).is_err());
         assert!(SystemdResourceLimits::new(512 * 1024 * 1024, 100, 128, 10_001).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn systemd_scope_readback_requires_exact_active_resource_controls() {
+        let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
+        let output = concat!(
+            "ActiveState=active\n",
+            "SubState=running\n",
+            "ControlGroup=/user.slice/user-1000.slice/app.slice/nexa.scope\n",
+            "MemoryMax=536870912\n",
+            "CPUQuotaPerSecUSec=1500000\n",
+            "TasksMax=256\n",
+            "IOWeight=500\n",
+            "KillMode=control-group\n",
+            "NoNewPrivileges=yes\n"
+        );
+        assert_eq!(verify_systemd_scope_properties(output, limits), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn systemd_scope_readback_rejects_missing_duplicate_and_weak_properties() {
+        let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
+        let missing = "ActiveState=active\nSubState=running\n";
+        assert_eq!(
+            verify_systemd_scope_properties(missing, limits),
+            Err(GateError::ResourceVerificationFailed)
+        );
+
+        let duplicate = concat!(
+            "ActiveState=active\nActiveState=active\n",
+            "SubState=running\nControlGroup=/user.slice/nexa.scope\n",
+            "MemoryMax=536870912\nCPUQuotaPerSecUSec=1500000\n",
+            "TasksMax=256\nIOWeight=500\nKillMode=control-group\n",
+            "NoNewPrivileges=yes\n"
+        );
+        assert_eq!(
+            verify_systemd_scope_properties(duplicate, limits),
+            Err(GateError::ResourceVerificationFailed)
+        );
+
+        let weak = concat!(
+            "ActiveState=active\nSubState=running\n",
+            "ControlGroup=/user.slice/nexa.scope\n",
+            "MemoryMax=1073741824\nCPUQuotaPerSecUSec=1500000\n",
+            "TasksMax=256\nIOWeight=500\nKillMode=process\n",
+            "NoNewPrivileges=no\n"
+        );
+        assert_eq!(
+            verify_systemd_scope_properties(weak, limits),
+            Err(GateError::ResourceVerificationFailed)
+        );
     }
 
     #[cfg(unix)]
