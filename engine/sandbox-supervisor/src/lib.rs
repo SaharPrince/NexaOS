@@ -212,6 +212,7 @@ fn open_file_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, Gat
         .metadata()
         .map_err(|_| GateError::InvalidSandboxLayout)?
         .is_file()
+    {
         return Err(GateError::InvalidSandboxLayout);
     }
     Ok(file)
