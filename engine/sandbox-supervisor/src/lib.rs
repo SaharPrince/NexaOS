@@ -919,10 +919,7 @@ mod tests {
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::process::Command;
 
-        let root = std::env::temp_dir().join(format!(
-            "nexa-fd-handoff-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("nexa-fd-handoff-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
 
@@ -958,13 +955,8 @@ mod tests {
             assert!(fd >= 0, "could not duplicate approved descriptor");
             pinned.push(unsafe { std::fs::File::from_raw_fd(fd) });
         }
-        let denied_fd = unsafe {
-            libc::fcntl(
-                denied_source.as_raw_fd(),
-                libc::F_DUPFD_CLOEXEC,
-                10_010,
-            )
-        };
+        let denied_fd =
+            unsafe { libc::fcntl(denied_source.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10_010) };
         assert!(denied_fd >= 0, "could not duplicate unapproved descriptor");
         let denied = unsafe { std::fs::File::from_raw_fd(denied_fd) };
 
@@ -995,7 +987,10 @@ mod tests {
         .unwrap();
 
         let status = command.status().unwrap();
-        assert!(status.success(), "descriptor-handoff child failed: {status}");
+        assert!(
+            status.success(),
+            "descriptor-handoff child failed: {status}"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
