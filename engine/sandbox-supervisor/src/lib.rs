@@ -179,6 +179,7 @@ pub fn authorize_launch(spec: &LaunchSpec) -> Result<LaunchPermit, GateError> {
 pub struct BubblewrapPlan {
     pub program: PathBuf,
     pub args: Vec<std::ffi::OsString>,
+    app_id: String,
     // Keeping this File alive pins the executable inode while the plan exists.
     // A future spawner must deliberately pass this FD through exec to bwrap.
     _pinned_executable: std::fs::File,
@@ -354,6 +355,7 @@ impl BubblewrapLayout {
         Ok(BubblewrapPlan {
             program: bwrap,
             args,
+            app_id: spec.app_id().to_owned(),
             _pinned_executable: pinned_executable,
         })
     }
@@ -405,6 +407,7 @@ impl SystemdResourceLimits {
 fn verify_systemd_scope_properties(
     output: &str,
     limits: SystemdResourceLimits,
+    expected_unit_name: &str,
 ) -> Result<(), GateError> {
     use std::collections::BTreeMap;
 
@@ -437,7 +440,11 @@ fn verify_systemd_scope_properties(
     let cgroup = properties
         .get("ControlGroup")
         .ok_or(GateError::ResourceVerificationFailed)?;
-    if !cgroup.starts_with('/') || *cgroup == "/" || cgroup.contains("/../") {
+    if !cgroup.starts_with('/')
+        || *cgroup == "/"
+        || cgroup.contains("/../")
+        || !cgroup.ends_with(expected_unit_name)
+    {
         return Err(GateError::ResourceVerificationFailed);
     }
     Ok(())
@@ -451,6 +458,7 @@ fn verify_systemd_scope_properties(
 pub struct SystemdScopePlan {
     pub program: PathBuf,
     pub args: Vec<std::ffi::OsString>,
+    pub unit_name: String,
 }
 
 #[cfg(unix)]
@@ -460,10 +468,12 @@ impl SystemdScopePlan {
         bubblewrap: &BubblewrapPlan,
     ) -> Self {
         use std::ffi::OsString;
+        let unit_name = format!("nexa-app-{}.scope", bubblewrap.app_id);
         let mut args = vec![
             OsString::from("--user"),
             OsString::from("--scope"),
             OsString::from("--quiet"),
+            OsString::from(format!("--unit={unit_name}")),
             OsString::from(format!("--property=MemoryMax={}", limits.memory_max_bytes)),
             OsString::from(format!("--property=CPUQuota={}%", limits.cpu_quota_percent)),
             OsString::from(format!("--property=TasksMax={}", limits.tasks_max)),
@@ -484,6 +494,7 @@ impl SystemdScopePlan {
         Self {
             program: PathBuf::from("/usr/bin/systemd-run"),
             args,
+            unit_name,
         }
     }
 }
@@ -607,7 +618,7 @@ mod tests {
         let output = concat!(
             "ActiveState=active\n",
             "SubState=running\n",
-            "ControlGroup=/user.slice/user-1000.slice/app.slice/nexa.scope\n",
+            "ControlGroup=/user.slice/user-1000.slice/app.slice/nexa-app-demo-app.scope\n",
             "MemoryMax=536870912\n",
             "CPUQuotaPerSecUSec=1500000\n",
             "TasksMax=256\n",
@@ -615,7 +626,7 @@ mod tests {
             "KillMode=control-group\n",
             "NoNewPrivileges=yes\n"
         );
-        assert_eq!(verify_systemd_scope_properties(output, limits), Ok(()));
+        assert_eq!(verify_systemd_scope_properties(output, limits, "nexa-app-demo-app.scope"), Ok(()));
     }
 
     #[cfg(unix)]
@@ -624,19 +635,19 @@ mod tests {
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
         let missing = "ActiveState=active\nSubState=running\n";
         assert_eq!(
-            verify_systemd_scope_properties(missing, limits),
+            verify_systemd_scope_properties(missing, limits, "nexa-app-demo-app.scope"),
             Err(GateError::ResourceVerificationFailed)
         );
 
         let duplicate = concat!(
             "ActiveState=active\nActiveState=active\n",
-            "SubState=running\nControlGroup=/user.slice/nexa.scope\n",
+            "SubState=running\nControlGroup=/user.slice/nexa-app-demo-app.scope\n",
             "MemoryMax=536870912\nCPUQuotaPerSecUSec=1500000\n",
             "TasksMax=256\nIOWeight=500\nKillMode=control-group\n",
             "NoNewPrivileges=yes\n"
         );
         assert_eq!(
-            verify_systemd_scope_properties(duplicate, limits),
+            verify_systemd_scope_properties(duplicate, limits, "nexa-app-demo-app.scope"),
             Err(GateError::ResourceVerificationFailed)
         );
 
@@ -648,7 +659,7 @@ mod tests {
             "NoNewPrivileges=no\n"
         );
         assert_eq!(
-            verify_systemd_scope_properties(weak, limits),
+            verify_systemd_scope_properties(weak, limits, "nexa-app-demo-app.scope"),
             Err(GateError::ResourceVerificationFailed)
         );
     }
@@ -669,6 +680,8 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert_eq!(plan.program, PathBuf::from("/usr/bin/systemd-run"));
+        assert_eq!(plan.unit_name, "nexa-app-demo-app.scope");
+        assert!(args.contains(&"--unit=nexa-app-demo-app.scope".to_string()));
         assert!(args.contains(&"--user".to_string()));
         assert!(args.contains(&"--scope".to_string()));
         assert!(args.contains(&"--property=MemoryMax=536870912".to_string()));
