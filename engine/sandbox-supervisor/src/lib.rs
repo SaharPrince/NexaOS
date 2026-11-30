@@ -51,26 +51,46 @@ impl LaunchSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RequiredControl {
-    UserNamespace, MountNamespace, PidNamespace, IpcNamespace, NetworkNamespace,
-    ReadOnlyRuntimeView, PrivateApplicationState, DescriptorHygiene, MinimalEnvironment,
-    LandlockFilesystemPolicy, SeccompSyscallPolicy, ResourceLimits, NetworkDefaultDeny,
+    UserNamespace,
+    MountNamespace,
+    PidNamespace,
+    IpcNamespace,
+    NetworkNamespace,
+    ReadOnlyRuntimeView,
+    PrivateApplicationState,
+    DescriptorHygiene,
+    MinimalEnvironment,
+    LandlockFilesystemPolicy,
+    SeccompSyscallPolicy,
+    ResourceLimits,
+    NetworkDefaultDeny,
     ProcessTreeSupervision,
 }
 
 pub const REQUIRED_CONTROLS: [RequiredControl; 14] = [
-    RequiredControl::UserNamespace, RequiredControl::MountNamespace,
-    RequiredControl::PidNamespace, RequiredControl::IpcNamespace,
-    RequiredControl::NetworkNamespace, RequiredControl::ReadOnlyRuntimeView,
-    RequiredControl::PrivateApplicationState, RequiredControl::DescriptorHygiene,
-    RequiredControl::MinimalEnvironment, RequiredControl::LandlockFilesystemPolicy,
-    RequiredControl::SeccompSyscallPolicy, RequiredControl::ResourceLimits,
-    RequiredControl::NetworkDefaultDeny, RequiredControl::ProcessTreeSupervision,
+    RequiredControl::UserNamespace,
+    RequiredControl::MountNamespace,
+    RequiredControl::PidNamespace,
+    RequiredControl::IpcNamespace,
+    RequiredControl::NetworkNamespace,
+    RequiredControl::ReadOnlyRuntimeView,
+    RequiredControl::PrivateApplicationState,
+    RequiredControl::DescriptorHygiene,
+    RequiredControl::MinimalEnvironment,
+    RequiredControl::LandlockFilesystemPolicy,
+    RequiredControl::SeccompSyscallPolicy,
+    RequiredControl::ResourceLimits,
+    RequiredControl::NetworkDefaultDeny,
+    RequiredControl::ProcessTreeSupervision,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateError {
-    InvalidApplicationId, ExecutablePathMustBeAbsolute, UnsupportedExecutableType,
-    BackendUnavailable, EnforcementIncomplete,
+    InvalidApplicationId,
+    ExecutablePathMustBeAbsolute,
+    UnsupportedExecutableType,
+    BackendUnavailable,
+    EnforcementIncomplete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,8 +100,13 @@ pub struct LaunchPermit {
 }
 
 impl LaunchPermit {
-    pub fn app_id(&self) -> &str { &self.app_id }
-    pub fn enforced_controls(&self) -> &[RequiredControl] { &self.controls }
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    pub fn enforced_controls(&self) -> &[RequiredControl] {
+        &self.controls
+    }
 }
 
 /// Private construction prevents callers from manufacturing an enforcement
