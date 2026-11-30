@@ -397,7 +397,8 @@ impl BubblewrapLayout {
         arg!("/proc");
         arg!("--dir");
         arg!("/dev");
-        arg!("--dev");        arg!("/dev");
+        arg!("--dev");
+        arg!("/dev");
         arg!("--dir");
         arg!("/tmp");
         arg!("--tmpfs");
@@ -796,7 +797,8 @@ mod tests {
         assert!(args.contains(&"--property=KillMode=control-group".to_string()));
         assert!(args.contains(&"--property=SendSIGKILL=yes".to_string()));
         assert!(args.contains(&"--property=CollectMode=inactive-or-failed".to_string()));
-        assert!(args.contains(&"--property=NoNewPrivileges=yes".to_string()));        assert!(args.contains(&"--".to_string()));
+        assert!(args.contains(&"--property=NoNewPrivileges=yes".to_string()));
+        assert!(args.contains(&"--".to_string()));
         assert!(args.iter().all(|arg| arg != "sh" && arg != "-c"));
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
         std::fs::remove_dir_all(root).unwrap();
