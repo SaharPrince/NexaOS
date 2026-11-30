@@ -36,6 +36,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    if let Err(error) = nexa_sandbox_supervisor::enforce_seccomp_syscall_policy() {
+        eprintln!("NexaOS refused launch: required seccomp policy was not enforced: {error:?}");
+        return ExitCode::FAILURE;
+    }
+
     // exec() replaces this single-threaded helper. No intermediate shell or
     // extra process is created, and Wine inherits the Landlock restrictions.
     let error = std::process::Command::new("/usr/bin/wine")
@@ -82,6 +87,28 @@ fn self_test() -> Result<(), String> {
 
     nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
         .map_err(|error| format!("apply required policy: {error:?}"))?;
+
+    nexa_sandbox_supervisor::enforce_seccomp_syscall_policy()
+        .map_err(|error| format!("apply required seccomp policy: {error:?}"))?;
+
+    // name_to_handle_at with an invalid dirfd would return EBADF if allowed.
+    // EPERM therefore confirms that the seccomp rule, not ordinary privileges,
+    // rejected the syscall.
+    let name_handle_result = unsafe {
+        libc::syscall(
+            libc::SYS_name_to_handle_at as libc::c_long,
+            -1 as libc::c_int,
+            std::ptr::null::<libc::c_char>(),
+            std::ptr::null_mut::<libc::c_void>(),
+            std::ptr::null_mut::<libc::c_int>(),
+            0 as libc::c_int,
+        )
+    };
+    if name_handle_result != -1
+        || std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM)
+    {
+        return Err("seccomp did not deny name_to_handle_at with EPERM".to_string());
+    }
 
     fs::write(&state_file, b"state")
         .map_err(|error| format!("app-state write should be allowed: {error}"))?;
