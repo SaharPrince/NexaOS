@@ -99,6 +99,7 @@ pub enum GateError {
     BackendUnavailable,
     EnforcementIncomplete,
     InvalidSandboxLayout,
+    InvalidResourcePolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,7 +386,7 @@ impl SystemdResourceLimits {
             || !(1..=4096).contains(&tasks_max)
             || !(1..=10_000).contains(&io_weight)
         {
-            return Err(GateError::InvalidSandboxLayout);
+            return Err(GateError::InvalidResourcePolicy);
         }
         Ok(Self {
             memory_max_bytes,
@@ -547,7 +548,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn systemd_scope_plan_wraps_bubblewrap_without_a_shell() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
