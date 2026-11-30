@@ -400,10 +400,10 @@ impl SystemdResourceLimits {
     }
 }
 
-/// Parse systemd's read-back properties and compare them with the requested
-/// resource policy. This validates text supplied by a future trusted systemd
-/// query; it does not itself query systemd or prove process membership.
-#[cfg(unix)]
+/// Test-only parser for systemd read-back properties. It validates fixture text;
+/// it does not query systemd or prove process membership. Remove cfg(test) only
+/// when the real backend wires this verifier to a trusted systemd query.
+#[cfg(all(unix, test))]
 fn verify_systemd_scope_properties(
     output: &str,
     limits: SystemdResourceLimits,
@@ -463,10 +463,7 @@ pub struct SystemdScopePlan {
 
 #[cfg(unix)]
 impl SystemdScopePlan {
-    pub fn from_bubblewrap(
-        limits: SystemdResourceLimits,
-        bubblewrap: &BubblewrapPlan,
-    ) -> Self {
+    pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: &BubblewrapPlan) -> Self {
         use std::ffi::OsString;
         let unit_name = format!("nexa-app-{}.scope", bubblewrap.app_id);
         let mut args = vec![
@@ -682,8 +679,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn systemd_scope_plan_wraps_bubblewrap_without_a_shell() {
-        let root =
-            std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
         let bwrap = layout.plan(&request).unwrap();
