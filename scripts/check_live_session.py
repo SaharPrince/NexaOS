@@ -21,6 +21,7 @@ REQUIRED_CHECKS = (
     "qt_mouse_activation",
     "file_browser_dialog",
     "bubblewrap_binary",
+    "bubblewrap_security_options",
 )
 MAX_REPORT_BYTES = 8192
 
