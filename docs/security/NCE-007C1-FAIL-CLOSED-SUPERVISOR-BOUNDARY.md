@@ -98,3 +98,10 @@ This is a permission-mode check, not a complete trust/ownership proof. The insta
 The supervisor now has a typed, bounded resource-policy value and an argument-vector-only `systemd-run --user --scope` plan that wraps the existing Bubblewrap plan. The policy bounds memory (64 MiB–64 GiB), CPU quota (1–1000%), task count (1–4096), and systemd I/O weight (1–10000). Invalid or effectively unbounded values are rejected before a plan is constructed.
 
 This is **planning only**: it does not invoke systemd, create a transient scope, or verify that the requested cgroup controllers and properties were applied. `IOWeight` is a relative weight, not a hard bandwidth cap. Before any future launcher is enabled, integration must confirm the active cgroup path and read back the effective memory, CPU, task and I/O controls. If the user manager, cgroup v2, or required controllers are unavailable, launch must remain blocked. The resource plan is not an enforcement receipt.
+
+
+### Systemd scope accounting and resource read-back
+
+The transient-scope plan now requests systemd accounting for memory, CPU and tasks, plus control-group process killing, forced final SIGKILL, inactive/failed unit collection, and `NoNewPrivileges`. A strict property parser checks a future trusted `systemctl show` response for an active/running scope, the requested MemoryMax, CPU quota, TasksMax and IOWeight, control-group kill mode, `NoNewPrivileges=yes`, and a non-root cgroup path. Duplicate, missing, empty, or mismatched properties are rejected.
+
+This is still not a systemd client and does not query the manager. The parser only validates supplied read-back text; a future backend must obtain that text from the correct transient unit, verify that the launched Bubblewrap/Wine process belongs to the returned cgroup, and confirm the effective cgroup-v2 controller files. Until those checks are wired into the private enforcement receipt, the Linux backend remains unavailable and launch stays blocked. `IOWeight` remains a relative I/O priority, not a hard throughput limit.
