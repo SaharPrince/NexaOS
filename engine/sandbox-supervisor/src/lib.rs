@@ -638,6 +638,7 @@ mod tests {
             "--unshare-uts",
             "--ro-bind",
             "--ro-bind-fd",
+            "--bind-fd",
             "--clearenv",
             "--die-with-parent",
             "--new-session",
@@ -913,6 +914,32 @@ mod tests {
         let mut contents = Vec::new();
         pinned.read_to_end(&mut contents).unwrap();
         assert_eq!(contents, b"original pinned fixture");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn openat2_pins_app_state_directory_across_path_replacement() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "nexa-openat2-state-race-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let state_root = root.join("state");
+        let app_state = state_root.join("demo-app");
+        std::fs::create_dir_all(&app_state).unwrap();
+        let pinned = open_directory_beneath(&state_root, &app_state).unwrap();
+        let pinned_inode = pinned.metadata().unwrap().ino();
+
+        let replacement = state_root.join("replacement");
+        std::fs::create_dir(&replacement).unwrap();
+        std::fs::rename(&app_state, state_root.join("old-state")).unwrap();
+        std::fs::rename(&replacement, &app_state).unwrap();
+
+        assert_ne!(pinned_inode, std::fs::metadata(&app_state).unwrap().ino());
+        assert_eq!(pinned.metadata().unwrap().ino(), pinned_inode);
         std::fs::remove_dir_all(root).unwrap();
     }
 
