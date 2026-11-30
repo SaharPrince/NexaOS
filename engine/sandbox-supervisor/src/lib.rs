@@ -460,6 +460,8 @@ pub struct BubblewrapPlan {
     _pinned_state: std::fs::File,
     // Pins the verified, dedicated Landlock helper bound into the sandbox.
     _pinned_landlock_helper: std::fs::File,
+    // Pins the verified Wine runtime file, not just its mutable pathname.
+    _pinned_wine: std::fs::File,
 }
 
 #[cfg(unix)]
@@ -585,6 +587,13 @@ impl BubblewrapLayout {
             std::os::fd::AsRawFd::as_raw_fd(&pinned_landlock_helper).to_string(),
         ));
         arg!("/usr/lib/nexaos/nexa-landlock-exec");
+        // Pin Wine's executable inode too; the read-only runtime bind alone
+        // does not prevent replacement between planning and the eventual bind.
+        arg!("--ro-bind-fd");
+        args.push(std::ffi::OsString::from(
+            std::os::fd::AsRawFd::as_raw_fd(&wine).to_string(),
+        ));
+        args.push(self.wine_in_sandbox.as_os_str().to_owned());
         arg!("--dir");
         arg!("/proc");
         arg!("--proc");
@@ -640,6 +649,7 @@ impl BubblewrapLayout {
             _pinned_executable: pinned_executable,
             _pinned_state: pinned_state,
             _pinned_landlock_helper: pinned_landlock_helper,
+            _pinned_wine: wine,
         })
     }
 }
