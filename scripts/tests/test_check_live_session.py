@@ -36,6 +36,14 @@ class SessionReportValidationTests(unittest.TestCase):
             validate_report(report),
         )
 
+    def test_rejects_missing_bubblewrap_security_capabilities(self):
+        report = self.passing_report()
+        del report["checks"]["bubblewrap_security_options"]
+        self.assertIn(
+            "required check failed: bubblewrap_security_options",
+            validate_report(report),
+        )
+
     def test_rejects_unknown_schema(self):
         report = self.passing_report()
         report["schema_version"] = 2
