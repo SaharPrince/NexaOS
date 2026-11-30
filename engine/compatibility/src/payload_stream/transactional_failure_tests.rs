@@ -34,10 +34,13 @@ impl TransactionalPayloadSink for FailureSink {
 struct ReadFailure { inner: Cursor<Vec<u8>>, fail_after: usize }
 impl Read for ReadFailure {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.inner.position() as usize >= self.fail_after {
+        let position = self.inner.position() as usize;
+        if position >= self.fail_after {
             return Err(io::Error::other("simulated source read failure"));
         }
-        self.inner.read(buffer)
+        let allowed = self.fail_after - position;
+        let request = buffer.len().min(allowed);
+        self.inner.read(&mut buffer[..request])
     }
 }
 
