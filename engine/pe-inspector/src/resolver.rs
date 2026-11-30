@@ -98,6 +98,15 @@ impl fmt::Display for ExportCatalogueError {
 
 impl std::error::Error for ExportCatalogueError {}
 
+fn canonical_module_key(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".dll") {
+        lower
+    } else {
+        format!("{lower}.dll")
+    }
+}
+
 impl ExportCatalogue {
     pub fn new(
         modules: Vec<ExportModule>,
@@ -114,10 +123,14 @@ impl ExportCatalogue {
             if module.name.len() > limits.max_module_name_bytes {
                 return Err(ExportCatalogueError::ModuleNameTooLong { index });
             }
+            let module_key = canonical_module_key(&module.name);
             if modules[..index]
                 .iter()
-                .any(|previous| previous.name.eq_ignore_ascii_case(&module.name))
+                .any(|previous| canonical_module_key(&previous.name) == module_key)
             {
+                // Lookup accepts module names both with and without the
+                // conventional .dll suffix. Reject aliases up front so a
+                // caller cannot make resolution depend on spelling/order.
                 return Err(ExportCatalogueError::DuplicateModuleName { index });
             }
 
@@ -689,6 +702,18 @@ mod tests {
         let error =
             ExportCatalogue::new(vec![module(), duplicate], ExportCatalogueLimits::default())
                 .unwrap_err();
+        assert_eq!(
+            error,
+            ExportCatalogueError::DuplicateModuleName { index: 1 }
+        );
+    }
+
+    #[test]
+    fn rejects_module_names_that_alias_through_the_dll_suffix() {
+        let mut alias = module();
+        alias.name = "KERNEL32".into();
+        let error = ExportCatalogue::new(vec![module(), alias], ExportCatalogueLimits::default())
+            .unwrap_err();
         assert_eq!(
             error,
             ExportCatalogueError::DuplicateModuleName { index: 1 }
