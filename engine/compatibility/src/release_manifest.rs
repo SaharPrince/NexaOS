@@ -445,11 +445,30 @@ fn valid_text(value: &str, limit: usize) -> bool {
     !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
 
+/// Check canonical RFC 4648 base64 encoding for a 64-byte Ed25519
+/// signature. This is syntax validation only; it does not verify the signature.
 fn valid_signature_text(value: &str) -> bool {
-    value.len() == 88
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+    if value.len() != 88 || !value.is_ascii() || !value.ends_with("==") {
+        return false;
+    }
+    let encoded = &value.as_bytes()[..86];
+    if !encoded.iter().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(*byte, b'+' | b'/')
+    }) {
+        return false;
+    }
+
+    // A 64-byte value leaves one byte in the final base64 quantum, so the
+    // low four padding bits in the final data sextet must be zero.
+    let final_sextet = match encoded[85] {
+        b'A'..=b'Z' => encoded[85] - b'A',
+        b'a'..=b'z' => encoded[85] - b'a' + 26,
+        b'0'..=b'9' => encoded[85] - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => return false,
+    };
+    final_sextet & 0b1111 == 0
 }
 
 #[cfg(test)]
@@ -490,9 +509,27 @@ mod tests {
             signature: ReleaseSignatureEnvelope {
                 algorithm: "ed25519".into(),
                 key_id: "release-2026".into(),
-                signature: "A".repeat(88),
+                signature: format!("{}==", "A".repeat(86)),
             },
         }
+    }
+
+    #[test]
+    fn signature_envelope_requires_canonical_64_byte_base64_encoding() {
+        let mut value = manifest();
+        assert!(value.validate().is_ok());
+
+        value.signature.signature = format!("{}=A", "A".repeat(86));
+        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+
+        value.signature.signature = format!("{}==", "A".repeat(85)) + "B";
+        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+
+        value.signature.signature = format!("{}==", "A".repeat(85)) + "B";
+        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
+
+        value.signature.signature = format!("{}==", "A".repeat(85)) + "Q";
+        assert_eq!(value.validate(), Err(ReleaseManifestError::InvalidSignatureEnvelope));
     }
 
     #[test]
