@@ -288,7 +288,6 @@ impl BubblewrapLayout {
         arg!("/tmp");
         arg!("--dir");
         arg!("/app");
-        arg!("--ro-bind");
         arg!("--ro-bind-fd");
         args.push(std::ffi::OsString::from(
             std::os::fd::AsRawFd::as_raw_fd(&pinned_executable).to_string(),
