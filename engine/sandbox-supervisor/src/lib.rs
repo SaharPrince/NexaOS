@@ -709,27 +709,33 @@ impl SystemdResourceLimits {
     }
 }
 
-/// Test-only parser for systemd read-back properties. It validates fixture text;
-/// it does not query systemd or prove process membership. Remove cfg(test) only
-/// when the real backend wires this verifier to a trusted systemd query.
-#[cfg(all(unix, test))]
+/// Parse a trusted `systemctl show` property response. Duplicate, malformed,
+/// missing, or empty properties are rejected.
+#[cfg(unix)]
+fn parse_systemd_scope_properties(
+    output: &str,
+) -> Result<std::collections::BTreeMap<String, String>, GateError> {
+    let mut properties = std::collections::BTreeMap::new();
+    for line in output.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(GateError::ResourceVerificationFailed);
+        };
+        if key.is_empty() || value.is_empty()
+            || properties.insert(key.to_string(), value.to_string()).is_some()
+        {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    Ok(properties)
+}
+
+#[cfg(unix)]
 fn verify_systemd_scope_properties(
     output: &str,
     limits: SystemdResourceLimits,
     expected_unit_name: &str,
 ) -> Result<(), GateError> {
-    use std::collections::BTreeMap;
-
-    let mut properties = BTreeMap::new();
-    for line in output.lines() {
-        let Some((key, value)) = line.split_once('=') else {
-            return Err(GateError::ResourceVerificationFailed);
-        };
-        if key.is_empty() || value.is_empty() || properties.insert(key, value).is_some() {
-            return Err(GateError::ResourceVerificationFailed);
-        }
-    }
-
+    let properties = parse_systemd_scope_properties(output)?;
     let expected_cpu_quota = u64::from(limits.cpu_quota_percent) * 10_000;
     let expected = [
         ("ActiveState", "active".to_string()),
@@ -742,7 +748,7 @@ fn verify_systemd_scope_properties(
         ("NoNewPrivileges", "yes".to_string()),
     ];
     for (key, value) in expected {
-        if properties.get(key).copied() != Some(value.as_str()) {
+        if properties.get(key).map(String::as_str) != Some(value.as_str()) {
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -750,13 +756,131 @@ fn verify_systemd_scope_properties(
         .get("ControlGroup")
         .ok_or(GateError::ResourceVerificationFailed)?;
     if !cgroup.starts_with('/')
-        || *cgroup == "/"
-        || cgroup.contains("/../")
+        || cgroup == "/"
+        || cgroup.split('/').any(|part| part == "..")
         || !cgroup.ends_with(expected_unit_name)
     {
         return Err(GateError::ResourceVerificationFailed);
     }
     Ok(())
+}
+
+/// Verify the kernel's effective cgroup-v2 controls and the actual process
+/// membership. These checks are intentionally separate from systemd's
+/// configuration-property read-back.
+#[cfg(target_os = "linux")]
+fn verify_cgroup_v2_files(
+    cgroup_dir: &Path,
+    expected_cgroup_path: &str,
+    process_id: u32,
+    process_cgroup: &str,
+    process_status: &str,
+    limits: SystemdResourceLimits,
+) -> Result<(), GateError> {
+    let read_value = |name: &str| {
+        std::fs::read_to_string(cgroup_dir.join(name))
+            .map_err(|_| GateError::ResourceVerificationFailed)
+    };
+
+    let memory_max = read_value("memory.max")?
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let tasks_max = read_value("pids.max")?
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let cpu_values: Vec<_> = read_value("cpu.max")?.split_whitespace().map(str::to_string).collect();
+    if cpu_values.len() != 2 {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let cpu_quota = cpu_values[0]
+        .parse::<u64>()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let cpu_period = cpu_values[1]
+        .parse::<u64>()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let cpu_matches = u128::from(cpu_quota) * 100
+        == u128::from(cpu_period) * u128::from(limits.cpu_quota_percent);
+
+    let io_weight = read_value("io.weight")?
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split_whitespace();
+            (fields.next() == Some("default"))
+                .then(|| fields.next()?.parse::<u16>().ok())
+                .flatten()
+        })
+        .ok_or(GateError::ResourceVerificationFailed)?;
+
+    let process_list = read_value("cgroup.procs")?;
+    let process_is_member = process_list
+        .lines()
+        .any(|line| line.trim().parse::<u32>().ok() == Some(process_id));
+    let reported_cgroup = process_cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .ok_or(GateError::ResourceVerificationFailed)?;
+    let no_new_privs = process_status
+        .lines()
+        .find_map(|line| line.strip_prefix("NoNewPrivs:"))
+        .is_some_and(|value| value.trim() == "1");
+
+    if memory_max != limits.memory_max_bytes
+        || !cpu_matches
+        || tasks_max != limits.tasks_max
+        || io_weight != limits.io_weight
+        || !process_is_member
+        || reported_cgroup != expected_cgroup_path
+        || !no_new_privs
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_cgroup_v2_effective_controls(
+    cgroup_path: &str,
+    process_id: u32,
+    limits: SystemdResourceLimits,
+) -> Result<(), GateError> {
+    let root = Path::new("/sys/fs/cgroup");
+    if !root.join("cgroup.controllers").is_file() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let relative = Path::new(cgroup_path)
+        .strip_prefix("/")
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let cgroup_dir = root
+        .join(relative)
+        .canonicalize()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if !cgroup_dir.starts_with(&canonical_root) || !cgroup_dir.is_dir() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let process_cgroup = std::fs::read_to_string(format!("/proc/{process_id}/cgroup"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let process_status = std::fs::read_to_string(format!("/proc/{process_id}/status"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    verify_cgroup_v2_files(
+        &cgroup_dir,
+        cgroup_path,
+        process_id,
+        &process_cgroup,
+        &process_status,
+        limits,
+    )
 }
 
 /// Argument-vector-only systemd scope wrapper around a Bubblewrap plan.
@@ -768,7 +892,8 @@ pub struct SystemdScopePlan {
     pub program: PathBuf,
     pub args: Vec<std::ffi::OsString>,
     pub unit_name: String,
-    // Keep both pinned descriptors alive for the entire wrapped-plan lifetime.
+    limits: SystemdResourceLimits,
+    // Keep the complete Bubblewrap plan and its pinned descriptors alive.
     _bubblewrap: BubblewrapPlan,
 }
 
@@ -834,6 +959,42 @@ impl SystemdScopePlan {
         Ok(command)
     }
 
+    /// Query the active user scope, then verify its effective cgroup-v2 controls
+    /// and the supplied Bubblewrap PID's actual membership. This fails closed if
+    /// systemd, cgroup v2, a required controller, or NoNewPrivs evidence is absent.
+    #[cfg(target_os = "linux")]
+    pub fn verify_process_membership(&self, bubblewrap_pid: u32) -> Result<(), GateError> {
+        let output = std::process::Command::new("/usr/bin/systemctl")
+            .args([
+                "--user",
+                "show",
+                "--no-pager",
+                "--property=ActiveState",
+                "--property=SubState",
+                "--property=ControlGroup",
+                "--property=MemoryMax",
+                "--property=CPUQuotaPerSecUSec",
+                "--property=TasksMax",
+                "--property=IOWeight",
+                "--property=KillMode",
+                "--property=NoNewPrivileges",
+                &self.unit_name,
+            ])
+            .output()
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        if !output.status.success() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        let properties = String::from_utf8(output.stdout)
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        verify_systemd_scope_properties(&properties, self.limits, &self.unit_name)?;
+        let properties = parse_systemd_scope_properties(&properties)?;
+        let cgroup_path = properties
+            .get("ControlGroup")
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        verify_cgroup_v2_effective_controls(cgroup_path, bubblewrap_pid, self.limits)
+    }
+
     pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: BubblewrapPlan) -> Self {
         use std::ffi::OsString;
         let unit_name = format!("nexa-app-{}.scope", bubblewrap.app_id);
@@ -863,6 +1024,7 @@ impl SystemdScopePlan {
             program: PathBuf::from("/usr/bin/systemd-run"),
             args,
             unit_name,
+            limits,
             _bubblewrap: bubblewrap,
         }
     }
