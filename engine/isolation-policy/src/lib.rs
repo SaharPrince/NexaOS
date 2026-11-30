@@ -433,7 +433,8 @@ mod tests {
             GrantId::parse("docs").unwrap(),
             PathBuf::from("/home/user/Downloads"),
             AccessMode::ReadOnly,
-        ).unwrap();
+        )
+        .unwrap();
         let result = IsolationProfile::new(
             app_id(),
             PathBuf::from("/var/lib/nexa/apps/demo-app"),
