@@ -98,6 +98,7 @@ pub enum GateError {
     ExecutablePathContainsTraversal,
     BackendUnavailable,
     EnforcementIncomplete,
+    InvalidSandboxLayout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,11 +166,215 @@ pub fn authorize_launch(spec: &LaunchSpec) -> Result<LaunchPermit, GateError> {
     })
 }
 
+
+/// Fixed, argument-vector-only Bubblewrap profile for NexaOS Wine launches.
+///
+/// This is deliberately a *plan*, not a launch permit: the current backend
+/// remains disabled until descriptor-pinned executable binding, Landlock,
+/// seccomp, cgroup limits, and process-tree supervision are wired and tested.
+/// Paths are passed as individual arguments; no shell is involved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BubblewrapPlan {
+    pub program: PathBuf,
+    pub args: Vec<std::ffi::OsString>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BubblewrapLayout {
+    pub bubblewrap: PathBuf,
+    pub runtime_root: PathBuf,
+    pub apps_root: PathBuf,
+    pub app_state_root: PathBuf,
+    /// Absolute path to Wine *inside* runtime_root, e.g. /usr/bin/wine.
+    pub wine_in_sandbox: PathBuf,
+}
+
+impl BubblewrapLayout {
+    /// Build a restrictive baseline profile. All directories must already be
+    /// provisioned by the trusted installer; this method never creates them.
+    pub fn plan(&self, spec: &LaunchSpec) -> Result<BubblewrapPlan, GateError> {
+        use std::ffi::OsString;
+
+        let canonical_file = |path: &Path| {
+            path.canonicalize()
+                .map_err(|_| GateError::InvalidSandboxLayout)
+        };
+        let bwrap = canonical_file(&self.bubblewrap)?;
+        let runtime = canonical_file(&self.runtime_root)?;
+        let apps = canonical_file(&self.apps_root)?;
+        let state_root = canonical_file(&self.app_state_root)?;
+        let executable = canonical_file(spec.executable_path())?;
+
+        if !bwrap.is_file()
+            || !runtime.is_dir()
+            || !apps.is_dir()
+            || !state_root.is_dir()
+            || !executable.is_file()
+            || !executable.starts_with(&apps)
+        {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+
+        let state = canonical_file(&state_root.join(spec.app_id()))?;
+        if !state.is_dir() || !state.starts_with(&state_root) {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+
+        if !self.wine_in_sandbox.is_absolute()
+            || self.wine_in_sandbox.components().any(|part| {
+                matches!(part, std::path::Component::ParentDir)
+            })
+        {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+        let wine_host_path = runtime.join(
+            self.wine_in_sandbox
+                .strip_prefix("/")
+                .map_err(|_| GateError::InvalidSandboxLayout)?,
+        );
+        let wine = canonical_file(&wine_host_path)?;
+        if !wine.is_file() || !wine.starts_with(&runtime) {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+
+        let sandbox_exe = Path::new("/app/program.exe");
+        let mut args: Vec<OsString> = Vec::new();
+        let mut push = |value: &str| args.push(OsString::from(value));
+        // Bubblewrap always creates a fresh mount namespace. These namespace
+        // flags are mandatory (never the permissive *-try variants).
+        push("--die-with-parent");
+        push("--new-session");
+        push("--unshare-user");
+        push("--unshare-pid");
+        push("--unshare-ipc");
+        push("--unshare-net");
+        push("--unshare-uts");
+        push("--ro-bind");
+        args.push(runtime.as_os_str().to_owned());
+        push("/");
+        push("--dir");
+        push("/proc");
+        push("--proc");
+        push("/proc");
+        push("--dir");
+        push("/dev");
+        push("--dev");
+        push("/dev");
+        push("--dir");
+        push("/tmp");
+        push("--tmpfs");
+        push("/tmp");
+        push("--dir");
+        push("/app");
+        push("--ro-bind");
+        args.push(executable.as_os_str().to_owned());
+        args.push(sandbox_exe.as_os_str().to_owned());
+        push("--dir");
+        push("/home");
+        push("--dir");
+        push("/home/nexa");
+        push("--bind");
+        args.push(state.as_os_str().to_owned());
+        push("/home/nexa");
+        push("--chdir");
+        push("/home/nexa");
+        push("--clearenv");
+        push("--setenv");
+        push("HOME");
+        push("/home/nexa");
+        push("--setenv");
+        push("WINEPREFIX");
+        push("/home/nexa/.wine");
+        push("--setenv");
+        push("PATH");
+        push("/usr/bin:/bin");
+        push("--setenv");
+        push("LANG");
+        push("C.UTF-8");
+        push("--");
+        args.push(self.wine_in_sandbox.as_os_str().to_owned());
+        args.push(sandbox_exe.as_os_str().to_owned());
+
+        Ok(BubblewrapPlan { program: bwrap, args })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn spec() -> LaunchSpec {
         LaunchSpec::new("demo-app", PathBuf::from("/opt/nexa/apps/demo.exe")).unwrap()
+    }
+
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_uses_mandatory_isolation_and_no_shell() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("nexa-bwrap-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let runtime = root.join("runtime");
+        let apps = root.join("apps");
+        let state_root = root.join("state");
+        std::fs::create_dir_all(runtime.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::create_dir_all(state_root.join("demo-app")).unwrap();
+        let bwrap = root.join("bwrap");
+        let wine = runtime.join("usr/bin/wine");
+        let exe = apps.join("demo.exe");
+        for path in [&bwrap, &wine, &exe] {
+            std::fs::write(path, b"fixture").unwrap();
+            let mut permissions = std::fs::metadata(path).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(path, permissions).unwrap();
+        }
+        let layout = BubblewrapLayout {
+            bubblewrap: bwrap,
+            runtime_root: runtime,
+            apps_root: apps,
+            app_state_root: state_root,
+            wine_in_sandbox: PathBuf::from("/usr/bin/wine"),
+        };
+        let launch = LaunchSpec::new("demo-app", exe).unwrap();
+        let plan = layout.plan(&launch).unwrap();
+        let args: Vec<String> = plan.args.iter().map(|v| v.to_string_lossy().into_owned()).collect();
+        for required in ["--unshare-user", "--unshare-pid", "--unshare-ipc",
+            "--unshare-net", "--unshare-uts", "--ro-bind", "--clearenv",
+            "--die-with-parent", "--new-session"] {
+            assert!(args.iter().any(|arg| arg == required), "missing {required}");
+        }
+        assert!(!args.iter().any(|arg| arg == "sh" || arg == "-c"));
+        assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_rejects_executable_outside_managed_apps_root() {
+        let root = std::env::temp_dir().join(format!("nexa-bwrap-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let runtime = root.join("runtime");
+        let apps = root.join("apps");
+        let state_root = root.join("state");
+        std::fs::create_dir_all(runtime.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::create_dir_all(state_root.join("demo-app")).unwrap();
+        let bwrap = root.join("bwrap");
+        let wine = runtime.join("usr/bin/wine");
+        let outside = root.join("outside.exe");
+        for path in [&bwrap, &wine, &outside] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        let layout = BubblewrapLayout {
+            bubblewrap: bwrap,
+            runtime_root: runtime,
+            apps_root: apps,
+            app_state_root: state_root,
+            wine_in_sandbox: PathBuf::from("/usr/bin/wine"),
+        };
+        let launch = LaunchSpec::new("demo-app", outside).unwrap();
+        assert_eq!(layout.plan(&launch), Err(GateError::InvalidSandboxLayout));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
