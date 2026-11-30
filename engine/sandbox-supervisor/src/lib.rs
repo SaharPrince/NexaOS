@@ -495,4 +495,99 @@ mod tests {
             .iter()
             .all(|control| validated.contains(control)));
     }
+
+    #[cfg(unix)]
+    fn create_symlink_test_layout(root: &Path) -> (BubblewrapLayout, LaunchSpec) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(root.join("runtime/usr/bin")).unwrap();
+        std::fs::create_dir_all(root.join("apps")).unwrap();
+        std::fs::create_dir_all(root.join("state/demo-app")).unwrap();
+        std::fs::set_permissions(
+            root.join("state/demo-app"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+
+        let bwrap = root.join("bwrap");
+        let wine = root.join("runtime/usr/bin/wine");
+        let exe = root.join("apps/demo.exe");
+        for path in [&bwrap, &wine, &exe] {
+            std::fs::write(path, b"non-executable test fixture").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        (
+            BubblewrapLayout {
+                bubblewrap: bwrap,
+                runtime_root: root.join("runtime"),
+                apps_root: root.join("apps"),
+                app_state_root: root.join("state"),
+                wine_in_sandbox: PathBuf::from("/usr/bin/wine"),
+            },
+            LaunchSpec::new("demo-app", exe).unwrap(),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_rejects_executable_symlink_escape() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("nexa-bwrap-exe-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (mut layout, _) = create_symlink_test_layout(&root);
+        let outside = root.join("outside.exe");
+        std::fs::write(&outside, b"outside fixture").unwrap();
+        symlink(&outside, root.join("apps/demo.exe")).unwrap();
+        let request = LaunchSpec::new("demo-app", root.join("apps/demo.exe")).unwrap();
+
+        assert!(matches!(
+            layout.plan(&request),
+            Err(GateError::InvalidSandboxLayout)
+        ));
+        layout.apps_root = root.join("apps");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_rejects_wine_symlink_escape() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("nexa-bwrap-wine-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (layout, request) = create_symlink_test_layout(&root);
+        let wine = root.join("runtime/usr/bin/wine");
+        std::fs::remove_file(&wine).unwrap();
+        let outside = root.join("outside-wine");
+        std::fs::write(&outside, b"outside fixture").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&outside, &wine).unwrap();
+
+        assert!(matches!(
+            layout.plan(&request),
+            Err(GateError::InvalidSandboxLayout)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_rejects_application_state_symlink_escape() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("nexa-bwrap-state-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (layout, request) = create_symlink_test_layout(&root);
+        let app_state = root.join("state/demo-app");
+        std::fs::remove_dir(&app_state).unwrap();
+        let outside_state = root.join("outside-state");
+        std::fs::create_dir(&outside_state).unwrap();
+        std::fs::set_permissions(&outside_state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        symlink(&outside_state, &app_state).unwrap();
+
+        assert!(matches!(
+            layout.plan(&request),
+            Err(GateError::InvalidSandboxLayout)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
 }
