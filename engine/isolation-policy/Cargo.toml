@@ -1,0 +1,11 @@
+[package]
+name = "nexa-isolation-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Fail-closed, non-executing application isolation policy model for NexaOS"
+
+[lib]
+path = "src/lib.rs"
