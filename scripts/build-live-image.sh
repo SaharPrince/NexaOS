@@ -81,6 +81,14 @@ install -D -m 0644 \
 install -D -m 0755 \
     "$ROOT_DIR/target/release/nexa-desktop-controller" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-desktop-controller"
+# Build and stage the single-threaded Landlock helper used by the sandbox runtime.
+(
+    cd "$ROOT_DIR"
+    cargo build --locked --release -p nexa-sandbox-supervisor --bin nexa-landlock-exec
+)
+install -D -m 0755 \
+    "$ROOT_DIR/target/release/nexa-landlock-exec" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-landlock-exec"
 mkdir -p "$ARTIFACT_DIR"
 cd "$BUILD_DIR"
 
