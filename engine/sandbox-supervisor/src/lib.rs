@@ -1149,7 +1149,8 @@ mod tests {
         use std::io::Read;
         use std::os::unix::fs::MetadataExt;
 
-        let root = std::env::temp_dir().join(format!("nexa-openat2-wine-race-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-openat2-wine-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let runtime = root.join("runtime");
         std::fs::create_dir_all(runtime.join("usr/bin")).unwrap();
