@@ -548,13 +548,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn systemd_scope_plan_wraps_bubblewrap_without_a_shell() {
-        let root = std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
         let bwrap = layout.plan(&request).unwrap();
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
         let plan = SystemdScopePlan::from_bubblewrap(limits, &bwrap);
-        let args: Vec<String> = plan.args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = plan
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(plan.program, PathBuf::from("/usr/bin/systemd-run"));
         assert!(args.contains(&"--user".to_string()));
         assert!(args.contains(&"--scope".to_string()));
