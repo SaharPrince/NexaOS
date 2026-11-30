@@ -969,6 +969,7 @@ mod tests {
     fn create_symlink_test_layout(root: &Path) -> (BubblewrapLayout, LaunchSpec) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(root.join("runtime/usr/bin")).unwrap();
+        std::fs::create_dir_all(root.join("runtime/usr/lib/nexaos")).unwrap();
         std::fs::create_dir_all(root.join("apps")).unwrap();
         std::fs::create_dir_all(root.join("state/demo-app")).unwrap();
         std::fs::set_permissions(
@@ -979,8 +980,9 @@ mod tests {
 
         let bwrap = root.join("bwrap");
         let wine = root.join("runtime/usr/bin/wine");
+        let landlock_helper = root.join("runtime/usr/lib/nexaos/nexa-landlock-exec");
         let exe = root.join("apps/demo.exe");
-        for path in [&bwrap, &wine, &exe] {
+        for path in [&bwrap, &wine, &landlock_helper, &exe] {
             std::fs::write(path, b"non-executable test fixture").unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
