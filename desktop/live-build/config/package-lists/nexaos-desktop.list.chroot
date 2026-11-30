@@ -50,3 +50,4 @@ pcmanfm-qt-l10n
 # Maintained unprivileged namespace and filesystem sandbox builder.
 # NexaOS must still supply and verify its own restrictive sandbox policy.
 bubblewrap
+libseccomp2
