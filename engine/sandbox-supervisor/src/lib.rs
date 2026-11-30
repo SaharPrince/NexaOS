@@ -166,7 +166,6 @@ pub fn authorize_launch(spec: &LaunchSpec) -> Result<LaunchPermit, GateError> {
     })
 }
 
-
 /// Fixed, argument-vector-only Bubblewrap profile for NexaOS Wine launches.
 ///
 /// This is deliberately a *plan*, not a launch permit: the current backend
@@ -221,9 +220,10 @@ impl BubblewrapLayout {
         }
 
         if !self.wine_in_sandbox.is_absolute()
-            || self.wine_in_sandbox.components().any(|part| {
-                matches!(part, std::path::Component::ParentDir)
-            })
+            || self
+                .wine_in_sandbox
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
         {
             return Err(GateError::InvalidSandboxLayout);
         }
@@ -299,7 +299,10 @@ impl BubblewrapLayout {
         args.push(self.wine_in_sandbox.as_os_str().to_owned());
         args.push(sandbox_exe.as_os_str().to_owned());
 
-        Ok(BubblewrapPlan { program: bwrap, args })
+        Ok(BubblewrapPlan {
+            program: bwrap,
+            args,
+        })
     }
 }
 
@@ -309,7 +312,6 @@ mod tests {
     fn spec() -> LaunchSpec {
         LaunchSpec::new("demo-app", PathBuf::from("/opt/nexa/apps/demo.exe")).unwrap()
     }
-
 
     #[cfg(unix)]
     #[test]
@@ -341,10 +343,22 @@ mod tests {
         };
         let launch = LaunchSpec::new("demo-app", exe).unwrap();
         let plan = layout.plan(&launch).unwrap();
-        let args: Vec<String> = plan.args.iter().map(|v| v.to_string_lossy().into_owned()).collect();
-        for required in ["--unshare-user", "--unshare-pid", "--unshare-ipc",
-            "--unshare-net", "--unshare-uts", "--ro-bind", "--clearenv",
-            "--die-with-parent", "--new-session"] {
+        let args: Vec<String> = plan
+            .args
+            .iter()
+            .map(|v| v.to_string_lossy().into_owned())
+            .collect();
+        for required in [
+            "--unshare-user",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-net",
+            "--unshare-uts",
+            "--ro-bind",
+            "--clearenv",
+            "--die-with-parent",
+            "--new-session",
+        ] {
             assert!(args.iter().any(|arg| arg == required), "missing {required}");
         }
         assert!(!args.iter().any(|arg| arg == "sh" || arg == "-c"));
