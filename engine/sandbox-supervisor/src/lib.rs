@@ -397,8 +397,7 @@ impl BubblewrapLayout {
         arg!("/proc");
         arg!("--dir");
         arg!("/dev");
-        arg!("--dev");
-        arg!("/dev");
+        arg!("--dev");        arg!("/dev");
         arg!("--dir");
         arg!("/tmp");
         arg!("--tmpfs");
@@ -797,8 +796,7 @@ mod tests {
         assert!(args.contains(&"--property=KillMode=control-group".to_string()));
         assert!(args.contains(&"--property=SendSIGKILL=yes".to_string()));
         assert!(args.contains(&"--property=CollectMode=inactive-or-failed".to_string()));
-        assert!(args.contains(&"--property=NoNewPrivileges=yes".to_string()));
-        assert!(args.contains(&"--".to_string()));
+        assert!(args.contains(&"--property=NoNewPrivileges=yes".to_string()));        assert!(args.contains(&"--".to_string()));
         assert!(args.iter().all(|arg| arg != "sh" && arg != "-c"));
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
         std::fs::remove_dir_all(root).unwrap();
@@ -1052,7 +1050,8 @@ mod tests {
     #[test]
     fn bubblewrap_plan_rejects_setuid_bubblewrap_binary() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("nexa-bwrap-setuid-bwrap-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-bwrap-setuid-bwrap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
         let binary = root.join("bwrap");
@@ -1069,7 +1068,8 @@ mod tests {
     #[test]
     fn bubblewrap_plan_rejects_setgid_wine_binary() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("nexa-bwrap-setgid-wine-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-bwrap-setgid-wine-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
         let wine = root.join("runtime/usr/bin/wine");
@@ -1086,7 +1086,8 @@ mod tests {
     #[test]
     fn bubblewrap_plan_rejects_setuid_application_executable() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("nexa-bwrap-setuid-app-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-bwrap-setuid-app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
         let executable = root.join("apps/demo.exe");
