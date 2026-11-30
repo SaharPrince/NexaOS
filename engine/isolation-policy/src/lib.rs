@@ -212,9 +212,7 @@ impl IsolationProfile {
 // NexaOS is a Linux target. Validate the serialized POSIX path syntax
 // independently of the host running workspace tests (including Windows CI).
 fn validate_host_path(path: &Path) -> Result<(), PolicyError> {
-    let value = path
-        .to_str()
-        .ok_or(PolicyError::NonNormalizedHostPath)?;
+    let value = path.to_str().ok_or(PolicyError::NonNormalizedHostPath)?;
     if !value.starts_with('/') {
         return Err(PolicyError::RelativeHostPath);
     }
