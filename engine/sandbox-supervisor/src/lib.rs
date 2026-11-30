@@ -546,11 +546,13 @@ pub struct SystemdScopePlan {
     pub program: PathBuf,
     pub args: Vec<std::ffi::OsString>,
     pub unit_name: String,
+    // Keep both pinned descriptors alive for the entire wrapped-plan lifetime.
+    _bubblewrap: BubblewrapPlan,
 }
 
 #[cfg(unix)]
 impl SystemdScopePlan {
-    pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: &BubblewrapPlan) -> Self {
+    pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: BubblewrapPlan) -> Self {
         use std::ffi::OsString;
         let unit_name = format!("nexa-app-{}.scope", bubblewrap.app_id);
         let mut args = vec![
@@ -579,6 +581,7 @@ impl SystemdScopePlan {
             program: PathBuf::from("/usr/bin/systemd-run"),
             args,
             unit_name,
+            _bubblewrap: bubblewrap,
         }
     }
 }
@@ -773,7 +776,7 @@ mod tests {
         let (layout, request) = create_symlink_test_layout(&root);
         let bwrap = layout.plan(&request).unwrap();
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
-        let plan = SystemdScopePlan::from_bubblewrap(limits, &bwrap);
+        let plan = SystemdScopePlan::from_bubblewrap(limits, bwrap);
         let args: Vec<String> = plan
             .args
             .iter()
