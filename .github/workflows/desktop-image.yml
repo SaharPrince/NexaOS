@@ -100,6 +100,7 @@ jobs:
             x11-apps \
             imagemagick \
             python3-pyqt6
+            libseccomp-dev \
           echo "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main" | sudo tee /etc/apt/sources.list.d/debian-trixie-live-build.list
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y live-build=1:20250505+deb13u1
