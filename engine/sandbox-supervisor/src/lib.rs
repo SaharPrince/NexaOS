@@ -221,6 +221,15 @@ impl BubblewrapLayout {
         let bwrap_metadata = bwrap
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let runtime_metadata = runtime
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let apps_metadata = apps
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let state_root_metadata = state_root
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
         let state_metadata = state_root
             .join(spec.app_id())
             .metadata()
@@ -228,6 +237,11 @@ impl BubblewrapLayout {
 
         if !pinned_metadata.is_file()
             || bwrap_metadata.mode() & 0o111 == 0
+            || bwrap_metadata.mode() & 0o022 != 0
+            || runtime_metadata.mode() & 0o022 != 0
+            || apps_metadata.mode() & 0o022 != 0
+            || state_root_metadata.mode() & 0o022 != 0
+            || pinned_metadata.mode() & 0o022 != 0
             || state_metadata.mode() & 0o077 != 0
             || pinned_metadata.dev() != resolved_metadata.dev()
             || pinned_metadata.ino() != resolved_metadata.ino()
@@ -263,7 +277,11 @@ impl BubblewrapLayout {
         let wine_metadata = wine
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
-        if !wine.is_file() || wine_metadata.mode() & 0o111 == 0 || !wine.starts_with(&runtime) {
+        if !wine.is_file()
+            || wine_metadata.mode() & 0o111 == 0
+            || wine_metadata.mode() & 0o022 != 0
+            || !wine.starts_with(&runtime)
+        {
             return Err(GateError::InvalidSandboxLayout);
         }
 
@@ -581,6 +599,46 @@ mod tests {
         std::fs::create_dir(&outside_state).unwrap();
         std::fs::set_permissions(&outside_state, std::fs::Permissions::from_mode(0o700)).unwrap();
         symlink(&outside_state, &app_state).unwrap();
+
+        assert!(matches!(
+            layout.plan(&request),
+            Err(GateError::InvalidSandboxLayout)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_rejects_group_or_world_writable_app_store() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("nexa-bwrap-writable-apps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (layout, request) = create_symlink_test_layout(&root);
+        std::fs::set_permissions(
+            root.join("apps"),
+            std::fs::Permissions::from_mode(0o777),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            layout.plan(&request),
+            Err(GateError::InvalidSandboxLayout)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bubblewrap_plan_rejects_group_or_world_writable_runtime() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("nexa-bwrap-writable-runtime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (layout, request) = create_symlink_test_layout(&root);
+        std::fs::set_permissions(
+            root.join("runtime"),
+            std::fs::Permissions::from_mode(0o777),
+        )
+        .unwrap();
 
         assert!(matches!(
             layout.plan(&request),
