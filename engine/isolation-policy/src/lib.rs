@@ -216,7 +216,7 @@ fn validate_host_path(path: &Path) -> Result<(), PolicyError> {
     if !value.starts_with('/') {
         return Err(PolicyError::RelativeHostPath);
     }
-    if value.contains('\\0') {
+    if value.contains('\0') {
         return Err(PolicyError::NonNormalizedHostPath);
     }
     if value == "/" {
