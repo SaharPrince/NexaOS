@@ -926,10 +926,8 @@ mod tests {
     fn openat2_pins_app_state_directory_across_path_replacement() {
         use std::os::unix::fs::MetadataExt;
 
-        let root = std::env::temp_dir().join(format!(
-            "nexa-openat2-state-race-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("nexa-openat2-state-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let state_root = root.join("state");
         let app_state = state_root.join("demo-app");
