@@ -83,6 +83,7 @@ jobs:
           grep -Fxq 'gvfs-fuse' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'papirus-icon-theme' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'qt6-svg-plugins' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'bubblewrap' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           awk 'NF && $1 !~ /^#/ { if (NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
 
       - name: Install Debian live-build and host tools
