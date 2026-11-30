@@ -534,7 +534,7 @@ mod tests {
         use std::os::unix::fs::symlink;
         let root = std::env::temp_dir().join(format!("nexa-bwrap-exe-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (mut layout, _) = create_symlink_test_layout(&root);
+        let (layout, _) = create_symlink_test_layout(&root);
         let outside = root.join("outside.exe");
         std::fs::write(&outside, b"outside fixture").unwrap();
         symlink(&outside, root.join("apps/demo.exe")).unwrap();
@@ -544,7 +544,6 @@ mod tests {
             layout.plan(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
-        layout.apps_root = root.join("apps");
         std::fs::remove_dir_all(root).unwrap();
     }
 
