@@ -59,3 +59,10 @@ NexaOS will prefer maintained upstream components over implementing low-level is
 - [Rust Landlock crate documentation](https://docs.rs/landlock/latest/landlock/)
 - [libseccomp documentation](https://docs.rs/libseccomp/latest/libseccomp/)
 - [systemd resource-control documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control)
+
+
+### Additional blocker found during review: executable path pinning
+
+The current planner canonicalizes the executable path and then opens it by pathname. Retaining the resulting file descriptor prevents the file contents from being swapped after it is opened, but the canonicalize-then-open sequence is still vulnerable to a concurrent directory/symlink replacement before the open. The metadata comparison does not make that lookup atomic.
+
+Before any launcher is implemented, replace this with capability-based, directory-relative opening under the already-open managed app-store directory. Prefer a maintained API such as [cap-std](https://docs.rs/cap-std/latest/cap_std/fs/struct.Dir.html), which resolves paths relative to a directory capability and prevents traversal/symlink escapes, or [rustix openat2](https://docs.rs/rustix/latest/rustix/fs/fn.openat2.html) with strict resolution flags. Keep the returned file descriptor pinned and pass that descriptor to Bubblewrap. Add regression tests for symlink escapes and concurrent path replacement. If the required kernel/API guarantee is unavailable, reject the launch.
