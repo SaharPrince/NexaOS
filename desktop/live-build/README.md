@@ -11,8 +11,12 @@ preview image**, not an installer and not a release-ready operating system.
   applications such as office suites.
 - NetworkManager UI and a small initial set of common firmware packages.
 - Debian Live's standard live-user/session behavior.
-- No NexaOS Windows runtime, EXE association, executable launcher, custom
-  privileged service, third-party extension framework, or anti-cheat integration.
+- No NexaOS Wine runtime, EXE association, or enabled Windows executable launch.
+- A single-threaded Landlock helper is packaged at `/usr/lib/nexaos/nexa-landlock-exec`
+  as a fail-closed building block for the future sandbox runtime; it is not a
+  user-facing launcher and cannot start an application without the fixed sandbox
+  command path.
+- No custom privileged service, third-party extension framework, or anti-cheat integration.
 
 The desktop is intentionally built from maintained distribution packages.
 LXQt's existing panel, file manager, settings center, themes, and layout options
@@ -67,3 +71,10 @@ image to a host disk.
   tested or modified.
 - Do not add automatic login, privilege elevation, or security-setting changes
   as a shortcut to desktop convenience.
+
+
+## Landlock helper status
+
+The live image build compiles and installs the small Rust `nexa-landlock-exec` helper. Its `--self-test` mode is exercised on a disposable Linux CI runner: it requires Landlock ABI V5 with full enforcement, checks `no_new_privs`, confirms writes inside `/home/nexa` and `/tmp`, and confirms a write outside those paths is denied. The production invocation accepts only the fixed Wine executable and `/app/program.exe` path, applies Landlock, and then replaces itself with Wine.
+
+This helper does not imply that Windows application execution is enabled. The live preview still contains no reviewed Wine runtime; the supervisor's Linux backend remains unavailable until seccomp, safe descriptor inheritance, process-tree control, cgroup verification, and the complete runtime integration are implemented and tested.
