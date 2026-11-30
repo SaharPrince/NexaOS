@@ -422,6 +422,15 @@ impl SystemdScopePlan {
             OsString::from(format!("--property=CPUQuota={}%", limits.cpu_quota_percent)),
             OsString::from(format!("--property=TasksMax={}", limits.tasks_max)),
             OsString::from(format!("--property=IOWeight={}", limits.io_weight)),
+            // Ask systemd to account for each resource and reap the entire
+            // transient scope when its main process exits.
+            OsString::from("--property=MemoryAccounting=yes"),
+            OsString::from("--property=CPUAccounting=yes"),
+            OsString::from("--property=TasksAccounting=yes"),
+            OsString::from("--property=KillMode=control-group"),
+            OsString::from("--property=SendSIGKILL=yes"),
+            OsString::from("--property=CollectMode=inactive-or-failed"),
+            OsString::from("--property=NoNewPrivileges=yes"),
             OsString::from("--"),
             bubblewrap.program.as_os_str().to_owned(),
         ];
@@ -567,6 +576,13 @@ mod tests {
         assert!(args.contains(&"--property=CPUQuota=150%".to_string()));
         assert!(args.contains(&"--property=TasksMax=256".to_string()));
         assert!(args.contains(&"--property=IOWeight=500".to_string()));
+        assert!(args.contains(&"--property=MemoryAccounting=yes".to_string()));
+        assert!(args.contains(&"--property=CPUAccounting=yes".to_string()));
+        assert!(args.contains(&"--property=TasksAccounting=yes".to_string()));
+        assert!(args.contains(&"--property=KillMode=control-group".to_string()));
+        assert!(args.contains(&"--property=SendSIGKILL=yes".to_string()));
+        assert!(args.contains(&"--property=CollectMode=inactive-or-failed".to_string()));
+        assert!(args.contains(&"--property=NoNewPrivileges=yes".to_string()));
         assert!(args.contains(&"--".to_string()));
         assert!(args.iter().all(|arg| arg != "sh" && arg != "-c"));
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
