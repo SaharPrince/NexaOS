@@ -31,3 +31,7 @@ A future filesystem implementation must:
 This layer verifies payload bytes against a supplied digest. It does **not** authenticate the manifest or the digest's origin, verify TUF metadata or signatures, validate SBOM/provenance evidence, extract archives, install a runtime, update boot slots, or launch applications. The expected digest and size must come from authenticated release metadata, while the configured maximum must come from trusted local policy.
 
 No production filesystem staging adapter is implemented yet. The current tests use an in-memory transactional sink to exercise commit/discard behavior and failure handling.
+
+## Failure-path regression coverage
+
+The transactional failure suite exercises staging write failure, staging flush failure, source read failure after a partial transfer, and trailing bytes. Each case asserts that discard runs and no staged bytes remain. These fault-injection tests validate the wrapper contract; they do not substitute for filesystem-adapter or crash-consistency tests.

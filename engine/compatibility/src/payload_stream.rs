@@ -685,3 +685,7 @@ mod tests {
         assert_eq!(source.position(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "payload_stream/transactional_failure_tests.rs"]
+mod transactional_failure_tests;
