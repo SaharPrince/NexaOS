@@ -77,3 +77,10 @@ The supervisor planner now has explicit regression tests for three static escape
 - A per-application writable-state symlink resolving outside the managed state root.
 
 These tests exercise the existing canonical-path containment checks. They do **not** close the concurrent canonicalize-then-open race; capability-based directory-relative opening remains a separate mandatory gate before launch is enabled.
+
+
+### Bubblewrap runtime capability checks
+
+The live-session smoke test now checks the installed Bubblewrap help output for both `--ro-bind-fd` (descriptor-based executable binding) and `--seccomp` (seccomp filter descriptor support), rather than treating a successful `bwrap --version` as proof that the required options exist. The guest report and host-side validator both require this capability evidence.
+
+This is an option-presence check only. It does not prove that a seccomp policy is loaded, that the filter is correct, or that an actual isolated launch is safe.
