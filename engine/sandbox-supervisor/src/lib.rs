@@ -86,6 +86,103 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
     Err(GateError::BackendUnavailable)
 }
 
+/// Load the reviewed baseline seccomp filter in the dedicated single-threaded
+/// helper before it execs Wine. The default action remains Allow for compatibility;
+/// high-risk kernel interfaces are explicitly denied with EPERM. This is a
+/// defense-in-depth denylist, not a strict syscall allowlist.
+#[cfg(target_os = "linux")]
+pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
+    use libseccomp::{ScmpAction, ScmpFilterContext, ScmpSyscall};
+
+    let task_count = std::fs::read_dir("/proc/self/task")
+        .map_err(|_| GateError::SeccompEnforcementFailed)?
+        .count();
+    if task_count != 1 {
+        return Err(GateError::SeccompEnforcementFailed);
+    }
+
+    const DENIED_SYSCALLS: &[&str] = &[
+        "ptrace",
+        "process_vm_readv",
+        "process_vm_writev",
+        "bpf",
+        "perf_event_open",
+        "userfaultfd",
+        "io_uring_setup",
+        "io_uring_enter",
+        "io_uring_register",
+        "open_by_handle_at",
+        "name_to_handle_at",
+        "mount",
+        "umount2",
+        "pivot_root",
+        "chroot",
+        "setns",
+        "unshare",
+        "open_tree",
+        "move_mount",
+        "fsopen",
+        "fsconfig",
+        "fsmount",
+        "fspick",
+        "mount_setattr",
+        "kexec_load",
+        "kexec_file_load",
+        "init_module",
+        "finit_module",
+        "delete_module",
+        "reboot",
+        "swapon",
+        "swapoff",
+        "acct",
+        "iopl",
+        "ioperm",
+        "keyctl",
+        "add_key",
+        "request_key",
+        "fanotify_init",
+    ];
+
+    let mut filter = ScmpFilterContext::new(ScmpAction::Allow)
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    filter
+        .set_ctl_nnp(true)
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    filter
+        .set_ctl_optimize(2)
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+
+    for name in DENIED_SYSCALLS {
+        let syscall = ScmpSyscall::from_name(name)
+            .map_err(|_| GateError::SeccompEnforcementFailed)?;
+        filter
+            .add_rule(ScmpAction::Errno(libc::EPERM), syscall)
+            .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    }
+
+    filter
+        .load()
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+
+    // Verify the kernel reports filter mode 2 for this process after load.
+    let status = std::fs::read_to_string("/proc/self/status")
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    let seccomp_mode = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp:"))
+        .and_then(|value| value.trim().parse::<u8>().ok());
+    if seccomp_mode != Some(2) {
+        return Err(GateError::SeccompEnforcementFailed);
+    }
+
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
+    Err(GateError::BackendUnavailable)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchSpec {
     app_id: String,
@@ -180,6 +277,7 @@ pub enum GateError {
     InvalidResourcePolicy,
     ResourceVerificationFailed,
     LandlockEnforcementFailed,
+    SeccompEnforcementFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
