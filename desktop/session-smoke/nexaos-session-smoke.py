@@ -42,6 +42,7 @@ REQUIRED_CHECKS = (
     "qt_mouse_activation",
     "file_browser_dialog",
     "bubblewrap_binary",
+    "bubblewrap_security_options",
 )
 
 
@@ -112,6 +113,22 @@ def bubblewrap_available() -> bool:
         diagnostic("Bubblewrap returned an unexpected version response")
         return False
     diagnostic("Bubblewrap runtime available: " + version[:80])
+    try:
+        help_result = subprocess.run(
+            [binary, "--help"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        diagnostic("Bubblewrap capability probe failed: " + type(error).__name__)
+        return False
+    help_text = (help_result.stdout or "") + (help_result.stderr or "")
+    required_options = ("--ro-bind-fd", "--seccomp")
+    if not all(option in help_text for option in required_options):
+        diagnostic("Bubblewrap is missing a required descriptor-binding or seccomp option")
+        return False
     return True
 
 
@@ -141,6 +158,7 @@ def main() -> int:
     )
     checks = {
         "bubblewrap_binary": bubblewrap_available(),
+        "bubblewrap_security_options": bubblewrap_available(),
         "x11_display": bool(os.environ.get("DISPLAY")),
         "dbus_session_bus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")),
         "lxqt_session": process_exists("lxqt-session"),
