@@ -553,6 +553,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("nexa-bwrap-exe-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, _) = create_symlink_test_layout(&root);
+        std::fs::remove_file(root.join("apps/demo.exe")).unwrap();
         let outside = root.join("outside.exe");
         std::fs::write(&outside, b"outside fixture").unwrap();
         symlink(&outside, root.join("apps/demo.exe")).unwrap();
@@ -569,7 +570,8 @@ mod tests {
     #[test]
     fn bubblewrap_plan_rejects_wine_symlink_escape() {
         use std::os::unix::fs::{symlink, PermissionsExt};
-        let root = std::env::temp_dir().join(format!("nexa-bwrap-wine-link-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-bwrap-wine-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
         let wine = root.join("runtime/usr/bin/wine");
@@ -590,7 +592,8 @@ mod tests {
     #[test]
     fn bubblewrap_plan_rejects_application_state_symlink_escape() {
         use std::os::unix::fs::{symlink, PermissionsExt};
-        let root = std::env::temp_dir().join(format!("nexa-bwrap-state-link-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-bwrap-state-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
         let app_state = root.join("state/demo-app");
@@ -611,14 +614,12 @@ mod tests {
     #[test]
     fn bubblewrap_plan_rejects_group_or_world_writable_app_store() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("nexa-bwrap-writable-apps-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("nexa-bwrap-writable-apps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
-        std::fs::set_permissions(
-            root.join("apps"),
-            std::fs::Permissions::from_mode(0o777),
-        )
-        .unwrap();
+        std::fs::set_permissions(root.join("apps"), std::fs::Permissions::from_mode(0o777))
+            .unwrap();
 
         assert!(matches!(
             layout.plan(&request),
@@ -631,14 +632,14 @@ mod tests {
     #[test]
     fn bubblewrap_plan_rejects_group_or_world_writable_runtime() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("nexa-bwrap-writable-runtime-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "nexa-bwrap-writable-runtime-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
-        std::fs::set_permissions(
-            root.join("runtime"),
-            std::fs::Permissions::from_mode(0o777),
-        )
-        .unwrap();
+        std::fs::set_permissions(root.join("runtime"), std::fs::Permissions::from_mode(0o777))
+            .unwrap();
 
         assert!(matches!(
             layout.plan(&request),
@@ -646,5 +647,4 @@ mod tests {
         ));
         std::fs::remove_dir_all(root).unwrap();
     }
-
 }
