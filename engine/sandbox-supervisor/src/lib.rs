@@ -360,6 +360,8 @@ pub struct BubblewrapPlan {
     _pinned_executable: std::fs::File,
     // Pins the per-app writable state directory used by --bind-fd.
     _pinned_state: std::fs::File,
+    // Pins the verified, dedicated Landlock helper bound into the sandbox.
+    _pinned_landlock_helper: std::fs::File,
 }
 
 #[cfg(unix)]
@@ -410,6 +412,11 @@ impl BubblewrapLayout {
         let state_metadata = pinned_state
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let landlock_helper_path = runtime.join("usr/lib/nexaos/nexa-landlock-exec");
+        let pinned_landlock_helper = open_file_beneath(&runtime, &landlock_helper_path)?;
+        let landlock_helper_metadata = pinned_landlock_helper
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
 
         if !pinned_metadata.is_file()
             || bwrap_metadata.mode() & 0o111 == 0
@@ -418,6 +425,9 @@ impl BubblewrapLayout {
             || apps_metadata.mode() & 0o022 != 0
             || state_root_metadata.mode() & 0o022 != 0
             || pinned_metadata.mode() & 0o6022 != 0
+            || !landlock_helper_metadata.is_file()
+            || landlock_helper_metadata.mode() & 0o111 == 0
+            || landlock_helper_metadata.mode() & 0o6022 != 0
             || state_metadata.mode() & 0o077 != 0
             || !bwrap.is_file()
             || !runtime.is_dir()
@@ -470,6 +480,13 @@ impl BubblewrapLayout {
         arg!("--ro-bind");
         args.push(runtime.as_os_str().to_owned());
         arg!("/");
+        // Bind the already-opened helper inode read-only; no path lookup occurs
+        // when Bubblewrap installs the executable that applies Landlock.
+        arg!("--ro-bind-fd");
+        args.push(std::ffi::OsString::from(
+            std::os::fd::AsRawFd::as_raw_fd(&pinned_landlock_helper).to_string(),
+        ));
+        arg!("/usr/lib/nexaos/nexa-landlock-exec");
         arg!("--dir");
         arg!("/proc");
         arg!("--proc");
@@ -514,6 +531,7 @@ impl BubblewrapLayout {
         arg!("LANG");
         arg!("C.UTF-8");
         arg!("--");
+        arg!("/usr/lib/nexaos/nexa-landlock-exec");
         args.push(self.wine_in_sandbox.as_os_str().to_owned());
         args.push(sandbox_exe.as_os_str().to_owned());
 
@@ -523,6 +541,7 @@ impl BubblewrapLayout {
             app_id: spec.app_id().to_owned(),
             _pinned_executable: pinned_executable,
             _pinned_state: pinned_state,
+            _pinned_landlock_helper: pinned_landlock_helper,
         })
     }
 }
@@ -682,6 +701,7 @@ mod tests {
         let apps = root.join("apps");
         let state_root = root.join("state");
         std::fs::create_dir_all(runtime.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(runtime.join("usr/lib/nexaos")).unwrap();
         std::fs::create_dir_all(&apps).unwrap();
         std::fs::create_dir_all(state_root.join("demo-app")).unwrap();
         std::fs::set_permissions(
@@ -691,8 +711,9 @@ mod tests {
         .unwrap();
         let bwrap = root.join("bwrap");
         let wine = runtime.join("usr/bin/wine");
+        let landlock_helper = runtime.join("usr/lib/nexaos/nexa-landlock-exec");
         let exe = apps.join("demo.exe");
-        for path in [&bwrap, &wine, &exe] {
+        for path in [&bwrap, &wine, &landlock_helper, &exe] {
             std::fs::write(path, b"fixture").unwrap();
             let mut permissions = std::fs::metadata(path).unwrap().permissions();
             permissions.set_mode(0o755);
