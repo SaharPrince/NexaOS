@@ -91,3 +91,10 @@ This is an option-presence check only. It does not prove that a seccomp policy i
 The planner now rejects group- or world-writable runtime, app-store, and state-root directories, and rejects group- or world-writable Bubblewrap, Wine, and selected executable files. Per-app writable state remains restricted to owner-only permissions. Regression tests cover writable app-store and runtime roots.
 
 This is a permission-mode check, not a complete trust/ownership proof. The installer must still establish trusted ownership, immutable or verified runtime contents, and safe update semantics before the planner can be used by a launcher.
+
+
+### Bounded systemd resource-scope planning
+
+The supervisor now has a typed, bounded resource-policy value and an argument-vector-only `systemd-run --user --scope` plan that wraps the existing Bubblewrap plan. The policy bounds memory (64 MiB–64 GiB), CPU quota (1–1000%), task count (1–4096), and systemd I/O weight (1–10000). Invalid or effectively unbounded values are rejected before a plan is constructed.
+
+This is **planning only**: it does not invoke systemd, create a transient scope, or verify that the requested cgroup controllers and properties were applied. `IOWeight` is a relative weight, not a hard bandwidth cap. Before any future launcher is enabled, integration must confirm the active cgroup path and read back the effective memory, CPU, task and I/O controls. If the user manager, cgroup v2, or required controllers are unavailable, launch must remain blocked. The resource plan is not an enforcement receipt.
