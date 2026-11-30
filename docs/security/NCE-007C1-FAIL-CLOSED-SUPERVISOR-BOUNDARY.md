@@ -112,8 +112,13 @@ The transient scope now receives a deterministic per-app unit name (`nexa-app-<v
 
 ### Descriptor-relative executable and Wine lookup
 
-The planner now uses the maintained `rustix` `openat2` API on Linux for both the selected application executable and the Wine binary. Lookup is anchored to an opened managed-root directory descriptor and requests `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV`; the final file is opened read-only with close-on-exec and no-follow flags, then retained by the plan. There is no fallback to ordinary pathname opening if the kernel lacks `openat2` or rejects the requested resolution policy. The same approach is required for the app-state directory and other bind sources before a launcher can be enabled.
+The planner now uses the maintained `rustix` `openat2` API on Linux for both the selected application executable and the Wine binary. Lookup is anchored to an opened managed-root directory descriptor and requests `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV`; the final file is opened read-only with close-on-exec and no-follow flags, then retained by the plan. There is no fallback to ordinary pathname opening if the kernel lacks `openat2` or rejects the requested resolution policy. The same descriptor-relative approach is now used for the per-app state directory, whose opened directory descriptor is retained and supplied to Bubblewrap with `--bind-fd`. Regression coverage verifies that replacing the state-directory pathname does not change the pinned inode. Other bind sources still require equivalent trusted provisioning and descriptor handling before a launcher can be enabled.
 
 Regression tests cover symlinked descendant components and replacement of the pathname after the file descriptor has been opened: the retained descriptor continues to reference the originally opened inode. This proves descriptor pinning after successful resolution, not the trustworthiness of the root directory itself. The installer must provision root directories with trusted ownership and non-writable parent paths; state-directory lookup/bind still needs equivalent descriptor-relative handling.
 
 The dependency is Linux-targeted, so Windows builds do not compile or link Linux syscall APIs. The non-Linux Unix planner path fails closed rather than reverting to pathname-based opening.
+
+
+### Privilege-bit rejection
+
+The planner rejects setuid and setgid mode bits on the Bubblewrap executable, the Wine runtime binary, and the selected application executable, in addition to rejecting group- or world-writable permissions. Regression tests set these bits on benign text fixtures and verify that planning fails closed; no fixture is executed. These checks are defense-in-depth and do not replace trusted ownership, immutable runtime provisioning, or runtime enforcement.
