@@ -60,8 +60,8 @@ fn self_test() -> Result<(), String> {
     let home_state = PathBuf::from("/home/nexa");
     let private_tmp = PathBuf::from("/tmp");
     let denied_root = PathBuf::from("/var/tmp");
-    let metadata = fs::symlink_metadata(&denied_root)
-        .map_err(|error| format!("inspect /var/tmp: {error}"))?;
+    let metadata =
+        fs::symlink_metadata(&denied_root).map_err(|error| format!("inspect /var/tmp: {error}"))?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err("/var/tmp is not a real directory".to_string());
     }
@@ -95,8 +95,16 @@ fn self_test() -> Result<(), String> {
 
     match fs::write(&denied_file, b"must be denied") {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
-        Err(error) => return Err(format!("outside-path denial returned unexpected error: {error}")),
-        Ok(()) => return Err("Landlock unexpectedly permitted a write outside approved paths".to_string()),
+        Err(error) => {
+            return Err(format!(
+                "outside-path denial returned unexpected error: {error}"
+            ))
+        }
+        Ok(()) => {
+            return Err(
+                "Landlock unexpectedly permitted a write outside approved paths".to_string(),
+            )
+        }
     }
 
     fs::remove_file(&state_file).map_err(|error| format!("remove app-state probe: {error}"))?;
