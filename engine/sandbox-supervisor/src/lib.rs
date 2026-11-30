@@ -209,8 +209,8 @@ impl BubblewrapLayout {
         let apps = canonical_file(&self.apps_root)?;
         let state_root = canonical_file(&self.app_state_root)?;
         let executable = canonical_file(spec.executable_path())?;
-        let pinned_executable = std::fs::File::open(&executable)
-            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let pinned_executable =
+            std::fs::File::open(&executable).map_err(|_| GateError::InvalidSandboxLayout)?;
         use std::os::unix::fs::MetadataExt;
         let pinned_metadata = pinned_executable
             .metadata()
@@ -263,10 +263,7 @@ impl BubblewrapLayout {
         let wine_metadata = wine
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
-        if !wine.is_file()
-            || wine_metadata.mode() & 0o111 == 0
-            || !wine.starts_with(&runtime)
-        {
+        if !wine.is_file() || wine_metadata.mode() & 0o111 == 0 || !wine.starts_with(&runtime) {
             return Err(GateError::InvalidSandboxLayout);
         }
 
