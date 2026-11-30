@@ -25,12 +25,6 @@ jobs:
           components: rustfmt
       - name: Verify immutable GitHub Actions references
         run: python3 scripts/check-github-actions-pins.py
-      - name: Resolve seccomp dependency graph
-        run: |
-          cargo metadata --format-version 1 > /tmp/nexa-cargo-metadata.json
-          echo "=== NEXA_GENERATED_LOCKFILE_BEGIN ==="
-          cat Cargo.lock
-          echo "=== NEXA_GENERATED_LOCKFILE_END ==="
       - name: Check workspace formatting
         run: cargo fmt --all -- --check
       - name: Check fuzz target formatting
