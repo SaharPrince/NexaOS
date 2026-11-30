@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -39,6 +41,7 @@ REQUIRED_CHECKS = (
     "task_manager_sampling",
     "qt_mouse_activation",
     "file_browser_dialog",
+    "bubblewrap_binary",
 )
 
 
@@ -87,6 +90,31 @@ except Exception as error:
     raise
 
 
+def bubblewrap_available() -> bool:
+    """Verify the packaged Bubblewrap binary is present and runnable."""
+    binary = shutil.which("bwrap")
+    if binary is None:
+        diagnostic("Bubblewrap binary is missing")
+        return False
+    try:
+        result = subprocess.run(
+            [binary, "--version"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        diagnostic("Bubblewrap version probe failed: " + type(error).__name__)
+        return False
+    version = (result.stdout or result.stderr).strip()
+    if not version.startswith("bubblewrap "):
+        diagnostic("Bubblewrap returned an unexpected version response")
+        return False
+    diagnostic("Bubblewrap runtime available: " + version[:80])
+    return True
+
+
 def process_exists(expected: str) -> bool:
     """Check process comm names only; never read command lines or environments."""
     try:
@@ -112,6 +140,7 @@ def main() -> int:
         + "; desktop=" + os.environ.get("XDG_CURRENT_DESKTOP", "unset")[:80]
     )
     checks = {
+        "bubblewrap_binary": bubblewrap_available(),
         "x11_display": bool(os.environ.get("DISPLAY")),
         "dbus_session_bus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")),
         "lxqt_session": process_exists("lxqt-session"),
