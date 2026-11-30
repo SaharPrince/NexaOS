@@ -27,6 +27,10 @@ name = "nexa-isolation-policy"
 version = "0.1.0"
 
 [[package]]
+name = "nexa-sandbox-supervisor"
+version = "0.1.0"
+
+[[package]]
 name = "nexa-inspect"
 version = "0.1.0"
 dependencies = [
