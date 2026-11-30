@@ -122,3 +122,21 @@ The dependency is Linux-targeted, so Windows builds do not compile or link Linux
 ### Privilege-bit rejection
 
 The planner rejects setuid and setgid mode bits on the Bubblewrap executable, the Wine runtime binary, and the selected application executable, in addition to rejecting group- or world-writable permissions. Regression tests set these bits on benign text fixtures and verify that planning fails closed; no fixture is executed. These checks are defense-in-depth and do not replace trusted ownership, immutable runtime provisioning, or runtime enforcement.
+
+
+### Landlock enforcement contract (implementation gate remains closed)
+
+Landlock must be applied by a dedicated, single-threaded launcher helper inside the Bubblewrap mount namespace, immediately before it replaces itself with Wine. The multithreaded desktop/supervisor process must not call `restrict_self()`: Landlock restrictions apply to the calling thread unless the kernel ABI and explicit all-thread mode support broader application. A single-threaded helper avoids depending on that newer behavior; it must verify that `/proc/self/task` contains exactly one thread before applying policy and must not create threads afterwards.
+
+The helper policy is deliberately strict:
+
+- Use the maintained `landlock` Rust crate and `CompatLevel::HardRequirement`; do not implement Landlock syscalls directly or silently downgrade.
+- Handle every filesystem access right available in the required ABI v1 set.
+- Add a read/execute-only rule for the sandbox root, then explicit writable rules only for the private app-state directory and private `/tmp` tmpfs. The root rule must include execute access for the immutable runtime; the writable rules must be attached to the exact mounted hierarchies.
+- Require the returned status to report `RulesetStatus::FullyEnforced` and `no_new_privs == true`. Any unsupported ABI, missing path, rule error, partial enforcement, or unexpected thread state aborts before Wine starts.
+- Confirm with runtime tests that runtime files can be read/executed, app state and private temporary storage can be written, and a write-open outside those hierarchies is denied. Tests must run in a disposable Linux job and must never execute a Windows application sample.
+- The helper must perform a shell-free `exec` of the validated Wine binary and fixed `/app/program.exe` path only after enforcement succeeds.
+
+Landlock rules are attached to filesystem hierarchies and are inherited by child processes; access is granted when a matching rule on the path allows it, while other policy layers and ordinary filesystem permissions remain in force. The helper must therefore apply the policy after Bubblewrap has constructed the final mount tree, not against host paths before namespace setup.
+
+**Current status:** this is an implementation contract, not evidence of enforcement. The current Bubblewrap plan does not yet invoke a Landlock helper, the live runtime image does not yet package one, and the Linux backend still returns `BackendUnavailable`. The Landlock control must not be added to an enforcement receipt until the helper is packaged, wired into the exact Bubblewrap command, and its positive and negative runtime tests pass.
