@@ -18,7 +18,9 @@ impl Write for FailureSink {
         Ok(bytes.len())
     }
     fn flush(&mut self) -> io::Result<()> {
-        if self.fail_flush { return Err(io::Error::other("simulated staging flush failure")); }
+        if self.fail_flush {
+            return Err(io::Error::other("simulated staging flush failure"));
+        }
         Ok(())
     }
 }
@@ -70,7 +72,10 @@ fn transactional_sink_discards_after_write_failure() {
     let package = valid_package(bytes);
     let mut source = Cursor::new(bytes);
     let mut sink = FailureSink { fail_write: true, ..FailureSink::default() };
-    assert!(matches!(stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024), Err(PayloadStreamError::Io(_))));
+    assert!(matches!(
+        stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024),
+        Err(PayloadStreamError::Io(_))
+    ));
     assert!(sink.discarded);
     assert!(sink.bytes.is_empty());
 }
@@ -103,7 +108,11 @@ fn transactional_sink_discards_after_trailing_bytes() {
     let mut source = Cursor::new([authenticated.as_slice(), b"extra"].concat());
     let package = valid_package(authenticated);
     let mut sink = FailureSink::default();
-    assert!(matches!(stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024), Err(PayloadStreamError::TrailingBytes { expected }) if expected == authenticated.len() as u64));
+    assert!(matches!(
+        stream_verify_and_stage_transactional_sha256(&mut source, &mut sink, &package, 1024),
+        Err(PayloadStreamError::TrailingBytes { expected })
+            if expected == authenticated.len() as u64
+    ));
     assert!(sink.discarded);
     assert!(sink.bytes.is_empty());
 }
