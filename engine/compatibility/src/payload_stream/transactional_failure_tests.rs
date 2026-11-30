@@ -44,6 +44,20 @@ impl Read for ReadFailure {
     }
 }
 
+
+fn package(size_bytes: u64, sha256: String) -> ReleasePackage {
+    ReleasePackage {
+        id: "failure-test".into(),
+        version: "1.0.0".into(),
+        architecture: crate::release_manifest::ReleaseArchitecture::Amd64,
+        size_bytes,
+        sha256,
+        dependencies: vec![],
+        sbom_ref: "sbom:failure-test".into(),
+        provenance_ref: "provenance:failure-test".into(),
+    }
+}
+
 fn valid_package(bytes: &[u8]) -> ReleasePackage {
     let mut digest = Sha256DigestAccumulator::new();
     digest.update(bytes);
