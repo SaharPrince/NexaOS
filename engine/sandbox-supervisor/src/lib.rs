@@ -1353,6 +1353,133 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cgroup_v2_verifier_requires_effective_limits_and_process_membership() {
+        let root = std::env::temp_dir().join(format!(
+            "nexa-cgroup-verify-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
+        let expected_path = "/user.slice/nexa-app-demo-app.scope";
+        let process_id = 4242;
+        let process_cgroup = format!("0::{expected_path}\n");
+        let process_status = "Name:\tbwrap\nNoNewPrivs:\t1\n";
+
+        std::fs::write(root.join("memory.max"), "536870912\n").unwrap();
+        std::fs::write(root.join("cpu.max"), "150000 100000\n").unwrap();
+        std::fs::write(root.join("pids.max"), "256\n").unwrap();
+        std::fs::write(root.join("io.weight"), "default 500\n8:0 100\n").unwrap();
+        std::fs::write(root.join("cgroup.procs"), "4242\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
+                limits,
+            ),
+            Ok(())
+        );
+
+        std::fs::write(root.join("memory.max"), "max\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::write(root.join("memory.max"), "536870912\n").unwrap();
+
+        std::fs::write(root.join("cpu.max"), "max 100000\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::write(root.join("cpu.max"), "150000 100000\n").unwrap();
+
+        std::fs::write(root.join("pids.max"), "max\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::write(root.join("pids.max"), "256\n").unwrap();
+
+        std::fs::write(root.join("io.weight"), "default 100\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::write(root.join("io.weight"), "default 500\n").unwrap();
+
+        std::fs::write(root.join("cgroup.procs"), "9999\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::write(root.join("cgroup.procs"), "4242\n").unwrap();
+
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                "0::/user.slice/nexa-app-other.scope\n",
+                process_status,
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &root,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                "NoNewPrivs:\t0\n",
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn systemd_scope_plan_wraps_bubblewrap_without_a_shell() {
