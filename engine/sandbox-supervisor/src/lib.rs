@@ -1125,7 +1125,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn find_bubblewrap_child_pid_matches_pinned_executable_inode() {
-        use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
         let root = std::env::temp_dir().join(format!("nexa-child-inode-{}", std::process::id()));
@@ -1135,11 +1134,11 @@ mod tests {
         let (layout, request) = create_symlink_test_layout(&layout_root);
         let mut plan = layout.plan(&request).unwrap();
 
-        // Copy a benign OS utility to a unique inode so concurrent test
-        // processes cannot be mistaken for the Bubblewrap child.
-        let sleep_path = root.join("nexa-test-sleep");
-        std::fs::copy("/usr/bin/sleep", &sleep_path).unwrap();
-        std::fs::set_permissions(&sleep_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Use a stable, harmless OS utility directly. The parent-child scan
+        // is scoped to this test process, so only this test's sleep child can
+        // match its pinned executable inode; avoid copying/executing temp ELF
+        // files, which can be intermittently ETXTBSY on overlay filesystems.
+        let sleep_path = PathBuf::from("/usr/bin/sleep");
         plan._pinned_bubblewrap = std::fs::File::open(&sleep_path).unwrap();
 
         let mut child = Command::new(&sleep_path)
