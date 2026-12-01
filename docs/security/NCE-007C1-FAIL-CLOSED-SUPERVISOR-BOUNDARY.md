@@ -9,14 +9,14 @@
 - Pin the selected executable, host Bubblewrap binary, Wine binary, Landlock helper, and per-app state directory using Linux `openat2` descriptor-relative lookup. The planner rejects symlinks, magic links, mount crossings, and path escapes, and binds the exact file/directory descriptors into Bubblewrap.
 - Apply Landlock ABI V5 from the dedicated single-threaded helper immediately before Wine exec. The helper refuses partial enforcement and requires `no_new_privs`.
 - Apply a maintained `libseccomp` denylist in that helper; the self-test verifies a selected blocked syscall returns `EPERM`.
-- Construct a deterministic systemd user-scope command, preserve only five pinned descriptors through the first exec, and identify the actual Bubblewrap child by matching its executable inode rather than trusting the wrapper PID.
+- Construct a deterministic systemd user-scope command, preserve six pinned descriptors through the first exec, and identify Bubblewrap and the sandbox helper by their pinned executable inodes rather than trusting the systemd-run wrapper PID.
 - Set `PR_SET_NO_NEW_PRIVS` before execing `systemd-run`; do not rely on the service-only `NoNewPrivileges=` property for an externally created scope process.
-- Query systemd and inspect effective cgroup-v2 memory, CPU, PID, I/O, process-membership, and `NoNewPrivs` state. Fixture tests reject missing or weakened evidence.
+- Query systemd and inspect effective cgroup-v2 memory, CPU, PID, I/O, process-membership, and `NoNewPrivs` state. The private helper verifier additionally checks the pinned helper inode, parentage, PIDFD liveness, namespaces, mount allowlist, single-thread state, and seccomp status.
 - Include Bubblewrap and the libseccomp runtime in the live image, and stage the dedicated Rust Landlock/seccomp helper into the runtime tree.
 
 ## Execution boundary
 
-The profile is still a plan, not a runnable launcher or enforcement receipt. `SystemdScopePlan::prepare_command` constructs the argument vector and installs a close-on-exec allowlist, but the Linux backend does not spawn it. The five inherited descriptors are the pinned Bubblewrap executable plus the app executable, app-state directory, Landlock helper, and Wine runtime binary. A test verifies generic exec inheritance; the live-session QEMU test now additionally exercises the real systemd user-scope handoff and effective cgroup controls. That guest integration test must pass before the chain is considered verified.
+The profile is still a plan, not a runnable launcher or enforcement receipt. `SystemdScopePlan::prepare_command` constructs the argument vector and installs a close-on-exec allowlist, but the Linux backend does not spawn it. The six inherited descriptors are the pinned Bubblewrap executable, app executable, app-state directory, Landlock helper, Wine runtime binary, and complete runtime-root directory. Standard input/output are piped for a future READY/GO exchange; standard error remains closed. Unit tests cover descriptor inheritance, bounded READY-token reading, fail-closed GO release, helper identity, and fixture mount/status validation. The live-session QEMU test currently exercises the systemd user-scope handoff and effective cgroup controls with a harmless child, not the complete pinned-helper lifecycle.
 
 ## Remaining enforcement gates
 
@@ -30,7 +30,7 @@ The profile is still a plan, not a runnable launcher or enforcement receipt. `Sy
 
 ## Explicit limitations
 
-This is not yet a completed launch boundary. The Landlock and seccomp policies are applied in their dedicated helper self-test, and the systemd/cgroup verifier is implemented and fixture-tested; the full Bubblewrap → helper → Wine chain is not started by the product backend. The current Linux launch backend remains unavailable, so no Windows executable can be launched. The desktop remains a preview image, with no reviewed Wine runtime. No unsandboxed fallback is allowed.
+This is not yet a completed launch boundary. The Landlock and seccomp policies are applied in their dedicated helper self-test. Private code now contains the bounded READY reader, one-shot GO release primitive, pinned-process identity checks, PIDFD retention, and fixture tests for proc status and the Bubblewrap mount allowlist. These pieces are not yet wired into a production spawn/verify/release lifecycle, and the full Bubblewrap → helper → harmless native fixture integration still needs to run in the booted VM. The Linux launch backend remains unavailable, so no Windows executable can be launched. The desktop remains a preview image, with no reviewed Wine runtime. No unsandboxed fallback is allowed.
 
 
 ## Reuse-first component review — 2026-11-30
@@ -65,11 +65,9 @@ NexaOS will prefer maintained upstream components over implementing low-level is
 - [systemd resource-control documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control)
 
 
-### Additional blocker found during review: executable path pinning
+### Resolved blocker: descriptor-relative executable pinning
 
-The current planner canonicalizes the executable path and then opens it by pathname. Retaining the resulting file descriptor prevents the file contents from being swapped after it is opened, but the canonicalize-then-open sequence is still vulnerable to a concurrent directory/symlink replacement before the open. The metadata comparison does not make that lookup atomic.
-
-Before any launcher is implemented, replace this with capability-based, directory-relative opening under the already-open managed app-store directory. Prefer a maintained API such as [cap-std](https://docs.rs/cap-std/latest/cap_std/fs/struct.Dir.html), which resolves paths relative to a directory capability and prevents traversal/symlink escapes, or [rustix openat2](https://docs.rs/rustix/latest/rustix/fs/fn.openat2.html) with strict resolution flags. Keep the returned file descriptor pinned and pass that descriptor to Bubblewrap. Add regression tests for symlink escapes and concurrent path replacement. If the required kernel/API guarantee is unavailable, reject the launch.
+An earlier planner used canonicalize-then-open, which left a race between pathname validation and opening. That implementation is no longer current. The Linux planner now uses the maintained `rustix` `openat2` API with strict `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS`, `RESOLVE_NO_MAGICLINKS`, and `RESOLVE_NO_XDEV` resolution for files that must not follow symlinks. Runtime-internal symlinks use a separate root-pinned `RESOLVE_IN_ROOT` path. The opened files and directories remain pinned by descriptors and are passed to Bubblewrap by FD; there is no pathname fallback if the required kernel API is unavailable. Regression tests cover symlink escapes and inode stability after a pathname is replaced.
 
 
 ### Filesystem escape regression coverage
@@ -80,7 +78,7 @@ The supervisor planner now has explicit regression tests for three static escape
 - A Wine binary symlink resolving outside the dedicated runtime root.
 - A per-application writable-state symlink resolving outside the managed state root.
 
-These tests exercise the existing canonical-path containment checks. They do **not** close the concurrent canonicalize-then-open race; capability-based directory-relative opening remains a separate mandatory gate before launch is enabled.
+The Linux regression tests exercise descriptor-relative lookup, reject symlinked descendant components, and prove that an opened executable, Wine runtime file, and app-state directory remain pinned when their original path is replaced. They validate descriptor behavior in tests; trusted installer ownership and safe update semantics for the roots remain separate requirements.
 
 
 ### Bubblewrap runtime capability checks
@@ -116,9 +114,9 @@ The transient scope now receives a deterministic per-app unit name (`nexa-app-<v
 
 ### Descriptor-relative lookup and pinned execution inputs
 
-The Linux planner uses the maintained `rustix` `openat2` API with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV` for the application executable, Wine binary, Landlock helper, per-app state directory, and host Bubblewrap executable. It retains all five descriptors, rejects unsuitable modes, and binds the helper, Wine, app executable, and app-state directory by FD. The systemd scope command itself executes Bubblewrap through `/proc/self/fd/<pinned-bwrap-fd>`, avoiding a second pathname lookup after planning.
+The Linux planner uses the maintained `rustix` `openat2` API with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV` for the application executable, per-app state directory, and host Bubblewrap executable. Runtime-internal executables are opened relative to the pinned runtime-root descriptor with `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV`. It retains six descriptors: application executable, state directory, Landlock helper, Wine, runtime root, and host Bubblewrap. The systemd scope command executes Bubblewrap through `/proc/self/fd/<pinned-bwrap-fd>`, avoiding a second host pathname lookup after planning.
 
-The systemd-run parent process is not mistaken for the sandbox process. The verifier enumerates its task threads' direct children, opens each `/proc/<pid>/exe`, and requires exactly one executable whose device/inode matches the pinned Bubblewrap descriptor. It retries for a bounded three seconds while systemd-run is creating the child; ambiguous matches and expired deadlines fail closed. Before a command can be prepared, the supervisor validates that `XDG_RUNTIME_DIR` is an absolute, canonical, current-user-owned directory with private permissions and a current-user-owned Unix `bus` socket. It clears the inherited environment and passes only `XDG_RUNTIME_DIR`, the corresponding `DBUS_SESSION_BUS_ADDRESS`, a fixed `PATH`, and `LANG`; stdin/stdout/stderr are directed to null. Tests cover directory permissions, symlinks, non-socket bus paths, and the exact environment allowlist. Tests also verify inode pinning and direct-child matching with a harmless OS utility.
+The verifier first identifies the direct Bubblewrap child created by systemd-run by matching its executable device/inode to the pinned Bubblewrap descriptor. It then scans the scope cgroup for the exact pinned Landlock-helper inode, requires the helper to descend from Bubblewrap, and retains PIDFDs for both processes to guard against PID reuse during the later handshake. The helper checks require distinct user, mount, PID, IPC, network, and UTS namespaces; `NoNewPrivs: 1`; seccomp filter mode with at least one filter; a single thread; and a strict mount allowlist. The allowlist includes the profile mounts, Bubblewrap's standard `/dev` device binds and `/dev/pts`, plus only the optional read-only procfs protections Bubblewrap creates. Before command preparation, the supervisor validates the private user runtime directory and bus socket. It clears the inherited environment and passes only `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, a fixed `PATH`, and `LANG`; stdin/stdout are reserved for the READY/GO pipes and stderr is closed. These verifier routines remain private and are fixture-tested; they are not yet wired to a live helper process.
 
 The root directories still require trusted installer ownership and safe update semantics. Descriptor pinning protects the selected inode after successful resolution; it does not by itself prove that a writable or attacker-controlled root directory was trustworthy at the moment it was opened.
 
@@ -181,10 +179,14 @@ The sandbox /tmp is capped at 256 MiB and uses mode 1777 with the sticky bit.
 After applying Landlock and seccomp, the helper emits
 NEXAOS_LAUNCH_READY_V1 and waits for exactly one NEXAOS_LAUNCH_GO_V1 token
 followed by EOF on its one-shot control pipe. Missing, malformed, partial, or
-extra data fails closed. The production supervisor spawner still needs to
-receive READY, inspect the live helper's namespaces, mount layout, cgroup,
-NoNewPrivs and seccomp state, then send GO and close the pipe. The backend
-remains unavailable; this helper gate does not enable application launching.
+extra data fails closed. The private supervisor code now has a bounded READY-token
+reader, a verifier that locates and checks the pinned helper in its systemd
+scope, PIDFD handles retained for the helper and Bubblewrap processes, and a
+release primitive that writes GO only after a caller-supplied verification
+callback succeeds. The current code does not yet spawn the scope and connect
+these pieces into one complete lifecycle, nor has the complete helper mount
+profile been validated in QEMU. The backend remains unavailable; no application
+launching is enabled.
 
 IOWeight remains a systemd scheduling preference, not a bandwidth cap.
 Systemd property readback must match the requested value. The effective
