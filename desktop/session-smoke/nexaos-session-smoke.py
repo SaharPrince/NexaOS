@@ -202,7 +202,7 @@ if not any(line.strip() == "NoNewPrivs:\t1" for line in status):
 show = subprocess.run(
     ["/usr/bin/systemctl", "--user", "show", unit,
      "--property=ActiveState", "--property=SubState",
-     "--property=KillMode", "--property=NoNewPrivileges"],
+     "--property=KillMode"],
     check=True, capture_output=True, text=True, timeout=5,
 )
 properties = dict(
@@ -212,8 +212,6 @@ if properties.get("ActiveState") != "active" or properties.get("SubState") != "r
     raise SystemExit(51)
 if properties.get("KillMode") != "control-group":
     raise SystemExit(52)
-if properties.get("NoNewPrivileges") != "yes":
-    raise SystemExit(53)
 
 print("NEXAOS_SCOPE_FD_HANDOFF_OK")
 """
@@ -234,7 +232,6 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
         "--property=TasksAccounting=yes",
         "--property=KillMode=control-group",
         "--property=SendSIGKILL=yes",
-        "--property=NoNewPrivileges=yes",
         "--",
         python,
         "-c",
@@ -249,6 +246,16 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
             inherited.seek(0)
             fd = inherited.fileno()
             command[-2] = str(fd)
+            import ctypes
+
+            libc = ctypes.CDLL(None, use_errno=True)
+
+            def set_no_new_privs() -> None:
+                # Match the Rust supervisor's pre-exec PR_SET_NO_NEW_PRIVS step.
+                if libc.prctl(38, 1, 0, 0, 0) != 0:
+                    error = ctypes.get_errno()
+                    raise OSError(error, os.strerror(error))
+
             result = subprocess.run(
                 command,
                 check=False,
@@ -256,6 +263,7 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
                 text=True,
                 timeout=30,
                 pass_fds=(fd,),
+                preexec_fn=set_no_new_privs,
             )
         if result.returncode != 0 or result.stdout.strip() != expected.decode("ascii"):
             diagnostic("systemd scope FD/cgroup verification failed with status " + str(result.returncode))
