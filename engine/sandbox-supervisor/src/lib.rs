@@ -1617,7 +1617,7 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
 fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
     // Bubblewrap --dev creates /dev/pts. --proc may also bind selected
     // sensitive procfs subtrees read-only when the kernel exposes them writable.
-    const EXPECTED: [(&str, &str, Option<&str>, bool); 13] = [
+    const EXPECTED: [(&str, &str, Option<&str>, bool); 20] = [
         ("/", "ro", None, true),
         ("/app/program.exe", "ro", None, true),
         ("/usr/lib/nexaos/nexa-landlock-exec", "ro", None, true),
@@ -1627,6 +1627,13 @@ fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
         ("/proc", "rw", Some("proc"), true),
         ("/dev", "rw", Some("tmpfs"), true),
         ("/dev/pts", "rw", Some("devpts"), true),
+        ("/dev/null", "rw", None, true),
+        ("/dev/zero", "rw", None, true),
+        ("/dev/full", "rw", None, true),
+        ("/dev/random", "rw", None, true),
+        ("/dev/urandom", "rw", None, true),
+        ("/dev/tty", "rw", None, true),
+        ("/dev/console", "rw", None, false),
         ("/proc/sys", "ro", Some("proc"), false),
         ("/proc/sysrq-trigger", "ro", Some("proc"), false),
         ("/proc/irq", "ro", Some("proc"), false),
@@ -3334,6 +3341,12 @@ mod helper_process_verification_tests {
             "7 1 0:41 / /proc rw - proc proc rw",
             "8 1 0:42 / /dev rw - tmpfs tmpfs rw",
             "9 1 0:43 / /dev/pts rw - devpts devpts rw",
+            "10 8 0:5 /null /dev/null rw - devtmpfs devtmpfs rw",
+            "11 8 0:5 /zero /dev/zero rw - devtmpfs devtmpfs rw",
+            "12 8 0:5 /full /dev/full rw - devtmpfs devtmpfs rw",
+            "13 8 0:5 /random /dev/random rw - devtmpfs devtmpfs rw",
+            "14 8 0:5 /urandom /dev/urandom rw - devtmpfs devtmpfs rw",
+            "15 8 0:5 /tty /dev/tty rw - devtmpfs devtmpfs rw",
         ]
         .join("\n")
     }
@@ -3369,7 +3382,7 @@ mod helper_process_verification_tests {
             Err(GateError::ResourceVerificationFailed)
         );
         let extra_mount = format!(
-            "{}\n10 1 8:1 / /run rw - ext4 /dev/root rw",
+            "{}\n16 1 8:1 / /run rw - ext4 /dev/root rw",
             valid_mountinfo()
         );
         assert_eq!(
@@ -3385,7 +3398,7 @@ mod helper_process_verification_tests {
             Err(GateError::ResourceVerificationFailed)
         );
         let optional_proc_mounts = format!(
-            "{}\n10 1 0:41 /sys /proc/sys ro - proc proc rw\n11 1 0:41 /irq /proc/irq ro - proc proc rw",
+            "{}\n16 1 0:41 /sys /proc/sys ro - proc proc rw\n17 1 0:41 /irq /proc/irq ro - proc proc rw\n18 8 0:5 /console /dev/console rw - devtmpfs devtmpfs rw",
             valid_mountinfo()
         );
         assert_eq!(verify_helper_mount_layout(&optional_proc_mounts), Ok(()));
