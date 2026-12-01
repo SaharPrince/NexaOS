@@ -346,6 +346,7 @@ def systemd_scope_fd_handoff_available() -> bool:
         return False
 
     expected = b"NEXAOS_SYSTEMD_SCOPE_FD_HANDOFF_OK"
+    success_marker = "NEXAOS_SCOPE_FD_HANDOFF_OK"
     child_probe = r"""
 import os
 from pathlib import Path
@@ -354,6 +355,7 @@ import sys
 
 fd = int(sys.argv[1])
 unit = sys.argv[2]
+success_marker = sys.argv[3]
 expected = b"NEXAOS_SYSTEMD_SCOPE_FD_HANDOFF_OK"
 
 def fail(code, label):
@@ -431,7 +433,7 @@ for name in ("MemoryAccounting", "CPUAccounting", "TasksAccounting", "SendSIGKIL
 if properties.get("CollectMode") != "inactive-or-failed":
     fail(55, "collect_mode_mismatch")
 
-print("NEXAOS_SCOPE_FD_HANDOFF_OK")
+print(success_marker)
 """
 
     unit = f"nexa-sandbox-ci-fd-{os.getpid()}.scope"
@@ -455,8 +457,9 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
         python,
         "-c",
         child_probe,
-        "3",
+        "--fd-placeholder",
         unit,
+        success_marker,
     ]
     try:
         with tempfile.TemporaryFile() as inherited:
@@ -464,7 +467,7 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
             inherited.flush()
             inherited.seek(0)
             fd = inherited.fileno()
-            command[-2] = str(fd)
+            command[command.index("--fd-placeholder")] = str(fd)
             import ctypes
 
             libc = ctypes.CDLL(None, use_errno=True)
@@ -486,7 +489,8 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
             )
         output_streams = (result.stdout or "", result.stderr or "")
         combined_output = "\n".join(output_streams)
-        success_marker = expected.decode("ascii")
+        # The child prints the marker passed by this parent. The FD payload
+        # above is a different token and must not be used as the success token.
         # systemd-run may decorate or prefix forwarded output. Count the fixed
         # success token across both streams rather than requiring a bare line.
         # A non-zero status, any child failure token, or duplicate success
