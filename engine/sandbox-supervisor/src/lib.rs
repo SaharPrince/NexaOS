@@ -545,9 +545,7 @@ impl BubblewrapLayout {
                 .map_err(|_| GateError::InvalidSandboxLayout)
         };
         let bwrap = canonical_file(&self.bubblewrap)?;
-        let bwrap_parent = bwrap
-            .parent()
-            .ok_or(GateError::InvalidSandboxLayout)?;
+        let bwrap_parent = bwrap.parent().ok_or(GateError::InvalidSandboxLayout)?;
         let pinned_bubblewrap = open_file_beneath(bwrap_parent, &bwrap)?;
         let runtime = canonical_file(&self.runtime_root)?;
         let apps = canonical_file(&self.apps_root)?;
@@ -1103,10 +1101,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
-        let root = std::env::temp_dir().join(format!(
-            "nexa-child-inode-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("nexa-child-inode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let layout_root = root.join("layout");
@@ -1117,8 +1112,7 @@ mod tests {
         // processes cannot be mistaken for the Bubblewrap child.
         let sleep_path = root.join("nexa-test-sleep");
         std::fs::copy("/usr/bin/sleep", &sleep_path).unwrap();
-        std::fs::set_permissions(&sleep_path, std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        std::fs::set_permissions(&sleep_path, std::fs::Permissions::from_mode(0o755)).unwrap();
         plan._pinned_bubblewrap = std::fs::File::open(&sleep_path).unwrap();
 
         let mut child = Command::new(&sleep_path)
