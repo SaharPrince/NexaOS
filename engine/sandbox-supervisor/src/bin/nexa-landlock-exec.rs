@@ -112,11 +112,11 @@ fn self_test() -> Result<(), String> {
 
     let home_state = PathBuf::from("/home/nexa");
     let private_tmp = PathBuf::from("/tmp");
-    let denied_root = PathBuf::from("/var/tmp");
+    let denied_root = PathBuf::from("/dev/shm");
     let metadata =
-        fs::symlink_metadata(&denied_root).map_err(|error| format!("inspect /var/tmp: {error}"))?;
+        fs::symlink_metadata(&denied_root).map_err(|error| format!("inspect /dev/shm: {error}"))?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err("/var/tmp is not a real directory".to_string());
+        return Err("/dev/shm is not a real directory".to_string());
     }
 
     let suffix = std::process::id();
@@ -198,7 +198,7 @@ fn self_test() -> Result<(), String> {
 
     fs::remove_file(&state_file).map_err(|error| format!("remove app-state probe: {error}"))?;
     fs::remove_file(&tmp_file).map_err(|error| format!("remove /tmp probe: {error}"))?;
-    println!("Landlock enforced: app state and /tmp writable; /var/tmp write denied");
+    println!("Landlock enforced: app state and /tmp writable; /dev/shm write denied");
     Ok(())
 }
 

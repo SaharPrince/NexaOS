@@ -154,6 +154,23 @@ Landlock rules are attached to filesystem hierarchies and are inherited by child
 **Current status:** the dedicated helper applies Landlock ABI V5 and seccomp before its fixed Wine `exec`. CI tests verify that approved writes in app state and private `/tmp` work, an outside write is denied, and a selected blocked syscall returns `EPERM`. The Bubblewrap plan pins the helper and Wine descriptors. The live image packages the helper and libseccomp runtime. The Linux backend still returns `BackendUnavailable`; the product does not yet spawn the scope or launch Wine. The target live-session QEMU test now verifies systemd-run descriptor inheritance and effective cgroup controls using a harmless Python process; that guest test and a full harmless Bubblewrap integration test must pass before the backend can be considered for authorization.
 
 
+### Live-session Landlock/seccomp helper probe
+
+The interactive Debian live-session QEMU check now runs the packaged
+`nexa-landlock-exec --self-test` inside a disposable Bubblewrap user/PID/IPC/
+network/UTS namespace. The helper and app-state directory are passed by pinned
+file descriptors; the rest of the runtime root is read-only; Bubblewrap
+provides a private `/dev` (including `/dev/shm`) and private `/tmp`. The helper
+must prove that app-state and `/tmp` writes succeed, a write under `/dev/shm`
+is denied by Landlock, and the selected seccomp probes return their expected
+errors. The guest report and host-side report validator both require this
+check.
+
+This is a harmless policy self-test, not a launch test: it never starts Wine
+or executes a PE. It validates that the packaged helper and policy work inside
+a real disposable mount namespace. It does not validate the future production
+READY/GO lifecycle or enable the Linux backend.
+
 ## Trusted runtime and helper release gate
 
 Production planning requires a root-owned runtime directory and a curated

@@ -53,6 +53,7 @@ REQUIRED_CHECKS = (
     "bubblewrap_binary",
     "bubblewrap_security_options",
     "bubblewrap_sandbox_mounts",
+    "landlock_seccomp_helper_self_test",
     "systemd_scope_fd_handoff",
 )
 
@@ -336,6 +337,91 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
         return False
 
 
+def landlock_seccomp_helper_self_test_available() -> bool:
+    """Run the packaged helper's harmless policy self-test in a disposable Bubblewrap sandbox."""
+    binary = shutil.which("bwrap")
+    helper = Path("/usr/lib/nexaos/nexa-landlock-exec")
+    if binary is None or not helper.is_file():
+        diagnostic("Landlock/seccomp helper or Bubblewrap binary is missing")
+        return False
+
+    expected_output = (
+        "Landlock enforced: app state and /tmp writable; /dev/shm write denied"
+    )
+    try:
+        with tempfile.TemporaryDirectory(prefix="nexa-landlock-helper-probe-") as temporary:
+            state_path = Path(temporary) / "app-state"
+            state_path.mkdir(mode=0o700)
+            state_fd = os.open(
+                state_path,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
+            )
+            helper_fd = os.open(helper, os.O_RDONLY | os.O_CLOEXEC)
+            try:
+                command = [
+                    binary,
+                    "--die-with-parent",
+                    "--new-session",
+                    "--unshare-user",
+                    "--unshare-pid",
+                    "--unshare-ipc",
+                    "--unshare-net",
+                    "--unshare-uts",
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--proc",
+                    "/proc",
+                    "--dev",
+                    "/dev",
+                    "--tmpfs",
+                    "/tmp",
+                    "--bind-fd",
+                    str(state_fd),
+                    "/home/nexa",
+                    "--ro-bind-fd",
+                    str(helper_fd),
+                    "/usr/lib/nexaos/nexa-landlock-exec",
+                    "--clearenv",
+                    "--setenv",
+                    "PATH",
+                    "/usr/bin:/bin",
+                    "--setenv",
+                    "LANG",
+                    "C.UTF-8",
+                    "--",
+                    "/usr/lib/nexaos/nexa-landlock-exec",
+                    "--self-test",
+                ]
+                result = subprocess.run(
+                    command,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    pass_fds=(state_fd, helper_fd),
+                    env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                )
+            finally:
+                os.close(state_fd)
+                os.close(helper_fd)
+
+        if result.returncode != 0 or result.stdout.strip() != expected_output:
+            detail = f"exit_status_{result.returncode}"
+            output = safe_probe_output(result.stderr or result.stdout or "")
+            if output:
+                detail += ":" + output
+            PROBE_FAILURES["landlock_seccomp_helper_self_test"] = detail
+            diagnostic("Landlock/seccomp helper self-test failed: " + detail)
+            return False
+        return True
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        detail = "exception:" + type(error).__name__
+        PROBE_FAILURES["landlock_seccomp_helper_self_test"] = detail
+        diagnostic("Landlock/seccomp helper self-test failed: " + detail)
+        return False
+
+
 def systemd_scope_fd_handoff_available() -> bool:
     """Exercise a real user scope, FD inheritance, and effective cgroup controls."""
     systemd_run = shutil.which("systemd-run")
@@ -550,6 +636,7 @@ def main() -> int:
         "bubblewrap_binary": bubblewrap_available(),
         "bubblewrap_security_options": bubblewrap_security_options_available(),
         "bubblewrap_sandbox_mounts": False,
+        "landlock_seccomp_helper_self_test": False,
         "systemd_scope_fd_handoff": False,
         "x11_display": bool(os.environ.get("DISPLAY")),
         "dbus_session_bus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")),
@@ -591,6 +678,11 @@ def main() -> int:
     diagnostic(
         "Bubblewrap namespace/mount/FD smoke test: "
         + ("passed" if checks["bubblewrap_sandbox_mounts"] else "failed")
+    )
+    checks["landlock_seccomp_helper_self_test"] = landlock_seccomp_helper_self_test_available()
+    diagnostic(
+        "Landlock/seccomp helper self-test: "
+        + ("passed" if checks["landlock_seccomp_helper_self_test"] else "failed")
     )
     checks["systemd_scope_fd_handoff"] = systemd_scope_fd_handoff_available()
     diagnostic(

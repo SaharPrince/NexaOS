@@ -44,6 +44,14 @@ class SessionReportValidationTests(unittest.TestCase):
             validate_report(report),
         )
 
+    def test_rejects_missing_landlock_seccomp_helper_self_test(self):
+        report = self.passing_report()
+        del report["checks"]["landlock_seccomp_helper_self_test"]
+        self.assertIn(
+            "required check failed: landlock_seccomp_helper_self_test",
+            validate_report(report),
+        )
+
     def test_rejects_missing_systemd_scope_fd_and_cgroup_check(self):
         report = self.passing_report()
         del report["checks"]["systemd_scope_fd_handoff"]

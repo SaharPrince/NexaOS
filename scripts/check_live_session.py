@@ -23,6 +23,7 @@ REQUIRED_CHECKS = (
     "bubblewrap_binary",
     "bubblewrap_security_options",
     "bubblewrap_sandbox_mounts",
+    "landlock_seccomp_helper_self_test",
     "systemd_scope_fd_handoff",
 )
 MAX_REPORT_BYTES = 8192

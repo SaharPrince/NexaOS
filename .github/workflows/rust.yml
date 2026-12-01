@@ -59,7 +59,7 @@ jobs:
             exit 1
           fi
           cleanup() {
-            sudo rm -rf /home/nexa /var/tmp/nexa-landlock-deny-*
+            sudo rm -rf /home/nexa /var/tmp/nexa-landlock-deny-* /dev/shm/nexa-landlock-deny-*
           }
           trap cleanup EXIT
           sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0700 /home/nexa
