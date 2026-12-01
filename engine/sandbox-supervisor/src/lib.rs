@@ -1765,6 +1765,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn systemd_scope_plan_wraps_bubblewrap_without_a_shell() {
+        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
