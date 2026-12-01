@@ -864,7 +864,12 @@ fn verify_systemd_scope_properties(
         ("CPUQuotaPerSecUSec", expected_cpu_quota.to_string()),
         ("TasksMax", limits.tasks_max.to_string()),
         ("IOWeight", limits.io_weight.to_string()),
+        ("MemoryAccounting", "yes".to_string()),
+        ("CPUAccounting", "yes".to_string()),
+        ("TasksAccounting", "yes".to_string()),
         ("KillMode", "control-group".to_string()),
+        ("SendSIGKILL", "yes".to_string()),
+        ("CollectMode", "inactive-or-failed".to_string()),
     ];
     for (key, value) in expected {
         if properties.get(key).map(String::as_str) != Some(value.as_str()) {
@@ -1180,7 +1185,12 @@ impl SystemdScopePlan {
                 "--property=CPUQuotaPerSecUSec",
                 "--property=TasksMax",
                 "--property=IOWeight",
+                "--property=MemoryAccounting",
+                "--property=CPUAccounting",
+                "--property=TasksAccounting",
                 "--property=KillMode",
+                "--property=SendSIGKILL",
+                "--property=CollectMode",
                 &self.unit_name,
             ])
             .output()
@@ -1543,6 +1553,8 @@ mod tests {
             "TasksMax=256\n",
             "IOWeight=500\n",
             "KillMode=control-group\n",
+            "MemoryAccounting=yes\nCPUAccounting=yes\nTasksAccounting=yes\n",
+            "SendSIGKILL=yes\nCollectMode=inactive-or-failed\n",
         );
         assert_eq!(
             verify_systemd_scope_properties(output, limits, "nexa-app-demo-app.scope"),
@@ -1565,6 +1577,8 @@ mod tests {
             "SubState=running\nControlGroup=/user.slice/nexa-app-demo-app.scope\n",
             "MemoryMax=536870912\nCPUQuotaPerSecUSec=1500000\n",
             "TasksMax=256\nIOWeight=500\nKillMode=control-group\n",
+            "MemoryAccounting=yes\nCPUAccounting=yes\nTasksAccounting=yes\n",
+            "SendSIGKILL=yes\nCollectMode=inactive-or-failed\n",
         );
         assert_eq!(
             verify_systemd_scope_properties(duplicate, limits, "nexa-app-demo-app.scope"),
@@ -1576,6 +1590,8 @@ mod tests {
             "ControlGroup=/user.slice/nexa.scope\n",
             "MemoryMax=1073741824\nCPUQuotaPerSecUSec=1500000\n",
             "TasksMax=256\nIOWeight=500\nKillMode=process\n",
+            "MemoryAccounting=yes\nCPUAccounting=yes\nTasksAccounting=yes\n",
+            "SendSIGKILL=yes\nCollectMode=inactive-or-failed\n",
         );
         assert_eq!(
             verify_systemd_scope_properties(weak, limits, "nexa-app-demo-app.scope"),
