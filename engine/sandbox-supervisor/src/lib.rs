@@ -1020,6 +1020,46 @@ pub struct SystemdScopePlan {
     _bubblewrap: BubblewrapPlan,
 }
 
+/// Validate the unprivileged systemd user's private runtime directory and bus socket.
+#[cfg(target_os = "linux")]
+fn validate_user_runtime_dir(path: &Path) -> Result<PathBuf, GateError> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_)))
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let effective_uid = unsafe { libc::geteuid() };
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != effective_uid
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if canonical != path {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+
+    let bus_socket = canonical.join("bus");
+    let bus_metadata = std::fs::symlink_metadata(&bus_socket)
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if !bus_metadata.file_type().is_socket() || bus_metadata.uid() != effective_uid {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(canonical)
+}
+
 /// Configure a child process so only an explicit descriptor allowlist survives exec.
 /// This function must only be used for the immediately-following spawn; it does not
 /// change the parent process's FD flags.
@@ -1083,8 +1123,37 @@ impl SystemdScopePlan {
     /// created scope and its child process before any launch permit is issued.
     #[cfg(target_os = "linux")]
     pub fn prepare_command(&self) -> Result<std::process::Command, GateError> {
+        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        self.prepare_command_with_runtime_dir(&runtime_dir)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn prepare_command_with_runtime_dir(
+        &self,
+        runtime_dir: &Path,
+    ) -> Result<std::process::Command, GateError> {
+        let runtime_dir = validate_user_runtime_dir(runtime_dir)?;
+        let bus_path = runtime_dir.join("bus");
+        let bus_address = format!(
+            "unix:path={}",
+            bus_path
+                .to_str()
+                .ok_or(GateError::ResourceVerificationFailed)?
+        );
+
         let mut command = std::process::Command::new(&self.program);
-        command.args(&self.args);
+        command
+            .args(&self.args)
+            .env_clear()
+            .env("XDG_RUNTIME_DIR", &runtime_dir)
+            .env("DBUS_SESSION_BUS_ADDRESS", bus_address)
+            .env("PATH", "/usr/bin:/bin")
+            .env("LANG", "C.UTF-8")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
         install_descriptor_handoff(&mut command, self._bubblewrap.pinned_source_fds())?;
         Ok(command)
     }
