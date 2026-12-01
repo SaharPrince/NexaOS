@@ -1411,6 +1411,23 @@ fn verify_cgroup_v2_effective_controls(
     process_id: u32,
     limits: SystemdResourceLimits,
 ) -> Result<(), GateError> {
+    let cgroup_dir = resolve_cgroup_v2_directory(cgroup_path)?;
+    let process_cgroup = std::fs::read_to_string(format!("/proc/{process_id}/cgroup"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let process_status = std::fs::read_to_string(format!("/proc/{process_id}/status"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    verify_cgroup_v2_files(
+        &cgroup_dir,
+        cgroup_path,
+        process_id,
+        &process_cgroup,
+        &process_status,
+        limits,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_cgroup_v2_directory(cgroup_path: &str) -> Result<PathBuf, GateError> {
     let root = Path::new("/sys/fs/cgroup");
     if !root.join("cgroup.controllers").is_file() {
         return Err(GateError::ResourceVerificationFailed);
@@ -1435,18 +1452,286 @@ fn verify_cgroup_v2_effective_controls(
     if !cgroup_dir.starts_with(&canonical_root) || !cgroup_dir.is_dir() {
         return Err(GateError::ResourceVerificationFailed);
     }
-    let process_cgroup = std::fs::read_to_string(format!("/proc/{process_id}/cgroup"))
+    Ok(cgroup_dir)
+}
+
+#[cfg(target_os = "linux")]
+fn find_pinned_process_in_cgroup(
+    cgroup_path: &str,
+    pinned_executable: &std::fs::File,
+) -> Result<u32, GateError> {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
+
+    let cgroup_dir = resolve_cgroup_v2_directory(cgroup_path)?;
+    let expected = pinned_executable
+        .metadata()
         .map_err(|_| GateError::ResourceVerificationFailed)?;
-    let process_status = std::fs::read_to_string(format!("/proc/{process_id}/status"))
+    let deadline = Instant::now() + Duration::from_secs(3);
+
+    loop {
+        let process_list = std::fs::read_to_string(cgroup_dir.join("cgroup.procs"))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let mut process_ids = std::collections::BTreeSet::new();
+        let mut matches = Vec::new();
+
+        for line in process_list.lines() {
+            let pid = line
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| GateError::ResourceVerificationFailed)?;
+            if pid == 0 || !process_ids.insert(pid) {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            let executable = match std::fs::File::open(format!("/proc/{pid}/exe")) {
+                Ok(executable) => executable,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(GateError::ResourceVerificationFailed),
+            };
+            let actual = executable
+                .metadata()
+                .map_err(|_| GateError::ResourceVerificationFailed)?;
+            if actual.dev() == expected.dev() && actual.ino() == expected.ino() {
+                matches.push(pid);
+            }
+        }
+
+        if matches.len() > 1 {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        if let Some(pid) = matches.first() {
+            return Ok(*pid);
+        }
+        if Instant::now() >= deadline {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_status_fields(
+    status: &str,
+) -> Result<std::collections::BTreeMap<String, String>, GateError> {
+    let mut fields = std::collections::BTreeMap::new();
+    for line in status.lines().filter(|line| !line.trim().is_empty()) {
+        let (key, value) = line
+            .split_once(":")
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        let key = key.trim();
+        if key.is_empty() || fields.insert(key.to_owned(), value.trim().to_owned()).is_some() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    Ok(fields)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
+    let fields = parse_proc_status_fields(status)?;
+    if fields.get("NoNewPrivs").map(String::as_str) != Some("1")
+        || fields.get("Seccomp").map(String::as_str) != Some("2")
+        || fields.get("Threads").and_then(|value| value.parse::<u32>().ok()) != Some(1)
+        || fields
+            .get("Seccomp_filters")
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_none_or(|count| count == 0)
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_namespace_isolation(pid: u32) -> Result<(), GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    for namespace in ["user", "mnt", "pid", "ipc", "net", "uts"] {
+        let helper = std::fs::metadata(format!("/proc/{pid}/ns/{namespace}"))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let host = std::fs::metadata(format!("/proc/self/ns/{namespace}"))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        if helper.dev() == host.dev() && helper.ino() == host.ino() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcMountInfoEntry {
+    mount_id: u64,
+    mount_point: String,
+    options: std::collections::BTreeSet<String>,
+    fs_type: String,
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateError> {
+    let mut entries = Vec::new();
+    let mut mount_ids = std::collections::BTreeSet::new();
+    for line in input.lines().filter(|line| !line.trim().is_empty()) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let separator = fields
+            .iter()
+            .position(|field| *field == "-")
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        if separator < 6 || fields.len() < separator + 4 {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        let mount_id = fields[0]
+            .parse::<u64>()
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let _parent_id = fields[1]
+            .parse::<u64>()
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        if mount_id == 0 || !mount_ids.insert(mount_id) || !fields[4].starts_with("/") {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        let options = fields[5]
+            .split(",")
+            .filter(|option| !option.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let fs_type = fields[separator + 1].to_owned();
+        entries.push(ProcMountInfoEntry {
+            mount_id,
+            mount_point: fields[4].to_owned(),
+            options,
+            fs_type,
+        });
+    }
+    if entries.is_empty() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(entries)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
+    // Exact allowlist from the Bubblewrap plan; unexpected host mounts fail closed.
+    const EXPECTED: [(&str, &str, Option<&str>); 8] = [
+        ("/", "ro", None),
+        ("/app/program.exe", "ro", None),
+        ("/usr/lib/nexaos/nexa-landlock-exec", "ro", None),
+        ("/usr/bin/wine", "ro", None),
+        ("/home/nexa", "rw", None),
+        ("/tmp", "rw", Some("tmpfs")),
+        ("/proc", "rw", Some("proc")),
+        ("/dev", "rw", None),
+    ];
+    let entries = parse_proc_mountinfo(mountinfo)?;
+    if entries.len() != EXPECTED.len() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    for (mount_point, access, fs_type) in EXPECTED {
+        let mut matches = entries.iter().filter(|entry| entry.mount_point == mount_point);
+        let entry = matches
+            .next()
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        if matches.next().is_some()
+            || !entry.options.contains(access)
+            || entry.options.contains(if access == "ro" { "rw" } else { "ro" })
+            || fs_type.is_some_and(|expected| entry.fs_type != expected)
+        {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn open_process_pidfd(pid: u32) -> Result<std::os::fd::OwnedFd, GateError> {
+    use std::os::fd::FromRawFd;
+
+    let pid = libc::pid_t::try_from(pid).map_err(|_| GateError::ResourceVerificationFailed)?;
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open as libc::c_long, pid, 0u32) };
+    if fd < 0 {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let fd = i32::try_from(fd).map_err(|_| GateError::ResourceVerificationFailed)?;
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_pidfd_alive(pidfd: &std::os::fd::OwnedFd) -> Result<(), GateError> {
+    use std::os::fd::AsRawFd;
+
+    let mut descriptor = libc::pollfd {
+        fd: pidfd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let result = unsafe { libc::poll(&mut descriptor, 1, 0) };
+    if result == 0 && descriptor.revents == 0 {
+        Ok(())
+    } else {
+        Err(GateError::ResourceVerificationFailed)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn verify_process_descends_from(pid: u32, ancestor_pid: u32) -> Result<(), GateError> {
+    if pid == 0 || ancestor_pid == 0 || pid == ancestor_pid {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let mut current = pid;
+    let mut visited = std::collections::BTreeSet::new();
+    for _ in 0..32 {
+        if !visited.insert(current) {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        let status = std::fs::read_to_string(format!("/proc/{current}/status"))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let fields = parse_proc_status_fields(&status)?;
+        let parent = fields
+            .get("PPid")
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        if parent == ancestor_pid {
+            return Ok(());
+        }
+        if parent == 0 || parent == current {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        current = parent;
+    }
+    Err(GateError::ResourceVerificationFailed)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_process_security(
+    pid: u32,
+    pinned_helper: &std::fs::File,
+) -> Result<(), GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let pidfd = open_process_pidfd(pid)?;
+    ensure_pidfd_alive(&pidfd)?;
+    let actual_executable = std::fs::File::open(format!("/proc/{pid}/exe"))
         .map_err(|_| GateError::ResourceVerificationFailed)?;
-    verify_cgroup_v2_files(
-        &cgroup_dir,
-        cgroup_path,
-        process_id,
-        &process_cgroup,
-        &process_status,
-        limits,
-    )
+    let actual = actual_executable
+        .metadata()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let expected = pinned_helper
+        .metadata()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if actual.dev() != expected.dev() || actual.ino() != expected.ino() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    verify_helper_proc_status(&status)?;
+    verify_helper_namespace_isolation(pid)?;
+    let mountinfo = std::fs::read_to_string(format!("/proc/{pid}/mountinfo"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    verify_helper_mount_layout(&mountinfo)?;
+    // Landlock is attested by the pinned helper emitting READY only after its
+    // hard-requirement policy and seccomp filter have both been applied.
+    ensure_pidfd_alive(&pidfd)?;
+    Ok(())
 }
 
 /// Argument-vector-only systemd scope wrapper around a Bubblewrap plan.
@@ -1621,9 +1906,10 @@ impl SystemdScopePlan {
         Ok(command)
     }
 
-    /// Query the active user scope, then verify its effective cgroup-v2 controls
-    /// and the supplied Bubblewrap PID's actual membership. This fails closed if
-    /// systemd, cgroup v2, a required controller, or NoNewPrivs evidence is absent.
+    /// Verify the Bubblewrap monitor and the pinned Landlock helper in its scope.
+    /// The helper must be the exact pinned inode, a descendant of Bubblewrap,
+    /// isolated in all required namespaces, and have the expected mounts, NNP,
+    /// and seccomp state before its PID can be returned for the GO handshake.
     #[cfg(target_os = "linux")]
     #[allow(dead_code)] // Used by the future in-crate supervisor lifecycle, not a public verification shortcut.
     fn verify_process_membership(&self, systemd_run_pid: u32) -> Result<u32, GateError> {
@@ -1663,7 +1949,17 @@ impl SystemdScopePlan {
             .get("ControlGroup")
             .ok_or(GateError::ResourceVerificationFailed)?;
         verify_cgroup_v2_effective_controls(cgroup_path, bubblewrap_pid, self.limits)?;
-        Ok(bubblewrap_pid)
+        let helper_pid = find_pinned_process_in_cgroup(
+            cgroup_path,
+            &self._bubblewrap._pinned_landlock_helper,
+        )?;
+        if helper_pid == bubblewrap_pid {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        verify_process_descends_from(helper_pid, bubblewrap_pid)?;
+        verify_cgroup_v2_effective_controls(cgroup_path, helper_pid, self.limits)?;
+        verify_helper_process_security(helper_pid, &self._bubblewrap._pinned_landlock_helper)?;
+        Ok(helper_pid)
     }
 
     pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: BubblewrapPlan) -> Self {
@@ -2944,5 +3240,81 @@ mod supervisor_helper_protocol_tests {
         let mut received = Vec::new();
         go_reader.read_to_end(&mut received).unwrap();
         assert!(received.is_empty());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod helper_process_verification_tests {
+    use super::*;
+
+    fn valid_status() -> &'static str {
+        "Name:\thelper\\nState:\tS (sleeping)\\nPid:\t200\\nPPid:\t100\\nThreads:\t1\\nNoNewPrivs:\t1\\nSeccomp:\t2\\nSeccomp_filters:\t1\\n"
+    }
+
+    fn valid_mountinfo() -> String {
+        [
+            "1 0 8:1 / / ro - ext4 /dev/root ro",
+            "2 1 8:1 /program.exe /app/program.exe ro - ext4 /dev/root ro",
+            "3 1 8:1 /helper /usr/lib/nexaos/nexa-landlock-exec ro - ext4 /dev/root ro",
+            "4 1 8:1 /wine /usr/bin/wine ro - ext4 /dev/root ro",
+            "5 1 8:1 /state /home/nexa rw - ext4 /dev/root rw",
+            "6 1 0:40 / /tmp rw - tmpfs tmpfs rw",
+            "7 1 0:41 / /proc rw - proc proc rw",
+            "8 1 0:42 / /dev rw - tmpfs tmpfs rw",
+        ]
+        .join("\\n")
+    }
+
+    #[test]
+    fn helper_status_requires_nnp_seccomp_filter_and_single_thread() {
+        assert_eq!(verify_helper_proc_status(valid_status()), Ok(()));
+        assert_eq!(
+            verify_helper_proc_status(&valid_status().replace("Seccomp:\\t2", "Seccomp:\\t0"))
+                .unwrap_err(),
+            GateError::ResourceVerificationFailed
+        );
+        assert_eq!(
+            verify_helper_proc_status(&valid_status().replace("Threads:\\t1", "Threads:\\t2"))
+                .unwrap_err(),
+            GateError::ResourceVerificationFailed
+        );
+        assert_eq!(
+            verify_helper_proc_status(&valid_status().replace("Seccomp_filters:\\t1", "Seccomp_filters:\\t0"))
+                .unwrap_err(),
+            GateError::ResourceVerificationFailed
+        );
+    }
+
+    #[test]
+    fn helper_mount_layout_requires_exact_readonly_and_private_mounts() {
+        assert_eq!(verify_helper_mount_layout(&valid_mountinfo()), Ok(()));
+        let writable_root = valid_mountinfo().replace(" / / ro ", " / / rw ");
+        assert_eq!(
+            verify_helper_mount_layout(&writable_root),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        let extra_mount = format!("{}\\n9 1 8:1 / /run rw - ext4 /dev/root rw", valid_mountinfo());
+        assert_eq!(
+            verify_helper_mount_layout(&extra_mount),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        let missing_app = valid_mountinfo().replace("2 1 8:1 /program.exe /app/program.exe ro - ext4 /dev/root ro\\n", "");
+        assert_eq!(
+            verify_helper_mount_layout(&missing_app),
+            Err(GateError::ResourceVerificationFailed)
+        );
+    }
+
+    #[test]
+    fn mountinfo_parser_rejects_duplicate_ids_and_malformed_lines() {
+        let duplicate_id = format!("{}\\n{}", valid_mountinfo(), "1 0 8:1 / /run rw - ext4 /dev/root rw");
+        assert_eq!(
+            parse_proc_mountinfo(&duplicate_id).unwrap_err(),
+            GateError::ResourceVerificationFailed
+        );
+        assert_eq!(
+            parse_proc_mountinfo("not a mount record").unwrap_err(),
+            GateError::ResourceVerificationFailed
+        );
     }
 }
