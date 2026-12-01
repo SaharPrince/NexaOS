@@ -970,7 +970,7 @@ fn install_descriptor_handoff(
 
     use std::os::unix::process::CommandExt;
     // close_range(CLOEXEC) prevents every unrelated descriptor from crossing
-    // exec. Only the four descriptors referenced by bwrap's --*-bind-fd args
+    // exec. Only the pinned Bubblewrap executable and its four input descriptors
     // are then made inheritable. There is intentionally no fallback on kernels
     // that lack close_range(CLOSE_RANGE_CLOEXEC).
     unsafe {
@@ -1099,51 +1099,39 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn pinned_child_process_probe() {
-        if let Ok(delay) = std::env::var("NEXA_TEST_PINNED_CHILD_SLEEP_MS") {
-            std::thread::sleep(std::time::Duration::from_millis(
-                delay.parse::<u64>().unwrap(),
-            ));
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
     fn find_bubblewrap_child_pid_matches_pinned_executable_inode() {
+        use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
-        let executable = std::env::current_exe().unwrap();
-        let pinned_bubblewrap = std::fs::File::open(&executable).unwrap();
-        let probe = std::env::current_exe().unwrap();
-        let mut child = Command::new(probe)
-            .args([
-                "--exact",
-                "tests::pinned_child_process_probe",
-                "--nocapture",
-            ])
-            .env("NEXA_TEST_PINNED_CHILD_SLEEP_MS", "2000")
+        let root = std::env::temp_dir().join(format!(
+            "nexa-child-inode-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let layout_root = root.join("layout");
+        let (layout, request) = create_symlink_test_layout(&layout_root);
+        let mut plan = layout.plan(&request).unwrap();
+
+        // Copy a benign OS utility to a unique inode so concurrent test
+        // processes cannot be mistaken for the Bubblewrap child.
+        let sleep_path = root.join("nexa-test-sleep");
+        std::fs::copy("/usr/bin/sleep", &sleep_path).unwrap();
+        std::fs::set_permissions(&sleep_path, std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        plan._pinned_bubblewrap = std::fs::File::open(&sleep_path).unwrap();
+
+        let mut child = Command::new(&sleep_path)
+            .arg("5")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-
-        let (layout, request) = create_symlink_test_layout(
-            &std::env::temp_dir().join(format!(
-                "nexa-child-inode-{}",
-                std::process::id()
-            )),
-        );
-        let plan = layout.plan(&request).unwrap();
-
-        // The test fixture's bwrap is not the current test executable, so
-        // exercise the same inode comparison through a narrowly-scoped local
-        // copy of the plan with its pinned bwrap descriptor replaced.
-        let mut plan = plan;
-        plan._pinned_bubblewrap = pinned_bubblewrap;
         let child_pid = plan.find_bubblewrap_child_pid(std::process::id()).unwrap();
         assert_eq!(child_pid, child.id());
         child.kill().unwrap();
         let _ = child.wait();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -1185,7 +1173,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn descriptor_handoff_keeps_only_the_four_pinned_sources() {
+    fn descriptor_handoff_keeps_only_the_five_pinned_sources() {
         use std::io::Write;
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::process::Command;
