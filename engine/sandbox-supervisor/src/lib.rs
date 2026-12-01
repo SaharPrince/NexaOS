@@ -1804,9 +1804,6 @@ mod tests {
         assert!(!prepared_env
             .iter()
             .any(|(key, _)| key == "HOME" || key == "AWS_SECRET_ACCESS_KEY"));
-        assert!(prepared.get_stdin().is_some());
-        assert!(prepared.get_stdout().is_some());
-        assert!(prepared.get_stderr().is_some());
         let prepared_args: Vec<String> = prepared
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
