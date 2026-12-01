@@ -1716,6 +1716,52 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn user_runtime_dir_must_be_private_and_own_the_bus_socket() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::net::UnixListener;
+
+        let root = std::env::temp_dir().join(format!(
+            "nexa-user-runtime-dir-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let bus_path = root.join("bus");
+        let bus = UnixListener::bind(&bus_path).unwrap();
+
+        assert_eq!(validate_user_runtime_dir(&root), Ok(root.clone()));
+
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            validate_user_runtime_dir(&root),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        drop(bus);
+        std::fs::remove_file(&bus_path).unwrap();
+        std::fs::write(&bus_path, b"not a socket").unwrap();
+        assert_eq!(
+            validate_user_runtime_dir(&root),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::remove_file(&bus_path).unwrap();
+
+        let link = root.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        symlink(&root, &link).unwrap();
+        assert_eq!(
+            validate_user_runtime_dir(&link),
+            Err(GateError::ResourceVerificationFailed)
+        );
+
+        std::fs::remove_file(link).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn systemd_scope_plan_wraps_bubblewrap_without_a_shell() {
@@ -1725,8 +1771,42 @@ mod tests {
         let bwrap = layout.plan(&request).unwrap();
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
         let plan = SystemdScopePlan::from_bubblewrap(limits, bwrap);
-        let prepared = plan.prepare_command().unwrap();
+        let runtime_dir = root.join("xdg-runtime");
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+        std::fs::set_permissions(
+            &runtime_dir,
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        let _bus =
+            std::os::unix::net::UnixListener::bind(runtime_dir.join("bus")).unwrap();
+        let prepared = plan.prepare_command_with_runtime_dir(&runtime_dir).unwrap();
         assert_eq!(prepared.get_program(), "/usr/bin/systemd-run");
+        let prepared_env: Vec<_> = prepared
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|item| item.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(prepared_env.len(), 4);
+        assert!(prepared_env.iter().any(|(key, _)| key == "XDG_RUNTIME_DIR"));
+        assert!(prepared_env
+            .iter()
+            .any(|(key, value)| key == "DBUS_SESSION_BUS_ADDRESS"
+                && value.as_deref().is_some_and(|value| value.starts_with("unix:path="))));
+        assert!(prepared_env.iter().any(|(key, value)| {
+            key == "PATH" && value.as_deref() == Some("/usr/bin:/bin")
+        }));
+        assert!(prepared_env.iter().any(|(key, value)| {
+            key == "LANG" && value.as_deref() == Some("C.UTF-8")
+        }));
+        assert!(!prepared_env.iter().any(|(key, _)| key == "HOME" || key == "AWS_SECRET_ACCESS_KEY"));
+        assert!(prepared.get_stdin().is_some());
+        assert!(prepared.get_stdout().is_some());
+        assert!(prepared.get_stderr().is_some());
         let prepared_args: Vec<String> = prepared
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
