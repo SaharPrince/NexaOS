@@ -816,7 +816,6 @@ fn verify_systemd_scope_properties(
         ("TasksMax", limits.tasks_max.to_string()),
         ("IOWeight", limits.io_weight.to_string()),
         ("KillMode", "control-group".to_string()),
-        ("NoNewPrivileges", "yes".to_string()),
     ];
     for (key, value) in expected {
         if properties.get(key).map(String::as_str) != Some(value.as_str()) {
@@ -1005,6 +1004,13 @@ fn install_descriptor_handoff(
             if result == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            // A systemd .scope groups processes that the client already
+            // created; systemd's NoNewPrivileges unit property does not set
+            // this irreversible process flag for them. Set it on the client
+            // child before exec so systemd-run and its Bubblewrap child inherit it.
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
             for fd in descriptors {
                 let flags = libc::fcntl(fd, libc::F_GETFD);
                 if flags == -1 {
@@ -1054,7 +1060,6 @@ impl SystemdScopePlan {
                 "--property=TasksMax",
                 "--property=IOWeight",
                 "--property=KillMode",
-                "--property=NoNewPrivileges",
                 &self.unit_name,
             ])
             .output()
@@ -1093,7 +1098,6 @@ impl SystemdScopePlan {
             OsString::from("--property=KillMode=control-group"),
             OsString::from("--property=SendSIGKILL=yes"),
             OsString::from("--property=CollectMode=inactive-or-failed"),
-            OsString::from("--property=NoNewPrivileges=yes"),
             OsString::from("--"),
             OsString::from(format!(
                 "/proc/self/fd/{}",
@@ -1646,7 +1650,6 @@ mod tests {
         assert!(args.contains(&"--property=KillMode=control-group".to_string()));
         assert!(args.contains(&"--property=SendSIGKILL=yes".to_string()));
         assert!(args.contains(&"--property=CollectMode=inactive-or-failed".to_string()));
-        assert!(args.contains(&"--property=NoNewPrivileges=yes".to_string()));
         assert!(args.contains(&"--".to_string()));
         assert!(args.iter().all(|arg| arg != "sh" && arg != "-c"));
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
