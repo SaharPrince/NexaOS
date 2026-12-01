@@ -314,6 +314,7 @@ pub const SUPERVISOR_GO_TOKEN: &[u8] = b"NEXAOS_LAUNCH_GO_V1\n";
 /// The caller must apply a bounded wait to the ready stream before invoking
 /// this routine; this function handles protocol contents, not process timeouts.
 #[cfg(target_os = "linux")]
+#[allow(dead_code)] // Used by the future in-crate supervisor lifecycle; never exposed as a public release API.
 fn release_verified_helper<R, W, F>(
     ready_stream: &mut R,
     release_pipe: W,
@@ -2757,7 +2758,9 @@ mod supervisor_helper_protocol_tests {
     #[test]
     fn malformed_ready_token_never_releases_helper() {
         let (mut ready_reader, mut ready_writer) = UnixStream::pair().unwrap();
-        ready_writer.write_all(b"NOT_READY").unwrap();
+        ready_writer
+            .write_all(&vec![b'X'; SUPERVISOR_READY_TOKEN.len()])
+            .unwrap();
         let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
 
         let mut verified = false;
