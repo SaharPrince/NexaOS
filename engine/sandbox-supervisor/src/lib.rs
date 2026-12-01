@@ -306,6 +306,106 @@ pub const REQUIRED_CONTROLS: [RequiredControl; 14] = [
 pub const SUPERVISOR_READY_TOKEN: &[u8] = b"NEXAOS_LAUNCH_READY_V1\n";
 pub const SUPERVISOR_GO_TOKEN: &[u8] = b"NEXAOS_LAUNCH_GO_V1\n";
 
+/// Read the fixed helper READY token without allowing a stalled or partial
+/// child write to block the supervisor indefinitely. The original descriptor
+/// status flags are restored before returning.
+#[cfg(target_os = "linux")]
+fn read_helper_ready<R: std::os::fd::AsRawFd>(
+    stream: &mut R,
+    timeout: std::time::Duration,
+) -> Result<[u8; SUPERVISOR_READY_TOKEN.len()], GateError> {
+    use std::os::fd::AsRawFd;
+    use std::time::Instant;
+
+    if timeout.is_zero() {
+        return Err(GateError::DescriptorHandoffFailed);
+    }
+
+    let fd = stream.as_raw_fd();
+    let original_flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if original_flags == -1 {
+        return Err(GateError::DescriptorHandoffFailed);
+    }
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, original_flags | libc::O_NONBLOCK) } == -1 {
+        return Err(GateError::DescriptorHandoffFailed);
+    }
+
+    struct RestoreFlags {
+        fd: std::os::fd::RawFd,
+        flags: libc::c_int,
+    }
+    impl Drop for RestoreFlags {
+        fn drop(&mut self) {
+            // Best effort restoration; this pipe read descriptor is owned by
+            // the caller and is not reused while this function is running.
+            unsafe {
+                libc::fcntl(self.fd, libc::F_SETFL, self.flags);
+            }
+        }
+    }
+    let _restore = RestoreFlags {
+        fd,
+        flags: original_flags,
+    };
+
+    let deadline = Instant::now() + timeout;
+    let mut token = [0u8; SUPERVISOR_READY_TOKEN.len()];
+    let mut filled = 0usize;
+    while filled < token.len() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(GateError::DescriptorHandoffFailed);
+        }
+        let timeout_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let mut descriptor = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let poll_result = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+        if poll_result == 0 {
+            return Err(GateError::DescriptorHandoffFailed);
+        }
+        if poll_result < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(GateError::DescriptorHandoffFailed);
+        }
+        if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+            return Err(GateError::DescriptorHandoffFailed);
+        }
+        if descriptor.revents & (libc::POLLIN | libc::POLLHUP) == 0 {
+            continue;
+        }
+
+        let read_result = unsafe {
+            libc::read(
+                fd,
+                token[filled..].as_mut_ptr().cast(),
+                token.len() - filled,
+            )
+        };
+        if read_result > 0 {
+            filled += read_result as usize;
+            continue;
+        }
+        if read_result == 0 {
+            return Err(GateError::DescriptorHandoffFailed);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Interrupted
+            || error.kind() == std::io::ErrorKind::WouldBlock
+        {
+            continue;
+        }
+        return Err(GateError::DescriptorHandoffFailed);
+    }
+
+    Ok(token)
+}
+
 /// Release the helper only after the caller has collected the exact READY
 /// token with a bounded read and its live-process verification succeeds.
 /// The release pipe is consumed and dropped on every return path, so a failed
@@ -2724,6 +2824,56 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod supervisor_helper_protocol_tests {
+    #[test]
+    fn ready_reader_accepts_exact_token_within_deadline_and_restores_flags() {
+        use super::read_helper_ready;
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        let original_flags = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_GETFL) };
+        writer.write_all(SUPERVISOR_READY_TOKEN).unwrap();
+        let token = read_helper_ready(&mut reader, Duration::from_secs(1)).unwrap();
+        let restored_flags = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_GETFL) };
+        assert_eq!(&token, SUPERVISOR_READY_TOKEN);
+        assert_eq!(restored_flags, original_flags);
+    }
+
+    #[test]
+    fn ready_reader_rejects_partial_token_on_timeout() {
+        use super::read_helper_ready;
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        writer
+            .write_all(&SUPERVISOR_READY_TOKEN[..SUPERVISOR_READY_TOKEN.len() - 1])
+            .unwrap();
+        assert_eq!(
+            read_helper_ready(&mut reader, Duration::from_millis(20)),
+            Err(GateError::DescriptorHandoffFailed)
+        );
+    }
+
+    #[test]
+    fn ready_reader_rejects_eof_before_token_is_complete() {
+        use super::read_helper_ready;
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        writer.write_all(b"READY").unwrap();
+        drop(writer);
+        assert_eq!(
+            read_helper_ready(&mut reader, Duration::from_secs(1)),
+            Err(GateError::DescriptorHandoffFailed)
+        );
+    }
+
     use super::{release_verified_helper, GateError, SUPERVISOR_GO_TOKEN, SUPERVISOR_READY_TOKEN};
     use std::io::Read;
     use std::os::unix::net::UnixStream;
