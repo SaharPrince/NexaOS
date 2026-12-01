@@ -493,8 +493,8 @@ impl BubblewrapPlan {
         use std::os::unix::fs::MetadataExt;
 
         let task_root = format!("/proc/{parent_pid}/task");
-        let tasks = std::fs::read_dir(task_root)
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let tasks =
+            std::fs::read_dir(task_root).map_err(|_| GateError::ResourceVerificationFailed)?;
         let expected = self
             ._pinned_bubblewrap
             .metadata()
