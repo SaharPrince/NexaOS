@@ -457,6 +457,8 @@ pub struct BubblewrapPlan {
     // Keeping this File alive pins the executable inode while the plan exists.
     // A future spawner must deliberately pass this FD through exec to bwrap.
     _pinned_executable: std::fs::File,
+    // Pins the host Bubblewrap executable for the systemd-run child handoff.
+    _pinned_bubblewrap: std::fs::File,
     // Pins the per-app writable state directory used by --bind-fd.
     _pinned_state: std::fs::File,
     // Pins the verified, dedicated Landlock helper bound into the sandbox.
@@ -476,7 +478,47 @@ impl BubblewrapPlan {
             self._pinned_state.as_raw_fd(),
             self._pinned_landlock_helper.as_raw_fd(),
             self._pinned_wine.as_raw_fd(),
+            self._pinned_bubblewrap.as_raw_fd(),
         ]
+    }
+
+    fn pinned_bubblewrap_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self._pinned_bubblewrap.as_raw_fd()
+    }
+
+    /// Find the direct child created by systemd-run by matching its live
+    /// executable inode against the pinned Bubblewrap descriptor.
+    fn find_bubblewrap_child_pid(&self, parent_pid: u32) -> Result<u32, GateError> {
+        use std::os::unix::fs::MetadataExt;
+
+        let children_path = format!("/proc/{parent_pid}/task/{parent_pid}/children");
+        let children = std::fs::read_to_string(children_path)
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let expected = self
+            ._pinned_bubblewrap
+            .metadata()
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let mut matches = Vec::new();
+        for token in children.split_whitespace() {
+            let pid = token
+                .parse::<u32>()
+                .map_err(|_| GateError::ResourceVerificationFailed)?;
+            let exe_path = format!("/proc/{pid}/exe");
+            let Ok(executable) = std::fs::File::open(exe_path) else {
+                continue;
+            };
+            let actual = executable
+                .metadata()
+                .map_err(|_| GateError::ResourceVerificationFailed)?;
+            if actual.dev() == expected.dev() && actual.ino() == expected.ino() {
+                matches.push(pid);
+            }
+        }
+        if matches.len() != 1 {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        Ok(matches[0])
     }
 }
 
@@ -503,6 +545,10 @@ impl BubblewrapLayout {
                 .map_err(|_| GateError::InvalidSandboxLayout)
         };
         let bwrap = canonical_file(&self.bubblewrap)?;
+        let bwrap_parent = bwrap
+            .parent()
+            .ok_or(GateError::InvalidSandboxLayout)?;
+        let pinned_bubblewrap = open_file_beneath(bwrap_parent, &bwrap)?;
         let runtime = canonical_file(&self.runtime_root)?;
         let apps = canonical_file(&self.apps_root)?;
         let state_root = canonical_file(&self.app_state_root)?;
@@ -511,7 +557,7 @@ impl BubblewrapLayout {
         let pinned_metadata = pinned_executable
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
-        let bwrap_metadata = bwrap
+        let bwrap_metadata = pinned_bubblewrap
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
         let runtime_metadata = runtime
@@ -663,6 +709,7 @@ impl BubblewrapLayout {
             args,
             app_id: spec.app_id().to_owned(),
             _pinned_executable: pinned_executable,
+            _pinned_bubblewrap: pinned_bubblewrap,
             _pinned_state: pinned_state,
             _pinned_landlock_helper: pinned_landlock_helper,
             _pinned_wine: wine,
@@ -909,7 +956,7 @@ pub struct SystemdScopePlan {
 #[cfg(target_os = "linux")]
 fn install_descriptor_handoff(
     command: &mut std::process::Command,
-    descriptors: [std::os::fd::RawFd; 4],
+    descriptors: [std::os::fd::RawFd; 5],
 ) -> Result<(), GateError> {
     // Validate the whitelist in the parent before installing a pre-exec hook.
     for (index, fd) in descriptors.iter().enumerate() {
@@ -969,7 +1016,10 @@ impl SystemdScopePlan {
     /// and the supplied Bubblewrap PID's actual membership. This fails closed if
     /// systemd, cgroup v2, a required controller, or NoNewPrivs evidence is absent.
     #[cfg(target_os = "linux")]
-    pub fn verify_process_membership(&self, bubblewrap_pid: u32) -> Result<(), GateError> {
+    pub fn verify_process_membership(&self, systemd_run_pid: u32) -> Result<u32, GateError> {
+        let bubblewrap_pid = self
+            ._bubblewrap
+            .find_bubblewrap_child_pid(systemd_run_pid)?;
         let output = std::process::Command::new("/usr/bin/systemctl")
             .args([
                 "--user",
@@ -998,7 +1048,8 @@ impl SystemdScopePlan {
         let cgroup_path = properties
             .get("ControlGroup")
             .ok_or(GateError::ResourceVerificationFailed)?;
-        verify_cgroup_v2_effective_controls(cgroup_path, bubblewrap_pid, self.limits)
+        verify_cgroup_v2_effective_controls(cgroup_path, bubblewrap_pid, self.limits)?;
+        Ok(bubblewrap_pid)
     }
 
     pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: BubblewrapPlan) -> Self {
@@ -1023,7 +1074,10 @@ impl SystemdScopePlan {
             OsString::from("--property=CollectMode=inactive-or-failed"),
             OsString::from("--property=NoNewPrivileges=yes"),
             OsString::from("--"),
-            bubblewrap.program.as_os_str().to_owned(),
+            OsString::from(format!(
+                "/proc/self/fd/{}",
+                bubblewrap.pinned_bubblewrap_fd()
+            )),
         ];
         args.extend(bubblewrap.args.iter().cloned());
         Self {
@@ -1059,7 +1113,7 @@ mod tests {
             .split(',')
             .map(|value| value.parse().unwrap())
             .collect();
-        assert_eq!(allowed.len(), 4);
+        assert_eq!(allowed.len(), 5);
         for fd in &allowed {
             assert!(
                 unsafe { libc::fcntl(*fd, libc::F_GETFD) } >= 0,
@@ -1096,7 +1150,7 @@ mod tests {
         approved_source.write_all(b"approved descriptor").unwrap();
         approved_source.sync_all().unwrap();
         let mut other_sources = Vec::new();
-        for index in 0..3 {
+        for index in 0..4 {
             let path = root.join(format!("approved-{index}.txt"));
             other_sources.push(std::fs::File::create(path).unwrap());
         }
@@ -1109,6 +1163,7 @@ mod tests {
             other_sources[0].as_raw_fd(),
             other_sources[1].as_raw_fd(),
             other_sources[2].as_raw_fd(),
+            other_sources[3].as_raw_fd(),
         ]
         .into_iter()
         .enumerate()
@@ -1150,6 +1205,7 @@ mod tests {
                 pinned[1].as_raw_fd(),
                 pinned[2].as_raw_fd(),
                 pinned[3].as_raw_fd(),
+                pinned[4].as_raw_fd(),
             ],
         )
         .unwrap();
