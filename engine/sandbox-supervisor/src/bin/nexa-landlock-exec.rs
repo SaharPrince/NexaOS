@@ -5,15 +5,12 @@
 //! --self-test is a harmless CI probe; it never starts Wine or executes a PE.
 use std::process::ExitCode;
 
-
 #[cfg(target_os = "linux")]
 fn await_supervisor_release<R, W>(input: &mut R, output: &mut W) -> Result<(), String>
 where
     R: std::io::Read,
     W: std::io::Write,
 {
-    use std::io::{Read, Write};
-
     output
         .write_all(nexa_sandbox_supervisor::SUPERVISOR_READY_TOKEN)
         .map_err(|_| "could not emit launch-ready marker".to_string())?;
@@ -205,7 +202,6 @@ fn self_test() -> Result<(), String> {
     Ok(())
 }
 
-
 #[cfg(all(test, target_os = "linux"))]
 mod handshake_tests {
     use super::await_supervisor_release;
@@ -216,10 +212,7 @@ mod handshake_tests {
         let mut input = Cursor::new(nexa_sandbox_supervisor::SUPERVISOR_GO_TOKEN.to_vec());
         let mut output = Vec::new();
         assert_eq!(await_supervisor_release(&mut input, &mut output), Ok(()));
-        assert_eq!(
-            output,
-            nexa_sandbox_supervisor::SUPERVISOR_READY_TOKEN
-        );
+        assert_eq!(output, nexa_sandbox_supervisor::SUPERVISOR_READY_TOKEN);
     }
 
     #[test]
