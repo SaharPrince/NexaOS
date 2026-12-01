@@ -120,9 +120,7 @@ fn self_test() -> Result<(), String> {
             0usize,
         )
     };
-    if clone3_result != -1
-        || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOSYS)
-    {
+    if clone3_result != -1 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOSYS) {
         return Err("seccomp did not make clone3 unavailable with ENOSYS".to_string());
     }
 
