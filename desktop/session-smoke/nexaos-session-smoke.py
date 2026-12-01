@@ -506,7 +506,7 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
         ):
             detail = failure_marker or f"exit_status_{result.returncode}"
             if failure_marker is None:
-                output = safe_probe_output("\\n".join(output_streams))
+                output = safe_probe_output("\n".join(output_streams))
                 if output:
                     detail += ":" + output
             PROBE_FAILURES["systemd_scope_fd_handoff"] = detail
