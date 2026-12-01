@@ -437,7 +437,6 @@ fn open_file_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, Gat
     Ok(file)
 }
 
-
 /// Open a path inside the pinned runtime root. RESOLVE_IN_ROOT makes absolute
 /// symlink targets relative to the runtime root, while NO_MAGICLINKS and
 /// NO_XDEV prevent procfs magic-link traversal and mount-point escapes.
@@ -676,7 +675,15 @@ fn validate_trusted_runtime_tree(root: &Path, trusted_uid: u32) -> Result<(), Ga
         Ok(())
     }
 
-    visit(root, &root_fd, root, root_device, trusted_uid, 0, &mut visited)
+    visit(
+        root,
+        &root_fd,
+        root,
+        root_device,
+        trusted_uid,
+        0,
+        &mut visited,
+    )
 }
 
 /// A host tool must be a trusted executable in a trusted, non-writable path.
