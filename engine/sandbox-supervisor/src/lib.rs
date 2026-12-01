@@ -3316,6 +3316,42 @@ mod supervisor_helper_protocol_tests {
 mod helper_process_verification_tests {
     use super::*;
 
+    #[test]
+    fn pidfd_pins_the_exact_live_executable_inode() {
+        use std::os::unix::fs::MetadataExt;
+
+        let executable = std::env::current_exe().unwrap();
+        let pinned = std::fs::File::open(&executable).unwrap();
+        let expected = pinned.metadata().unwrap();
+        let pidfd = pin_process_executable(std::process::id(), &pinned).unwrap();
+
+        ensure_pidfd_alive(&pidfd).unwrap();
+        let actual = std::fs::File::open(format!("/proc/{}/exe", std::process::id())).unwrap();
+        let actual = actual.metadata().unwrap();
+        assert_eq!((actual.dev(), actual.ino()), (expected.dev(), expected.ino()));
+    }
+
+    #[test]
+    fn pidfd_rejects_a_different_executable_inode() {
+        let executable = std::env::current_exe().unwrap();
+        let wrong = std::env::temp_dir().join(format!(
+            "nexa-pidfd-wrong-executable-{}",
+            std::process::id()
+        ));
+        std::fs::write(&wrong, b"not the current test executable").unwrap();
+        let pinned_wrong = std::fs::File::open(&wrong).unwrap();
+
+        assert_eq!(
+            pin_process_executable(std::process::id(), &pinned_wrong).unwrap_err(),
+            GateError::ResourceVerificationFailed
+        );
+
+        drop(pinned_wrong);
+        std::fs::remove_file(wrong).unwrap();
+        assert!(executable.is_file());
+    }
+
+    fn valid_status() -> String {
     fn valid_status() -> String {
         [
             "Name:\thelper",
