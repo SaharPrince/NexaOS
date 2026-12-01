@@ -1519,7 +1519,11 @@ fn parse_proc_status_fields(
             .split_once(":")
             .ok_or(GateError::ResourceVerificationFailed)?;
         let key = key.trim();
-        if key.is_empty() || fields.insert(key.to_owned(), value.trim().to_owned()).is_some() {
+        if key.is_empty()
+            || fields
+                .insert(key.to_owned(), value.trim().to_owned())
+                .is_some()
+        {
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -1531,7 +1535,10 @@ fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
     let fields = parse_proc_status_fields(status)?;
     if fields.get("NoNewPrivs").map(String::as_str) != Some("1")
         || fields.get("Seccomp").map(String::as_str) != Some("2")
-        || fields.get("Threads").and_then(|value| value.parse::<u32>().ok()) != Some(1)
+        || fields
+            .get("Threads")
+            .and_then(|value| value.parse::<u32>().ok())
+            != Some(1)
         || fields
             .get("Seccomp_filters")
             .and_then(|value| value.parse::<u32>().ok())
@@ -1561,7 +1568,6 @@ fn verify_helper_namespace_isolation(pid: u32) -> Result<(), GateError> {
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProcMountInfoEntry {
-    mount_id: u64,
     mount_point: String,
     options: std::collections::BTreeSet<String>,
     fs_type: String,
@@ -1596,7 +1602,6 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
             .collect();
         let fs_type = fields[separator + 1].to_owned();
         entries.push(ProcMountInfoEntry {
-            mount_id,
             mount_point: fields[4].to_owned(),
             options,
             fs_type,
@@ -1626,13 +1631,17 @@ fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
         return Err(GateError::ResourceVerificationFailed);
     }
     for (mount_point, access, fs_type) in EXPECTED {
-        let mut matches = entries.iter().filter(|entry| entry.mount_point == mount_point);
+        let mut matches = entries
+            .iter()
+            .filter(|entry| entry.mount_point == mount_point);
         let entry = matches
             .next()
             .ok_or(GateError::ResourceVerificationFailed)?;
         if matches.next().is_some()
             || !entry.options.contains(access)
-            || entry.options.contains(if access == "ro" { "rw" } else { "ro" })
+            || entry
+                .options
+                .contains(if access == "ro" { "rw" } else { "ro" })
             || fs_type.is_some_and(|expected| entry.fs_type != expected)
         {
             return Err(GateError::ResourceVerificationFailed);
@@ -1949,10 +1958,8 @@ impl SystemdScopePlan {
             .get("ControlGroup")
             .ok_or(GateError::ResourceVerificationFailed)?;
         verify_cgroup_v2_effective_controls(cgroup_path, bubblewrap_pid, self.limits)?;
-        let helper_pid = find_pinned_process_in_cgroup(
-            cgroup_path,
-            &self._bubblewrap._pinned_landlock_helper,
-        )?;
+        let helper_pid =
+            find_pinned_process_in_cgroup(cgroup_path, &self._bubblewrap._pinned_landlock_helper)?;
         if helper_pid == bubblewrap_pid {
             return Err(GateError::ResourceVerificationFailed);
         }
@@ -3247,8 +3254,18 @@ mod supervisor_helper_protocol_tests {
 mod helper_process_verification_tests {
     use super::*;
 
-    fn valid_status() -> &'static str {
-        "Name:\thelper\\nState:\tS (sleeping)\\nPid:\t200\\nPPid:\t100\\nThreads:\t1\\nNoNewPrivs:\t1\\nSeccomp:\t2\\nSeccomp_filters:\t1\\n"
+    fn valid_status() -> String {
+        [
+            "Name:\thelper",
+            "State:\tS (sleeping)",
+            "Pid:\t200",
+            "PPid:\t100",
+            "Threads:\t1",
+            "NoNewPrivs:\t1",
+            "Seccomp:\t2",
+            "Seccomp_filters:\t1",
+        ]
+        .join("\n")
     }
 
     fn valid_mountinfo() -> String {
@@ -3262,25 +3279,27 @@ mod helper_process_verification_tests {
             "7 1 0:41 / /proc rw - proc proc rw",
             "8 1 0:42 / /dev rw - tmpfs tmpfs rw",
         ]
-        .join("\\n")
+        .join("\n")
     }
 
     #[test]
     fn helper_status_requires_nnp_seccomp_filter_and_single_thread() {
-        assert_eq!(verify_helper_proc_status(valid_status()), Ok(()));
+        assert_eq!(verify_helper_proc_status(&valid_status()), Ok(()));
         assert_eq!(
-            verify_helper_proc_status(&valid_status().replace("Seccomp:\\t2", "Seccomp:\\t0"))
+            verify_helper_proc_status(&valid_status().replace("Seccomp:\t2", "Seccomp:\t0"))
                 .unwrap_err(),
             GateError::ResourceVerificationFailed
         );
         assert_eq!(
-            verify_helper_proc_status(&valid_status().replace("Threads:\\t1", "Threads:\\t2"))
+            verify_helper_proc_status(&valid_status().replace("Threads:\t1", "Threads:\t2"))
                 .unwrap_err(),
             GateError::ResourceVerificationFailed
         );
         assert_eq!(
-            verify_helper_proc_status(&valid_status().replace("Seccomp_filters:\\t1", "Seccomp_filters:\\t0"))
-                .unwrap_err(),
+            verify_helper_proc_status(
+                &valid_status().replace("Seccomp_filters:\t1", "Seccomp_filters:\t0")
+            )
+            .unwrap_err(),
             GateError::ResourceVerificationFailed
         );
     }
@@ -3293,12 +3312,15 @@ mod helper_process_verification_tests {
             verify_helper_mount_layout(&writable_root),
             Err(GateError::ResourceVerificationFailed)
         );
-        let extra_mount = format!("{}\\n9 1 8:1 / /run rw - ext4 /dev/root rw", valid_mountinfo());
+        let extra_mount = format!("{}\n9 1 8:1 / /run rw - ext4 /dev/root rw", valid_mountinfo());
         assert_eq!(
             verify_helper_mount_layout(&extra_mount),
             Err(GateError::ResourceVerificationFailed)
         );
-        let missing_app = valid_mountinfo().replace("2 1 8:1 /program.exe /app/program.exe ro - ext4 /dev/root ro\\n", "");
+        let missing_app = valid_mountinfo().replace(
+            "2 1 8:1 /program.exe /app/program.exe ro - ext4 /dev/root ro\n",
+            "",
+        );
         assert_eq!(
             verify_helper_mount_layout(&missing_app),
             Err(GateError::ResourceVerificationFailed)
@@ -3307,7 +3329,11 @@ mod helper_process_verification_tests {
 
     #[test]
     fn mountinfo_parser_rejects_duplicate_ids_and_malformed_lines() {
-        let duplicate_id = format!("{}\\n{}", valid_mountinfo(), "1 0 8:1 / /run rw - ext4 /dev/root rw");
+        let duplicate_id = format!(
+            "{}\n{}",
+            valid_mountinfo(),
+            "1 0 8:1 / /run rw - ext4 /dev/root rw"
+        );
         assert_eq!(
             parse_proc_mountinfo(&duplicate_id).unwrap_err(),
             GateError::ResourceVerificationFailed
