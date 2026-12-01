@@ -315,7 +315,6 @@ fn read_helper_ready<R: std::os::fd::AsRawFd>(
     stream: &mut R,
     timeout: std::time::Duration,
 ) -> Result<[u8; SUPERVISOR_READY_TOKEN.len()], GateError> {
-    use std::os::fd::AsRawFd;
     use std::time::Instant;
 
     if timeout.is_zero() {
