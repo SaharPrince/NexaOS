@@ -1645,6 +1645,8 @@ fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
             .ok_or(GateError::ResourceVerificationFailed)?;
         if !entry.options.contains(*access)
             || entry
+                .options
+                .contains(if *access == "ro" { "rw" } else { "ro" })
             || fs_type.is_some_and(|expected| entry.fs_type != expected)
             || entry.mount_point != *expected_path
         {
@@ -1763,38 +1765,6 @@ impl VerifiedHelperProcess {
         ensure_pidfd_alive(&self.helper_pidfd)?;
         ensure_pidfd_alive(&self.bubblewrap_pidfd)
     }
-}
-
-#[cfg(target_os = "linux")]
-fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
-    let fields = parse_proc_status_fields(status)?;
-    if fields.get("NoNewPrivs").map(String::as_str) != Some("1")
-        || fields.get("Seccomp").map(String::as_str) != Some("2")
-        || fields
-        || fields
-            .get("Seccomp_filters")
-            .and_then(|value| value.parse::<u32>().ok())
-            .is_none_or(|count| count == 0)
-    {
-        return Err(GateError::ResourceVerificationFailed);
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn verify_helper_namespace_isolation(pid: u32) -> Result<(), GateError> {
-    use std::os::unix::fs::MetadataExt;
-
-    for namespace in ["user", "mnt", "pid", "ipc", "net", "uts"] {
-        let helper = std::fs::metadata(format!("/proc/{pid}/ns/{namespace}"))
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
-        let host = std::fs::metadata(format!("/proc/self/ns/{namespace}"))
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
-        if helper.dev() == host.dev() && helper.ino() == host.ino() {
-            return Err(GateError::ResourceVerificationFailed);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -1996,6 +1966,9 @@ impl SystemdScopePlan {
     #[cfg(target_os = "linux")]
     #[allow(dead_code)] // Used by the future in-crate supervisor lifecycle, not a public verification shortcut.
     fn verify_process_membership(
+        &self,
+        systemd_run_pid: u32,
+    ) -> Result<VerifiedHelperProcess, GateError> {
         let bubblewrap_pid = self
             ._bubblewrap
             .find_bubblewrap_child_pid(systemd_run_pid)?;
