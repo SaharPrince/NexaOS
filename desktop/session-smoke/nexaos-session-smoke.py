@@ -202,7 +202,9 @@ if not any(line.strip() == "NoNewPrivs:\t1" for line in status):
 show = subprocess.run(
     ["/usr/bin/systemctl", "--user", "show", unit,
      "--property=ActiveState", "--property=SubState",
-     "--property=KillMode"],
+     "--property=MemoryAccounting", "--property=CPUAccounting",
+     "--property=TasksAccounting", "--property=KillMode",
+     "--property=SendSIGKILL", "--property=CollectMode"],
     check=True, capture_output=True, text=True, timeout=5,
 )
 properties = dict(
@@ -212,6 +214,11 @@ if properties.get("ActiveState") != "active" or properties.get("SubState") != "r
     raise SystemExit(51)
 if properties.get("KillMode") != "control-group":
     raise SystemExit(52)
+for name in ("MemoryAccounting", "CPUAccounting", "TasksAccounting", "SendSIGKILL"):
+    if properties.get(name) != "yes":
+        raise SystemExit(54)
+if properties.get("CollectMode") != "inactive-or-failed":
+    raise SystemExit(55)
 
 print("NEXAOS_SCOPE_FD_HANDOFF_OK")
 """
@@ -232,6 +239,7 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
         "--property=TasksAccounting=yes",
         "--property=KillMode=control-group",
         "--property=SendSIGKILL=yes",
+        "--property=CollectMode=inactive-or-failed",
         "--",
         python,
         "-c",
