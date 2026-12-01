@@ -392,9 +392,15 @@ if len(cpu) != 2 or int(cpu[0]) * 100 != int(cpu[1]) * 150:
     fail(46, "cpu_quota_mismatch")
 if read("pids.max") != "256":
     fail(47, "task_limit_mismatch")
-weights = read("io.weight").splitlines()
-if not any(line.split()[:2] == ["default", "500"] for line in weights):
-    fail(48, "io_weight_mismatch")
+io_weight_path = cgroup_dir / "io.weight"
+if io_weight_path.exists():
+    weights = io_weight_path.read_text().splitlines()
+    if not any(line.split()[:2] == ["default", "500"] for line in weights):
+        fail(48, "io_weight_mismatch")
+else:
+    parent_control = (cgroup_dir.parent / "cgroup.subtree_control").read_text().split()
+    if "io" in parent_control:
+        fail(48, "delegated_io_controller_missing_weight_file")
 if str(os.getpid()) not in read("cgroup.procs").split():
     fail(49, "child_missing_from_cgroup_procs")
 status = Path("/proc/self/status").read_text().splitlines()
@@ -405,7 +411,7 @@ show = subprocess.run(
     ["/usr/bin/systemctl", "--user", "show", unit,
      "--property=ActiveState", "--property=SubState",
      "--property=MemoryAccounting", "--property=CPUAccounting",
-     "--property=TasksAccounting", "--property=KillMode",
+     "--property=TasksAccounting", "--property=IOWeight", "--property=KillMode",
      "--property=SendSIGKILL", "--property=CollectMode"],
     check=False, capture_output=True, text=True, timeout=5,
 )
@@ -417,6 +423,8 @@ properties = dict(
 )
 if properties.get("ActiveState") != "active" or properties.get("SubState") != "running":
     fail(51, "scope_not_active_running")
+if properties.get("IOWeight") != "500":
+    fail(56, "io_weight_property_mismatch")
 if properties.get("KillMode") != "control-group":
     fail(52, "kill_mode_mismatch")
 for name in ("MemoryAccounting", "CPUAccounting", "TasksAccounting", "SendSIGKILL"):
