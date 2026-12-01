@@ -716,6 +716,18 @@ fn open_file_beneath(_root: &Path, _candidate: &Path) -> Result<std::fs::File, G
     Err(GateError::InvalidSandboxLayout)
 }
 
+/// Validated, descriptor-pinned Bubblewrap plan.
+///
+/// Its executable and argument vector are intentionally private. External
+/// callers may hold a plan, but cannot mutate the command after its inputs
+/// have been validated.
+///
+/// ```compile_fail
+/// use nexa_sandbox_supervisor::BubblewrapPlan;
+/// fn rewrite(plan: &mut BubblewrapPlan) {
+///     plan.args.clear();
+/// }
+/// ```
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct BubblewrapPlan {
@@ -1310,6 +1322,17 @@ fn verify_cgroup_v2_effective_controls(
 /// Argument-vector-only systemd scope wrapper around a Bubblewrap plan.
 /// The caller must later verify the resulting cgroup properties before any
 /// enforcement receipt can be issued; these arguments alone are not evidence.
+/// Validated systemd scope plan. Command identity and arguments remain
+/// private so an external caller cannot rewrite the resource-control request.
+///
+/// ```compile_fail
+/// use nexa_sandbox_supervisor::SystemdScopePlan;
+/// fn rewrite(plan: &mut SystemdScopePlan) {
+///     plan.args.clear();
+///     plan.program = "/bin/sh".into();
+///     plan.unit_name = "unrelated.scope".into();
+/// }
+/// ```
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct SystemdScopePlan {
