@@ -1998,7 +1998,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn cgroup_v2_verifier_allows_unavailable_io_controller_but_rejects_missing_delegated_file {
+    fn cgroup_v2_verifier_allows_unavailable_io_controller_but_rejects_missing_delegated_file() {
         let root =
             std::env::temp_dir().join(format!("nexa-cgroup-io-optional-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
