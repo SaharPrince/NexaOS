@@ -3328,7 +3328,10 @@ mod helper_process_verification_tests {
         ensure_pidfd_alive(&pidfd).unwrap();
         let actual = std::fs::File::open(format!("/proc/{}/exe", std::process::id())).unwrap();
         let actual = actual.metadata().unwrap();
-        assert_eq!((actual.dev(), actual.ino()), (expected.dev(), expected.ino()));
+        assert_eq!(
+            (actual.dev(), actual.ino()),
+            (expected.dev(), expected.ino())
+        );
     }
 
     #[test]
