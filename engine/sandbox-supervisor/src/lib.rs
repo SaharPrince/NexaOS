@@ -437,6 +437,58 @@ fn open_file_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File, Gat
     Ok(file)
 }
 
+
+/// Open a path inside the pinned runtime root. RESOLVE_IN_ROOT makes absolute
+/// symlink targets relative to the runtime root, while NO_MAGICLINKS and
+/// NO_XDEV prevent procfs magic-link traversal and mount-point escapes.
+#[cfg(target_os = "linux")]
+fn open_runtime_entry(
+    root_fd: &std::fs::File,
+    relative: &Path,
+    flags: rustix::fs::OFlags,
+) -> Result<std::fs::File, GateError> {
+    use rustix::fs::{openat2, Mode, OFlags, ResolveFlags};
+
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+
+    let fd = openat2(
+        root_fd,
+        relative,
+        flags | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV,
+    )
+    .map_err(|_| GateError::InvalidSandboxLayout)?;
+    Ok(std::fs::File::from(fd))
+}
+
+/// Open a regular runtime executable while resolving only inside the pinned
+/// runtime root. This allows normal internal ELF/runtime symlinks safely.
+#[cfg(target_os = "linux")]
+fn open_file_in_runtime(root: &Path, candidate: &Path) -> Result<std::fs::File, GateError> {
+    use rustix::fs::OFlags;
+
+    let relative = candidate
+        .strip_prefix(root)
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+    let root_fd = std::fs::File::open(root).map_err(|_| GateError::InvalidSandboxLayout)?;
+    let file = open_runtime_entry(&root_fd, relative, OFlags::RDONLY)?;
+    if !file
+        .metadata()
+        .map_err(|_| GateError::InvalidSandboxLayout)?
+        .is_file()
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+    Ok(file)
+}
+
 /// Open a directory beneath a trusted root using descriptor-relative openat2.
 /// The returned descriptor pins the directory inode for a later Bubblewrap bind.
 #[cfg(target_os = "linux")]
@@ -520,21 +572,30 @@ fn validate_trusted_directory_chain(path: &Path, trusted_uid: u32) -> Result<(),
     Ok(())
 }
 
-/// Validate the complete runtime image, not just the executable paths that
-/// happen to be opened now. Any untrusted owner, writable directory/file,
-/// symlink, mount crossing, special file, or excessive tree size is rejected.
-/// The runtime is intentionally a curated, symlink-free tree so its read-only
-/// mount cannot resolve an executable or library outside the reviewed image.
+/// Validate the complete runtime image, including internal symlinks.
+///
+/// Every real file and directory must be trusted-owned, non-writable by
+/// group/world, non-setuid/setgid and on the runtime root's filesystem.
+/// Symlinks are accepted only when openat2 can resolve their target inside the
+/// pinned runtime root without magic links or mount crossings. Traversal is
+/// bounded to 250,000 entries and 64 directory levels.
 #[cfg(target_os = "linux")]
 fn validate_trusted_runtime_tree(root: &Path, trusted_uid: u32) -> Result<(), GateError> {
+    use rustix::fs::OFlags;
     use std::os::unix::fs::MetadataExt;
 
     validate_trusted_directory_chain(root, trusted_uid)?;
-    let root_metadata =
+    let root_fd = std::fs::File::open(root).map_err(|_| GateError::InvalidSandboxLayout)?;
+    let root_metadata = root_fd
+        .metadata()
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+    let path_metadata =
         std::fs::symlink_metadata(root).map_err(|_| GateError::InvalidSandboxLayout)?;
-    if root_metadata.uid() != trusted_uid
-        || !root_metadata.is_dir()
-        || root_metadata.file_type().is_symlink()
+    if !root_metadata.is_dir()
+        || path_metadata.file_type().is_symlink()
+        || path_metadata.dev() != root_metadata.dev()
+        || path_metadata.ino() != root_metadata.ino()
+        || root_metadata.uid() != trusted_uid
         || root_metadata.mode() & 0o022 != 0
         || root_metadata.mode() & 0o6000 != 0
     {
@@ -544,12 +605,15 @@ fn validate_trusted_runtime_tree(root: &Path, trusted_uid: u32) -> Result<(), Ga
     let mut visited = 0usize;
 
     fn visit(
+        root: &Path,
+        root_fd: &std::fs::File,
         directory: &Path,
         root_device: u64,
         trusted_uid: u32,
         depth: usize,
         visited: &mut usize,
     ) -> Result<(), GateError> {
+        use rustix::fs::OFlags;
         use std::os::unix::fs::MetadataExt;
 
         if depth > 64 {
@@ -567,17 +631,42 @@ fn validate_trusted_runtime_tree(root: &Path, trusted_uid: u32) -> Result<(), Ga
             let path = entry.path();
             let metadata =
                 std::fs::symlink_metadata(&path).map_err(|_| GateError::InvalidSandboxLayout)?;
-            if metadata.dev() != root_device
-                || metadata.uid() != trusted_uid
-                || metadata.mode() & 0o022 != 0
-                || metadata.mode() & 0o6000 != 0
-                || metadata.file_type().is_symlink()
-            {
+            if metadata.dev() != root_device || metadata.uid() != trusted_uid {
                 return Err(GateError::InvalidSandboxLayout);
             }
 
+            if metadata.file_type().is_symlink() {
+                let relative = path
+                    .strip_prefix(root)
+                    .map_err(|_| GateError::InvalidSandboxLayout)?;
+                let target = open_runtime_entry(root_fd, relative, OFlags::PATH)?;
+                let target_metadata = target
+                    .metadata()
+                    .map_err(|_| GateError::InvalidSandboxLayout)?;
+                if target_metadata.dev() != root_device
+                    || target_metadata.uid() != trusted_uid
+                    || target_metadata.mode() & 0o022 != 0
+                    || target_metadata.mode() & 0o6000 != 0
+                    || !(target_metadata.is_dir() || target_metadata.is_file())
+                {
+                    return Err(GateError::InvalidSandboxLayout);
+                }
+                continue;
+            }
+
+            if metadata.mode() & 0o022 != 0 || metadata.mode() & 0o6000 != 0 {
+                return Err(GateError::InvalidSandboxLayout);
+            }
             if metadata.is_dir() {
-                visit(&path, root_device, trusted_uid, depth + 1, visited)?;
+                visit(
+                    root,
+                    root_fd,
+                    &path,
+                    root_device,
+                    trusted_uid,
+                    depth + 1,
+                    visited,
+                )?;
             } else if !metadata.is_file() {
                 // Devices, sockets, FIFOs, and other special files are not
                 // part of the immutable application runtime image.
@@ -587,7 +676,7 @@ fn validate_trusted_runtime_tree(root: &Path, trusted_uid: u32) -> Result<(), Ga
         Ok(())
     }
 
-    visit(root, root_device, trusted_uid, 0, &mut visited)
+    visit(root, &root_fd, root, root_device, trusted_uid, 0, &mut visited)
 }
 
 /// A host tool must be a trusted executable in a trusted, non-writable path.
@@ -818,7 +907,7 @@ impl BubblewrapLayout {
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
         let landlock_helper_path = runtime.join("usr/lib/nexaos/nexa-landlock-exec");
-        let pinned_landlock_helper = open_file_beneath(&runtime, &landlock_helper_path)?;
+        let pinned_landlock_helper = open_file_in_runtime(&runtime, &landlock_helper_path)?;
         let landlock_helper_metadata = pinned_landlock_helper
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
@@ -857,7 +946,7 @@ impl BubblewrapLayout {
                 .strip_prefix("/")
                 .map_err(|_| GateError::InvalidSandboxLayout)?,
         );
-        let wine = open_file_beneath(&runtime, &wine_host_path)?;
+        let wine = open_file_in_runtime(&runtime, &wine_host_path)?;
         let wine_metadata = wine
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
@@ -1708,7 +1797,8 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn trusted_runtime_tree_rejects_wrong_owner_nested_writable_content_and_symlinks() {
+    fn trusted_runtime_tree_allows_internal_symlinks_and_rejects_escaping_targets() {
+        use std::io::Read;
         use std::os::unix::fs::{symlink, PermissionsExt};
 
         let root = std::env::temp_dir().join(format!("nexa-runtime-trust-{}", std::process::id()));
@@ -1717,7 +1807,23 @@ mod tests {
         let runtime = root.join("runtime");
         let trusted_uid = unsafe { libc::geteuid() };
 
+        let wine = runtime.join("usr/bin/wine");
+        let wine_real = runtime.join("usr/bin/wine-real");
+        std::fs::rename(&wine, &wine_real).unwrap();
+        symlink("/usr/bin/wine-real", &wine).unwrap();
+
+        let helper = runtime.join("usr/lib/nexaos/nexa-landlock-exec");
+        let helper_real = runtime.join("usr/lib/nexaos/nexa-landlock-exec-real");
+        std::fs::rename(&helper, &helper_real).unwrap();
+        symlink("nexa-landlock-exec-real", &helper).unwrap();
+
         assert_eq!(validate_trusted_runtime_tree(&runtime, trusted_uid), Ok(()));
+
+        let mut pinned_wine = open_file_in_runtime(&runtime, &wine).unwrap();
+        let mut contents = Vec::new();
+        pinned_wine.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, b"non-executable test fixture");
+
         assert_eq!(
             validate_trusted_runtime_tree(&runtime, trusted_uid.wrapping_add(1)),
             Err(GateError::InvalidSandboxLayout)
