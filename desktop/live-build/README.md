@@ -73,8 +73,23 @@ image to a host disk.
   as a shortcut to desktop convenience.
 
 
-## Landlock helper status
+## Sandbox integration status
 
-The live image build compiles and installs the small Rust `nexa-landlock-exec` helper. Its `--self-test` mode is exercised on a disposable Linux CI runner: it requires Landlock ABI V5 with full enforcement, checks `no_new_privs`, confirms writes inside `/home/nexa` and `/tmp`, and confirms a write outside those paths is denied. The production invocation accepts only the fixed Wine executable and `/app/program.exe` path, applies Landlock, and then replaces itself with Wine.
+The live image build compiles and installs the single-threaded Rust helper at
+`/usr/lib/nexaos/nexa-landlock-exec`, and includes the maintained libseccomp
+runtime. Its production mode accepts only the fixed Wine command and
+`/app/program.exe`; it applies Landlock ABI V5 and a compatibility-conscious
+seccomp denylist before replacing itself with Wine. The Rust CI self-test
+confirms app-state and private `/tmp` writes are permitted, an outside write is
+denied, and a selected blocked syscall returns `EPERM`.
 
-This helper does not imply that Windows application execution is enabled. The live preview still contains no reviewed Wine runtime; the supervisor's Linux backend remains unavailable until seccomp, safe descriptor inheritance, process-tree control, cgroup verification, and the complete runtime integration are implemented and tested.
+The live-session QEMU smoke test also exercises a harmless Python process inside
+a real `systemd-run --user --scope`: it checks inherited file-descriptor
+handoff, `NoNewPrivs`, and effective cgroup-v2 memory, CPU, process-count and
+I/O controls. This is integration validation only; it is not a Windows-app
+launch test.
+
+The preview still contains no reviewed Wine runtime, and the Linux supervisor
+backend deliberately remains unavailable. Windows executable launching,
+anti-cheat integration, the complete Bubblewrap-to-Wine lifecycle, and
+mediated GUI/audio/GPU/controller access are not enabled.
