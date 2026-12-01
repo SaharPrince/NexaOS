@@ -21,6 +21,7 @@ on:
       - ".github/workflows/desktop-image.yml"
   pull_request:
     paths:
+      - "engine/sandbox-supervisor/**"
       - "desktop/live-build/**"
       - "desktop/nexaos-welcome/**"
       - "desktop/session-smoke/**"
