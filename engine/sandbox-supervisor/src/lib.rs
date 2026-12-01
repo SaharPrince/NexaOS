@@ -337,6 +337,7 @@ where
     drop(release_pipe);
     Ok(())
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateError {
     InvalidApplicationId,
@@ -2747,7 +2748,7 @@ mod supervisor_helper_protocol_tests {
     #[test]
     fn malformed_ready_token_never_releases_helper() {
         let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
-        let wrong_token = vec![b"X"[0]; SUPERVISOR_READY_TOKEN.len()];
+        let wrong_token = vec![b'X'; SUPERVISOR_READY_TOKEN.len()];
 
         let mut verified = false;
         assert_eq!(
