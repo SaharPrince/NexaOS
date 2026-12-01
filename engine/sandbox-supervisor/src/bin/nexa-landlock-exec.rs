@@ -235,4 +235,3 @@ mod handshake_tests {
         assert!(await_supervisor_release(&mut trailing, &mut output).is_err());
     }
 }
-
