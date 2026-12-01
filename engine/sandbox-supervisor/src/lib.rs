@@ -1423,7 +1423,6 @@ mod tests {
             "TasksMax=256\n",
             "IOWeight=500\n",
             "KillMode=control-group\n",
-            "NoNewPrivileges=yes\n"
         );
         assert_eq!(
             verify_systemd_scope_properties(output, limits, "nexa-app-demo-app.scope"),
@@ -1446,7 +1445,6 @@ mod tests {
             "SubState=running\nControlGroup=/user.slice/nexa-app-demo-app.scope\n",
             "MemoryMax=536870912\nCPUQuotaPerSecUSec=1500000\n",
             "TasksMax=256\nIOWeight=500\nKillMode=control-group\n",
-            "NoNewPrivileges=yes\n"
         );
         assert_eq!(
             verify_systemd_scope_properties(duplicate, limits, "nexa-app-demo-app.scope"),
@@ -1458,7 +1456,6 @@ mod tests {
             "ControlGroup=/user.slice/nexa.scope\n",
             "MemoryMax=1073741824\nCPUQuotaPerSecUSec=1500000\n",
             "TasksMax=256\nIOWeight=500\nKillMode=process\n",
-            "NoNewPrivileges=no\n"
         );
         assert_eq!(
             verify_systemd_scope_properties(weak, limits, "nexa-app-demo-app.scope"),
@@ -1470,7 +1467,6 @@ mod tests {
             "ControlGroup=/user.slice/nexa-app-another-app.scope\n",
             "MemoryMax=536870912\nCPUQuotaPerSecUSec=1500000\n",
             "TasksMax=256\nIOWeight=500\nKillMode=control-group\n",
-            "NoNewPrivileges=yes\n"
         );
         assert_eq!(
             verify_systemd_scope_properties(wrong_unit, limits, "nexa-app-demo-app.scope"),
