@@ -1791,14 +1791,16 @@ mod tests {
         assert!(prepared_env.iter().any(|(key, _)| key == "XDG_RUNTIME_DIR"));
         assert!(prepared_env.iter().any(|(key, value)| {
             key == "DBUS_SESSION_BUS_ADDRESS"
-                && value.as_deref().is_some_and(|value| value.starts_with("unix:path="))
+                && value
+                    .as_deref()
+                    .is_some_and(|value| value.starts_with("unix:path="))
         }));
-        assert!(prepared_env.iter().any(|(key, value)| {
-            key == "PATH" && value.as_deref() == Some("/usr/bin:/bin")
-        }));
-        assert!(prepared_env.iter().any(|(key, value)| {
-            key == "LANG" && value.as_deref() == Some("C.UTF-8")
-        }));
+        assert!(prepared_env
+            .iter()
+            .any(|(key, value)| { key == "PATH" && value.as_deref() == Some("/usr/bin:/bin") }));
+        assert!(prepared_env
+            .iter()
+            .any(|(key, value)| { key == "LANG" && value.as_deref() == Some("C.UTF-8") }));
         assert!(!prepared_env
             .iter()
             .any(|(key, _)| key == "HOME" || key == "AWS_SECRET_ACCESS_KEY"));
