@@ -731,9 +731,8 @@ fn open_file_beneath(_root: &Path, _candidate: &Path) -> Result<std::fs::File, G
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct BubblewrapPlan {
-    // Immutable outside this crate: callers must not rewrite the executable
-    // or arguments after the pinned descriptors have been validated.
-    program: PathBuf,
+    // Immutable outside this crate: callers must not rewrite arguments
+    // after the pinned descriptors have been validated.
     args: Vec<std::ffi::OsString>,
     app_id: String,
     // Keeping this File alive pins the executable inode while the plan exists.
@@ -1064,7 +1063,6 @@ impl BubblewrapLayout {
         args.push(sandbox_exe.as_os_str().to_owned());
 
         Ok(BubblewrapPlan {
-            program: bwrap,
             args,
             app_id: spec.app_id().to_owned(),
             _pinned_executable: pinned_executable,
