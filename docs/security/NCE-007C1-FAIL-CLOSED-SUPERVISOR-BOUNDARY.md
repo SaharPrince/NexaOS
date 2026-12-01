@@ -10,6 +10,7 @@
 - Apply Landlock ABI V5 from the dedicated single-threaded helper immediately before Wine exec. The helper refuses partial enforcement and requires `no_new_privs`.
 - Apply a maintained `libseccomp` denylist in that helper; the self-test verifies a selected blocked syscall returns `EPERM`.
 - Construct a deterministic systemd user-scope command, preserve only five pinned descriptors through the first exec, and identify the actual Bubblewrap child by matching its executable inode rather than trusting the wrapper PID.
+- Set `PR_SET_NO_NEW_PRIVS` before execing `systemd-run`; do not rely on the service-only `NoNewPrivileges=` property for an externally created scope process.
 - Query systemd and inspect effective cgroup-v2 memory, CPU, PID, I/O, process-membership, and `NoNewPrivs` state. Fixture tests reject missing or weakened evidence.
 - Include Bubblewrap and the libseccomp runtime in the live image, and stage the dedicated Rust Landlock/seccomp helper into the runtime tree.
 
@@ -105,7 +106,7 @@ This is **planning only**: it does not invoke systemd, create a transient scope,
 
 ### Systemd scope accounting and effective cgroup verification
 
-The scope plan requests memory, CPU and task accounting; bounded `MemoryMax`, `CPUQuota`, `TasksMax`, and `IOWeight`; `KillMode=control-group`; `SendSIGKILL=yes`; and `NoNewPrivileges=yes`. The runtime verifier queries the exact deterministic user-scope unit with `systemctl --user show`, validates its active state and configured properties, then checks the effective cgroup-v2 files (`memory.max`, `cpu.max`, `pids.max`, and `io.weight`). It also verifies the supplied process is listed in `cgroup.procs`, its `/proc/<pid>/cgroup` path matches the systemd unit, and `NoNewPrivs: 1` is present in its status.
+The scope plan requests memory, CPU and task accounting; bounded `MemoryMax`, `CPUQuota`, `TasksMax`, and `IOWeight`; `KillMode=control-group`; and `SendSIGKILL=yes`. Because a systemd `.scope` groups a process created by its caller, the systemd `NoNewPrivileges=` execution property is not treated as evidence for that process. Instead, the supervisor sets `PR_SET_NO_NEW_PRIVS` in the pre-exec child immediately before `systemd-run`; the flag is inherited by systemd-run, Bubblewrap, and descendants. The runtime verifier queries the exact deterministic user-scope unit with `systemctl --user show`, validates its active state and resource properties, then checks the effective cgroup-v2 files (`memory.max`, `cpu.max`, `pids.max`, and `io.weight`). It also verifies the Bubblewrap PID is listed in `cgroup.procs`, its `/proc/<pid>/cgroup` path matches the systemd unit, and `NoNewPrivs: 1` is present in its status.
 
 A regression test builds fixture cgroup files and confirms that unlimited/weak memory, CPU, task, or I/O controls; wrong process membership; wrong cgroup path; or missing `NoNewPrivs` evidence are rejected. The live-session smoke test now exercises a real harmless Python child in a user scope and checks descriptor inheritance and those effective controls. Until that VM test passes and the verifier is wired into a complete launch lifecycle, the Linux backend remains unavailable. `IOWeight` is a relative I/O priority, not a hard throughput limit.
 
@@ -117,7 +118,7 @@ The transient scope now receives a deterministic per-app unit name (`nexa-app-<v
 
 The Linux planner uses the maintained `rustix` `openat2` API with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV` for the application executable, Wine binary, Landlock helper, per-app state directory, and host Bubblewrap executable. It retains all five descriptors, rejects unsuitable modes, and binds the helper, Wine, app executable, and app-state directory by FD. The systemd scope command itself executes Bubblewrap through `/proc/self/fd/<pinned-bwrap-fd>`, avoiding a second pathname lookup after planning.
 
-The systemd-run parent process is not mistaken for the sandbox process. The verifier enumerates its task threads' direct children, opens each `/proc/<pid>/exe`, and requires exactly one executable whose device/inode matches the pinned Bubblewrap descriptor. This prevents relying on a mutable path or an arbitrary child PID. Tests verify inode pinning and direct-child matching with a benign copied system utility.
+The systemd-run parent process is not mistaken for the sandbox process. The verifier enumerates its task threads' direct children, opens each `/proc/<pid>/exe`, and requires exactly one executable whose device/inode matches the pinned Bubblewrap descriptor. It retries for a bounded three seconds while systemd-run is creating the child; ambiguous matches and expired deadlines fail closed. Tests verify inode pinning and direct-child matching with a harmless OS utility.
 
 The root directories still require trusted installer ownership and safe update semantics. Descriptor pinning protects the selected inode after successful resolution; it does not by itself prove that a writable or attacker-controlled root directory was trustworthy at the moment it was opened.
 
