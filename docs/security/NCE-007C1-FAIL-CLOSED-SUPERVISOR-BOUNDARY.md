@@ -6,27 +6,30 @@
 - Validate stable application IDs and absolute `.exe` candidate paths.
 - Centralize the mandatory isolation-control list and prevent fabricated enforcement receipts.
 - Add a Bubblewrap profile planner using a fixed argument vector (never a shell string) with mandatory user/PID/IPC/network/UTS isolation, a read-only runtime tree, a per-app writable state directory, private temporary storage, and a cleared minimal environment.
-- Pin the selected executable by opening it and bind its file descriptor read-only with Bubblewrap's `--ro-bind-fd` option. The plan retains the open file so the inode remains pinned.
-- Validate that the executable is inside the managed app store, the Wine binary is inside the runtime tree, the Bubblewrap/Wine binaries are executable, and the per-app state directory has no group/other permissions.
-- Include Bubblewrap in the live image and require it in desktop CI; the QEMU smoke test checks that the installed binary runs.
+- Pin the selected executable, host Bubblewrap binary, Wine binary, Landlock helper, and per-app state directory using Linux `openat2` descriptor-relative lookup. The planner rejects symlinks, magic links, mount crossings, and path escapes, and binds the exact file/directory descriptors into Bubblewrap.
+- Apply Landlock ABI V5 from the dedicated single-threaded helper immediately before Wine exec. The helper refuses partial enforcement and requires `no_new_privs`.
+- Apply a maintained `libseccomp` denylist in that helper; the self-test verifies a selected blocked syscall returns `EPERM`.
+- Construct a deterministic systemd user-scope command, preserve only five pinned descriptors through the first exec, and identify the actual Bubblewrap child by matching its executable inode rather than trusting the wrapper PID.
+- Query systemd and inspect effective cgroup-v2 memory, CPU, PID, I/O, process-membership, and `NoNewPrivs` state. Fixture tests reject missing or weakened evidence.
+- Include Bubblewrap and the libseccomp runtime in the live image, and stage the dedicated Rust Landlock/seccomp helper into the runtime tree.
 
 ## Execution boundary
 
-The profile is still a plan, not a runnable launcher or enforcement receipt. The file descriptor is opened close to validation and retained, but no process is spawned. A future spawner must deliberately pass the descriptor through exec to Bubblewrap (Rust opens it close-on-exec by default), then verify the actual mount and namespace state. It must not simply call `Command::spawn` with the current plan.
+The profile is still a plan, not a runnable launcher or enforcement receipt. `SystemdScopePlan::prepare_command` constructs the argument vector and installs a close-on-exec allowlist, but the Linux backend does not spawn it. The five inherited descriptors are the pinned Bubblewrap executable plus the app executable, app-state directory, Landlock helper, and Wine runtime binary. A test verifies generic exec inheritance; the live-session QEMU test now additionally exercises the real systemd user-scope handoff and effective cgroup controls. That guest integration test must pass before the chain is considered verified.
 
 ## Remaining enforcement gates
 
-1. Implement a reviewed seccomp filter and pass it through Bubblewrap's seccomp-FD interface before Wine starts.
-2. Apply Landlock filesystem restrictions before the untrusted Windows program starts.
-3. Apply and verify per-app CPU, memory, process-count, and I/O limits through a trusted cgroup manager.
-4. Close unintended inherited descriptors and supervise the complete process tree, including Wine helper processes.
-5. Verify the actual namespaces, mounts, network isolation, seccomp, Landlock, and cgroup state before producing an enforcement receipt.
-6. Add a secure GUI/audio integration path (do not expose the host X11 socket or broad desktop session credentials directly).
-7. Test benign purpose-built fixtures in disposable Linux VMs before considering Wine integration.
+1. Pass the real systemd user-scope descriptor/cgroup integration test in the booted Debian 13 LXQt VM, then test the complete Bubblewrap → helper → harmless native fixture chain without executing a PE.
+2. Verify the actual user, mount, PID, IPC, network, and UTS namespaces and the effective mount tree from inside the running sandbox.
+3. Add process lifecycle supervision for Wine helper descendants, including bounded shutdown and reliable exit-status collection; do not rely only on the systemd-run client process.
+4. Review and compatibility-test the current seccomp denylist against ordinary Wine behavior and publisher-supported anti-cheat requirements. Do not bypass anti-cheat controls; an incompatible title remains unsupported.
+5. Provision and verify an immutable Wine runtime image, loader and library dependencies, per-app state ownership, and secure update semantics.
+6. Add mediated GUI/audio/GPU/controller interfaces; do not expose the host X11 socket or broad desktop-session credentials directly.
+7. Only after the above checks pass may the private Linux enforcement backend produce a complete receipt. Until then, it must keep returning `BackendUnavailable`.
 
 ## Explicit limitations
 
-This is not a completed security boundary. It does not execute Bubblewrap, spawn Wine, launch a Windows executable, install Landlock or seccomp, apply cgroup limits, or supervise process trees. The current Linux launch backend remains unavailable; all launches stay blocked. The desktop remains preview-only. No unsandboxed fallback is allowed.
+This is not yet a completed launch boundary. The Landlock and seccomp policies are applied in their dedicated helper self-test, and the systemd/cgroup verifier is implemented and fixture-tested; the full Bubblewrap → helper → Wine chain is not started by the product backend. The current Linux launch backend remains unavailable, so no Windows executable can be launched. The desktop remains a preview image, with no reviewed Wine runtime. No unsandboxed fallback is allowed.
 
 
 ## Reuse-first component review — 2026-11-30
@@ -100,28 +103,37 @@ The supervisor now has a typed, bounded resource-policy value and an argument-ve
 This is **planning only**: it does not invoke systemd, create a transient scope, or verify that the requested cgroup controllers and properties were applied. `IOWeight` is a relative weight, not a hard bandwidth cap. Before any future launcher is enabled, integration must confirm the active cgroup path and read back the effective memory, CPU, task and I/O controls. If the user manager, cgroup v2, or required controllers are unavailable, launch must remain blocked. The resource plan is not an enforcement receipt.
 
 
-### Systemd scope accounting and resource read-back
+### Systemd scope accounting and effective cgroup verification
 
-The transient-scope plan now requests systemd accounting for memory, CPU and tasks, plus control-group process killing, forced final SIGKILL, inactive/failed unit collection, and `NoNewPrivileges`. A strict property parser checks a future trusted `systemctl show` response for an active/running scope, the requested MemoryMax, CPU quota, TasksMax and IOWeight, control-group kill mode, `NoNewPrivileges=yes`, and a non-root cgroup path. Duplicate, missing, empty, or mismatched properties are rejected.
+The scope plan requests memory, CPU and task accounting; bounded `MemoryMax`, `CPUQuota`, `TasksMax`, and `IOWeight`; `KillMode=control-group`; `SendSIGKILL=yes`; and `NoNewPrivileges=yes`. The runtime verifier queries the exact deterministic user-scope unit with `systemctl --user show`, validates its active state and configured properties, then checks the effective cgroup-v2 files (`memory.max`, `cpu.max`, `pids.max`, and `io.weight`). It also verifies the supplied process is listed in `cgroup.procs`, its `/proc/<pid>/cgroup` path matches the systemd unit, and `NoNewPrivs: 1` is present in its status.
 
-This is still not a systemd client and does not query the manager. The parser only validates supplied read-back text; a future backend must obtain that text from the correct transient unit, verify that the launched Bubblewrap/Wine process belongs to the returned cgroup, and confirm the effective cgroup-v2 controller files. Until those checks are wired into the private enforcement receipt, the Linux backend remains unavailable and launch stays blocked. `IOWeight` remains a relative I/O priority, not a hard throughput limit.
+A regression test builds fixture cgroup files and confirms that unlimited/weak memory, CPU, task, or I/O controls; wrong process membership; wrong cgroup path; or missing `NoNewPrivs` evidence are rejected. The live-session smoke test now exercises a real harmless Python child in a user scope and checks descriptor inheritance and those effective controls. Until that VM test passes and the verifier is wired into a complete launch lifecycle, the Linux backend remains unavailable. `IOWeight` is a relative I/O priority, not a hard throughput limit.
 
 
 The transient scope now receives a deterministic per-app unit name (`nexa-app-<validated-app-id>.scope`). The read-back verifier requires the returned cgroup path to end in that exact unit name, preventing a successful response for an unrelated scope from satisfying this check. The caller must still verify the actual process membership and effective cgroup-v2 files; matching a unit name alone is not proof that the intended process is contained.
 
 
-### Descriptor-relative executable and Wine lookup
+### Descriptor-relative lookup and pinned execution inputs
 
-The planner now uses the maintained `rustix` `openat2` API on Linux for both the selected application executable and the Wine binary. Lookup is anchored to an opened managed-root directory descriptor and requests `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV`; the final file is opened read-only with close-on-exec and no-follow flags, then retained by the plan. There is no fallback to ordinary pathname opening if the kernel lacks `openat2` or rejects the requested resolution policy. The same descriptor-relative approach is now used for the per-app state directory, whose opened directory descriptor is retained and supplied to Bubblewrap with `--bind-fd`. Regression coverage verifies that replacing the state-directory pathname does not change the pinned inode. Other bind sources still require equivalent trusted provisioning and descriptor handling before a launcher can be enabled.
+The Linux planner uses the maintained `rustix` `openat2` API with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV` for the application executable, Wine binary, Landlock helper, per-app state directory, and host Bubblewrap executable. It retains all five descriptors, rejects unsuitable modes, and binds the helper, Wine, app executable, and app-state directory by FD. The systemd scope command itself executes Bubblewrap through `/proc/self/fd/<pinned-bwrap-fd>`, avoiding a second pathname lookup after planning.
 
-Regression tests cover symlinked descendant components and replacement of the pathname after the file descriptor has been opened: the retained descriptor continues to reference the originally opened inode. This proves descriptor pinning after successful resolution, not the trustworthiness of the root directory itself. The installer must provision root directories with trusted ownership and non-writable parent paths; state-directory lookup/bind still needs equivalent descriptor-relative handling.
+The systemd-run parent process is not mistaken for the sandbox process. The verifier enumerates its task threads' direct children, opens each `/proc/<pid>/exe`, and requires exactly one executable whose device/inode matches the pinned Bubblewrap descriptor. This prevents relying on a mutable path or an arbitrary child PID. Tests verify inode pinning and direct-child matching with a benign copied system utility.
 
-The dependency is Linux-targeted, so Windows builds do not compile or link Linux syscall APIs. The non-Linux Unix planner path fails closed rather than reverting to pathname-based opening.
+The root directories still require trusted installer ownership and safe update semantics. Descriptor pinning protects the selected inode after successful resolution; it does not by itself prove that a writable or attacker-controlled root directory was trustworthy at the moment it was opened.
+
+The `rustix` dependency is Linux-targeted, so Windows builds do not compile or link Linux syscall APIs. The non-Linux Unix planner path fails closed rather than reverting to pathname-based opening.
 
 
 ### Privilege-bit rejection
 
 The planner rejects setuid and setgid mode bits on the Bubblewrap executable, the Wine runtime binary, and the selected application executable, in addition to rejecting group- or world-writable permissions. Regression tests set these bits on benign text fixtures and verify that planning fails closed; no fixture is executed. These checks are defense-in-depth and do not replace trusted ownership, immutable runtime provisioning, or runtime enforcement.
+
+
+### Seccomp hardening baseline
+
+The helper uses the maintained Rust `libseccomp` bindings and requires filter installation to succeed. The current compatibility-conscious profile has a default `Allow` action and explicitly denies selected high-risk interfaces, including ptrace/process-memory access, BPF, perf events, userfaultfd, io_uring, mount/namespace changes, kernel-module loading, key-management syscalls, and fanotify initialization. It verifies that the kernel reports seccomp filter mode after installation. CI invokes a harmless syscall probe and requires `name_to_handle_at` to fail with `EPERM`.
+
+This is a denylist, not a default-deny syscall allowlist. It is useful defense-in-depth but must not be described as a complete syscall sandbox. Some titles or publisher-supported anti-cheat components may rely on interfaces this profile blocks; those titles remain unsupported until a reviewed, explicit per-app policy is designed and compatibility-tested. NexaOS will not bypass or tamper with anti-cheat protections.
 
 
 ### Landlock enforcement contract (implementation gate remains closed)
@@ -140,4 +152,4 @@ The helper policy is deliberately strict:
 
 Landlock rules are attached to filesystem hierarchies and are inherited by child processes; access is granted when a matching rule on the path allows it, while other policy layers and ordinary filesystem permissions remain in force. The helper must therefore apply the policy after Bubblewrap has constructed the final mount tree, not against host paths before namespace setup.
 
-**Current status:** the Landlock library policy, single-threaded helper, Bubblewrap helper invocation, runtime-helper descriptor binding, live-image staging, and disposable-Linux allow/deny self-test are implemented. This still does not authorize a Windows launch: the Linux backend returns `BackendUnavailable`, the runtime root must be provisioned with the staged helper and reviewed Wine contents, seccomp is not yet enforced, descriptor inheritance across the future systemd-run/Bubblewrap spawner is not implemented, and live cgroup/process-tree verification remains outstanding. The Landlock control must not be added to an enforcement receipt until the helper self-test passes on the target kernels and all remaining controls are wired and verified.
+**Current status:** the dedicated helper applies Landlock ABI V5 and seccomp before its fixed Wine `exec`. CI tests verify that approved writes in app state and private `/tmp` work, an outside write is denied, and a selected blocked syscall returns `EPERM`. The Bubblewrap plan pins the helper and Wine descriptors. The live image packages the helper and libseccomp runtime. The Linux backend still returns `BackendUnavailable`; the product does not yet spawn the scope or launch Wine. The target live-session QEMU test now verifies systemd-run descriptor inheritance and effective cgroup controls using a harmless Python process; that guest test and a full harmless Bubblewrap integration test must pass before the backend can be considered for authorization.
