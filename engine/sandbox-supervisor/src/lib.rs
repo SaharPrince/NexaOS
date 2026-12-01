@@ -492,18 +492,41 @@ impl BubblewrapPlan {
     fn find_bubblewrap_child_pid(&self, parent_pid: u32) -> Result<u32, GateError> {
         use std::os::unix::fs::MetadataExt;
 
-        let children_path = format!("/proc/{parent_pid}/task/{parent_pid}/children");
-        let children = std::fs::read_to_string(children_path)
+        let task_root = format!("/proc/{parent_pid}/task");
+        let tasks = std::fs::read_dir(task_root)
             .map_err(|_| GateError::ResourceVerificationFailed)?;
         let expected = self
             ._pinned_bubblewrap
             .metadata()
             .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let mut child_pids = Vec::new();
+        // Linux records a child under the specific thread that created it.
+        // A Rust supervisor may spawn systemd-run from a worker thread, so
+        // inspect every task rather than assuming the thread-group leader.
+        for task in tasks {
+            let task = task.map_err(|_| GateError::ResourceVerificationFailed)?;
+            let thread_id = task.file_name();
+            let children_path = format!(
+                "/proc/{parent_pid}/task/{}/children",
+                thread_id.to_string_lossy()
+            );
+            let children = match std::fs::read_to_string(children_path) {
+                Ok(children) => children,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(GateError::ResourceVerificationFailed),
+            };
+            for token in children.split_whitespace() {
+                let pid = token
+                    .parse::<u32>()
+                    .map_err(|_| GateError::ResourceVerificationFailed)?;
+                child_pids.push(pid);
+            }
+        }
+        child_pids.sort_unstable();
+        child_pids.dedup();
+
         let mut matches = Vec::new();
-        for token in children.split_whitespace() {
-            let pid = token
-                .parse::<u32>()
-                .map_err(|_| GateError::ResourceVerificationFailed)?;
+        for pid in child_pids {
             let exe_path = format!("/proc/{pid}/exe");
             let Ok(executable) = std::fs::File::open(exe_path) else {
                 continue;
@@ -1585,7 +1608,19 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        for fd in plan._bubblewrap.pinned_source_fds() {
+        let bubblewrap_fd = plan._bubblewrap.pinned_bubblewrap_fd();
+        assert!(
+            prepared_args
+                .iter()
+                .any(|arg| arg == &format!("/proc/self/fd/{bubblewrap_fd}")),
+            "systemd-run command must execute the pinned Bubblewrap inode"
+        );
+        for fd in plan
+            ._bubblewrap
+            .pinned_source_fds()
+            .into_iter()
+            .filter(|fd| *fd != bubblewrap_fd)
+        {
             assert!(
                 prepared_args.iter().any(|arg| arg == &fd.to_string()),
                 "systemd-run args must retain pinned descriptor {fd}"
