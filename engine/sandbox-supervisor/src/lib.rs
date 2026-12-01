@@ -163,8 +163,7 @@ pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
     // Block attempts to create nested namespaces through clone flags as well
     // as the direct unshare/setns interfaces. Wine's ordinary thread/process
     // creation remains available when no CLONE_NEW* flag is present.
-    let clone = ScmpSyscall::from_name("clone")
-        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    let clone = ScmpSyscall::from_name("clone").map_err(|_| GateError::SeccompEnforcementFailed)?;
     let namespace_flags = [
         libc::CLONE_NEWCGROUP as u64,
         libc::CLONE_NEWIPC as u64,
@@ -191,8 +190,8 @@ pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
 
     // clone3 stores flags behind a pointer, which seccomp cannot safely
     // dereference. Return ENOSYS so common libc runtimes can use clone fallback.
-    let clone3 = ScmpSyscall::from_name("clone3")
-        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    let clone3 =
+        ScmpSyscall::from_name("clone3").map_err(|_| GateError::SeccompEnforcementFailed)?;
     filter
         .add_rule(ScmpAction::Errno(libc::ENOSYS), clone3)
         .map_err(|_| GateError::SeccompEnforcementFailed)?;
@@ -538,8 +537,8 @@ impl BubblewrapPlan {
 
         loop {
             let task_root = format!("/proc/{parent_pid}/task");
-            let tasks = std::fs::read_dir(task_root)
-                .map_err(|_| GateError::ResourceVerificationFailed)?;
+            let tasks =
+                std::fs::read_dir(task_root).map_err(|_| GateError::ResourceVerificationFailed)?;
             let mut child_pids = Vec::new();
 
             // Linux records a child under the specific thread that created it.
@@ -1026,15 +1025,18 @@ fn validate_user_runtime_dir(path: &Path) -> Result<PathBuf, GateError> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
     if !path.is_absolute()
-        || path
-            .components()
-            .any(|component| !matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_)))
+        || path.components().any(|component| {
+            !matches!(
+                component,
+                std::path::Component::RootDir | std::path::Component::Normal(_)
+            )
+        })
     {
         return Err(GateError::ResourceVerificationFailed);
     }
 
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|_| GateError::ResourceVerificationFailed)?;
     let effective_uid = unsafe { libc::geteuid() };
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
@@ -1722,10 +1724,8 @@ mod tests {
         use std::os::unix::fs::{symlink, PermissionsExt};
         use std::os::unix::net::UnixListener;
 
-        let root = std::env::temp_dir().join(format!(
-            "nexa-user-runtime-dir-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("nexa-user-runtime-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1774,13 +1774,8 @@ mod tests {
         let plan = SystemdScopePlan::from_bubblewrap(limits, bwrap);
         let runtime_dir = root.join("xdg-runtime");
         std::fs::create_dir_all(&runtime_dir).unwrap();
-        std::fs::set_permissions(
-            &runtime_dir,
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
-        let _bus =
-            std::os::unix::net::UnixListener::bind(runtime_dir.join("bus")).unwrap();
+        std::fs::set_permissions(&runtime_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _bus = std::os::unix::net::UnixListener::bind(runtime_dir.join("bus")).unwrap();
         let prepared = plan.prepare_command_with_runtime_dir(&runtime_dir).unwrap();
         assert_eq!(prepared.get_program(), "/usr/bin/systemd-run");
         let prepared_env: Vec<_> = prepared
@@ -1794,17 +1789,19 @@ mod tests {
             .collect();
         assert_eq!(prepared_env.len(), 4);
         assert!(prepared_env.iter().any(|(key, _)| key == "XDG_RUNTIME_DIR"));
-        assert!(prepared_env
-            .iter()
-            .any(|(key, value)| key == "DBUS_SESSION_BUS_ADDRESS"
-                && value.as_deref().is_some_and(|value| value.starts_with("unix:path="))));
+        assert!(prepared_env.iter().any(|(key, value)| {
+            key == "DBUS_SESSION_BUS_ADDRESS"
+                && value.as_deref().is_some_and(|value| value.starts_with("unix:path="))
+        }));
         assert!(prepared_env.iter().any(|(key, value)| {
             key == "PATH" && value.as_deref() == Some("/usr/bin:/bin")
         }));
         assert!(prepared_env.iter().any(|(key, value)| {
             key == "LANG" && value.as_deref() == Some("C.UTF-8")
         }));
-        assert!(!prepared_env.iter().any(|(key, _)| key == "HOME" || key == "AWS_SECRET_ACCESS_KEY"));
+        assert!(!prepared_env
+            .iter()
+            .any(|(key, _)| key == "HOME" || key == "AWS_SECRET_ACCESS_KEY"));
         assert!(prepared.get_stdin().is_some());
         assert!(prepared.get_stdout().is_some());
         assert!(prepared.get_stderr().is_some());
