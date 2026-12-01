@@ -719,8 +719,10 @@ fn open_file_beneath(_root: &Path, _candidate: &Path) -> Result<std::fs::File, G
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct BubblewrapPlan {
-    pub program: PathBuf,
-    pub args: Vec<std::ffi::OsString>,
+    // Immutable outside this crate: callers must not rewrite the executable
+    // or arguments after the pinned descriptors have been validated.
+    program: PathBuf,
+    args: Vec<std::ffi::OsString>,
     app_id: String,
     // Keeping this File alive pins the executable inode while the plan exists.
     // A future spawner must deliberately pass this FD through exec to bwrap.
@@ -1311,9 +1313,11 @@ fn verify_cgroup_v2_effective_controls(
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct SystemdScopePlan {
-    pub program: PathBuf,
-    pub args: Vec<std::ffi::OsString>,
-    pub unit_name: String,
+    // Keep the executable, command vector, and unit identity immutable outside
+    // this crate so the validated scope plan cannot be rewritten by callers.
+    program: PathBuf,
+    args: Vec<std::ffi::OsString>,
+    unit_name: String,
     limits: SystemdResourceLimits,
     // Keep the complete Bubblewrap plan and its pinned descriptors alive.
     _bubblewrap: BubblewrapPlan,
@@ -1425,7 +1429,8 @@ impl SystemdScopePlan {
     /// No process is started by this method; callers must still verify the
     /// created scope and its child process before any launch permit is issued.
     #[cfg(target_os = "linux")]
-    pub fn prepare_command(&self) -> Result<std::process::Command, GateError> {
+    #[allow(dead_code)] // Reserved for the in-crate supervisor orchestrator; not a public spawn API.
+    fn prepare_command(&self) -> Result<std::process::Command, GateError> {
         let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .ok_or(GateError::ResourceVerificationFailed)?;
@@ -1465,7 +1470,8 @@ impl SystemdScopePlan {
     /// and the supplied Bubblewrap PID's actual membership. This fails closed if
     /// systemd, cgroup v2, a required controller, or NoNewPrivs evidence is absent.
     #[cfg(target_os = "linux")]
-    pub fn verify_process_membership(&self, systemd_run_pid: u32) -> Result<u32, GateError> {
+    #[allow(dead_code)] // Used by the future in-crate supervisor lifecycle, not a public verification shortcut.
+    fn verify_process_membership(&self, systemd_run_pid: u32) -> Result<u32, GateError> {
         let bubblewrap_pid = self
             ._bubblewrap
             .find_bubblewrap_child_pid(systemd_run_pid)?;
