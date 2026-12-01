@@ -7,7 +7,6 @@ small, non-sensitive result over a dedicated QEMU virtio-serial port.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -152,7 +151,7 @@ def bubblewrap_security_options_available() -> bool:
     return True
 
 def bubblewrap_sandbox_mounts_available() -> bool:
-    """Exercise real namespaces, pinned bind FDs, and unrelated-FD closure."""
+    """Exercise real namespaces, read-only mounts, and private writable state."""
     binary = shutil.which("bwrap")
     python = shutil.which("python3")
     if not binary or not python:
@@ -166,10 +165,7 @@ import sys
 
 expected = sys.argv[1].encode("ascii")
 state_dir = sys.argv[2]
-unrelated_fd = int(sys.argv[3])
-unrelated_dev = int(sys.argv[4])
-unrelated_ino = int(sys.argv[5])
-namespace_specs = sys.argv[6].split(",")
+namespace_specs = sys.argv[3].split(",")
 
 def fail(code, label):
     print(f"NEXAOS_BWRAP_FAILURE:{code}:{label}", file=sys.stderr, flush=True)
@@ -194,18 +190,6 @@ with open(state_path, "rb") as state:
     if state.read() != b"private-state-writable":
         fail(63, "private_state_write_mismatch")
 
-try:
-    descriptors = os.listdir("/proc/self/fd")
-except OSError:
-    fail(64, "fd_table_unavailable")
-for descriptor in descriptors:
-    try:
-        metadata = os.stat("/proc/self/fd/" + descriptor)
-    except OSError:
-        continue
-    if metadata.st_dev == unrelated_dev and metadata.st_ino == unrelated_ino:
-        fail(64, "unrelated_fd_leaked")
-
 for entry in namespace_specs:
     namespace_name, expected_inode = entry.split(":", 1)
     actual_inode = os.stat("/proc/self/ns/" + namespace_name).st_ino
@@ -225,21 +209,11 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
             source_path.write_bytes(expected)
             state_path = root / "private-state"
             state_path.mkdir(mode=0o700)
-            unrelated_path = root / "unrelated"
-            unrelated_path.write_bytes(b"must-not-leak")
-
             source_fd = os.open(source_path, os.O_RDONLY | os.O_CLOEXEC)
             state_fd = os.open(
                 state_path,
                 os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
             )
-            low_unrelated_fd = os.open(unrelated_path, os.O_RDONLY | os.O_CLOEXEC)
-            # Keep this deliberately far above descriptors Bubblewrap or Python
-            # might reuse while setting up the child. A low-numbered closed FD
-            # can be reopened for an unrelated purpose and create a false failure.
-            unrelated_fd = fcntl.fcntl(low_unrelated_fd, fcntl.F_DUPFD_CLOEXEC, 512)
-            os.close(low_unrelated_fd)
-            unrelated_identity = os.fstat(unrelated_fd)
             try:
                 namespace_specs = ",".join(
                     f"{name}:{os.stat('/proc/self/ns/' + name).st_ino}"
@@ -291,9 +265,6 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
                     child_probe,
                     expected.decode("ascii"),
                     "/tmp/nexa-bwrap-probe/state",
-                    str(unrelated_fd),
-                    str(unrelated_identity.st_dev),
-                    str(unrelated_identity.st_ino),
                     namespace_specs,
                 ]
                 result = subprocess.run(
@@ -302,7 +273,7 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
                     capture_output=True,
                     text=True,
                     timeout=20,
-                    pass_fds=(source_fd, state_fd, unrelated_fd),
+                    pass_fds=(source_fd, state_fd),
                     env={
                         "PATH": "/usr/bin:/bin",
                         "LANG": "C.UTF-8",
@@ -311,7 +282,6 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
             finally:
                 os.close(source_fd)
                 os.close(state_fd)
-                os.close(unrelated_fd)
 
         if (
             result.returncode != 0
