@@ -92,7 +92,7 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
 /// defense-in-depth denylist, not a strict syscall allowlist.
 #[cfg(target_os = "linux")]
 pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
-    use libseccomp::{ScmpAction, ScmpFilterContext, ScmpSyscall};
+    use libseccomp::{ScmpAction, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall};
 
     let task_count = std::fs::read_dir("/proc/self/task")
         .map_err(|_| GateError::SeccompEnforcementFailed)?
@@ -159,6 +159,43 @@ pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
             .add_rule(ScmpAction::Errno(libc::EPERM), syscall)
             .map_err(|_| GateError::SeccompEnforcementFailed)?;
     }
+
+    // Block attempts to create nested namespaces through clone flags as well
+    // as the direct unshare/setns interfaces. Wine's ordinary thread/process
+    // creation remains available when no CLONE_NEW* flag is present.
+    let clone = ScmpSyscall::from_name("clone")
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    let namespace_flags = [
+        libc::CLONE_NEWCGROUP as u64,
+        libc::CLONE_NEWIPC as u64,
+        libc::CLONE_NEWNET as u64,
+        libc::CLONE_NEWNS as u64,
+        libc::CLONE_NEWPID as u64,
+        libc::CLONE_NEWUSER as u64,
+        libc::CLONE_NEWUTS as u64,
+        0x0000_0080u64, // CLONE_NEWTIME from the Linux UAPI.
+    ];
+    for flag in namespace_flags {
+        filter
+            .add_rule_conditional(
+                ScmpAction::Errno(libc::EPERM),
+                clone,
+                &[ScmpArgCompare::new(
+                    0,
+                    ScmpCompareOp::MaskedEqual(flag),
+                    flag,
+                )],
+            )
+            .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    }
+
+    // clone3 stores flags behind a pointer, which seccomp cannot safely
+    // dereference. Return ENOSYS so common libc runtimes can use clone fallback.
+    let clone3 = ScmpSyscall::from_name("clone3")
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    filter
+        .add_rule(ScmpAction::Errno(libc::ENOSYS), clone3)
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
 
     filter
         .load()
