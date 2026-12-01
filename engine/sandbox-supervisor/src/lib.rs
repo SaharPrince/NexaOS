@@ -720,8 +720,11 @@ fn parse_systemd_scope_properties(
         let Some((key, value)) = line.split_once('=') else {
             return Err(GateError::ResourceVerificationFailed);
         };
-        if key.is_empty() || value.is_empty()
-            || properties.insert(key.to_string(), value.to_string()).is_some()
+        if key.is_empty()
+            || value.is_empty()
+            || properties
+                .insert(key.to_string(), value.to_string())
+                .is_some()
         {
             return Err(GateError::ResourceVerificationFailed);
         }
@@ -790,7 +793,10 @@ fn verify_cgroup_v2_files(
         .trim()
         .parse::<u32>()
         .map_err(|_| GateError::ResourceVerificationFailed)?;
-    let cpu_values: Vec<_> = read_value("cpu.max")?.split_whitespace().map(str::to_string).collect();
+    let cpu_values: Vec<_> = read_value("cpu.max")?
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
     if cpu_values.len() != 2 {
         return Err(GateError::ResourceVerificationFailed);
     }
@@ -985,8 +991,8 @@ impl SystemdScopePlan {
         if !output.status.success() {
             return Err(GateError::ResourceVerificationFailed);
         }
-        let properties = String::from_utf8(output.stdout)
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let properties =
+            String::from_utf8(output.stdout).map_err(|_| GateError::ResourceVerificationFailed)?;
         verify_systemd_scope_properties(&properties, self.limits, &self.unit_name)?;
         let properties = parse_systemd_scope_properties(&properties)?;
         let cgroup_path = properties
@@ -1356,10 +1362,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn cgroup_v2_verifier_requires_effective_limits_and_process_membership() {
-        let root = std::env::temp_dir().join(format!(
-            "nexa-cgroup-verify-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("nexa-cgroup-verify-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
