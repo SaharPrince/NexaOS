@@ -196,11 +196,33 @@ for entry in namespace_specs:
     if actual_inode == int(expected_inode):
         fail(65, "namespace_not_isolated")
 
-if set(os.environ) != {"HOME", "PATH", "LANG"}:
-    # Report names only, never values; this distinguishes an injected runtime
-    # marker from accidental inheritance of an ambient user environment.
-    actual_keys = ",".join(sorted(os.environ)) or "(empty)"
-    fail(66, "environment_not_minimal:" + actual_keys)
+expected_environment = {
+    "HOME": "/tmp/nexa-bwrap-probe/state",
+    "PATH": "/usr/bin:/bin",
+    "LANG": "C.UTF-8",
+    "PWD": "/tmp/nexa-bwrap-probe",
+}
+if os.getcwd() != expected_environment["PWD"]:
+    fail(67, "working_directory_mismatch")
+
+if os.environ != expected_environment:
+    # Report variable names only, never values. PWD is explicitly permitted
+    # and pinned to the sandbox working directory; all other ambient variables
+    # remain rejected.
+    unexpected = sorted(set(os.environ) - set(expected_environment))
+    missing = sorted(set(expected_environment) - set(os.environ))
+    mismatched = sorted(
+        name for name in set(os.environ) & set(expected_environment)
+        if os.environ[name] != expected_environment[name]
+    )
+    details = []
+    if unexpected:
+        details.append("unexpected=" + ",".join(unexpected))
+    if missing:
+        details.append("missing=" + ",".join(missing))
+    if mismatched:
+        details.append("value_mismatch=" + ",".join(mismatched))
+    fail(66, "environment_not_minimal:" + ";".join(details))
 
 print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
 """
@@ -262,6 +284,9 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
                     "--setenv",
                     "LANG",
                     "C.UTF-8",
+                    "--setenv",
+                    "PWD",
+                    "/tmp/nexa-bwrap-probe",
                     "--",
                     python,
                     "-c",
@@ -459,20 +484,29 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
                 pass_fds=(fd,),
                 preexec_fn=set_no_new_privs,
             )
-        success_lines = [
+        output_streams = (result.stdout or "", result.stderr or "")
+        output_lines = [
             line.strip()
-            for line in (result.stdout or "").splitlines()
-            if line.strip() == expected.decode("ascii")
+            for stream in output_streams
+            for line in stream.splitlines()
         ]
-        if result.returncode != 0 or len(success_lines) != 1:
-            marker = next(
-                (line.strip() for line in (result.stderr or "").splitlines()
-                 if line.startswith("NEXAOS_SYSTEMD_SCOPE_FAILURE:")),
-                None,
-            )
-            detail = marker or f"exit_status_{result.returncode}"
-            if not marker:
-                output = safe_probe_output(result.stderr or result.stdout or "")
+        success_marker = expected.decode("ascii")
+        success_lines = [line for line in output_lines if line == success_marker]
+        failure_marker = next(
+            (
+                line for line in output_lines
+                if line.startswith("NEXAOS_SYSTEMD_SCOPE_FAILURE:")
+            ),
+            None,
+        )
+        if (
+            result.returncode != 0
+            or failure_marker is not None
+            or len(success_lines) != 1
+        ):
+            detail = failure_marker or f"exit_status_{result.returncode}"
+            if failure_marker is None:
+                output = safe_probe_output("\\n".join(output_streams))
                 if output:
                     detail += ":" + output
             PROBE_FAILURES["systemd_scope_fd_handoff"] = detail
