@@ -491,57 +491,70 @@ impl BubblewrapPlan {
     /// executable inode against the pinned Bubblewrap descriptor.
     fn find_bubblewrap_child_pid(&self, parent_pid: u32) -> Result<u32, GateError> {
         use std::os::unix::fs::MetadataExt;
+        use std::time::{Duration, Instant};
 
-        let task_root = format!("/proc/{parent_pid}/task");
-        let tasks =
-            std::fs::read_dir(task_root).map_err(|_| GateError::ResourceVerificationFailed)?;
         let expected = self
             ._pinned_bubblewrap
             .metadata()
             .map_err(|_| GateError::ResourceVerificationFailed)?;
-        let mut child_pids = Vec::new();
-        // Linux records a child under the specific thread that created it.
-        // A Rust supervisor may spawn systemd-run from a worker thread, so
-        // inspect every task rather than assuming the thread-group leader.
-        for task in tasks {
-            let task = task.map_err(|_| GateError::ResourceVerificationFailed)?;
-            let thread_id = task.file_name();
-            let children_path = format!(
-                "/proc/{parent_pid}/task/{}/children",
-                thread_id.to_string_lossy()
-            );
-            let children = match std::fs::read_to_string(children_path) {
-                Ok(children) => children,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(_) => return Err(GateError::ResourceVerificationFailed),
-            };
-            for token in children.split_whitespace() {
-                let pid = token
-                    .parse::<u32>()
-                    .map_err(|_| GateError::ResourceVerificationFailed)?;
-                child_pids.push(pid);
-            }
-        }
-        child_pids.sort_unstable();
-        child_pids.dedup();
+        let deadline = Instant::now() + Duration::from_secs(3);
 
-        let mut matches = Vec::new();
-        for pid in child_pids {
-            let exe_path = format!("/proc/{pid}/exe");
-            let Ok(executable) = std::fs::File::open(exe_path) else {
-                continue;
-            };
-            let actual = executable
-                .metadata()
+        loop {
+            let task_root = format!("/proc/{parent_pid}/task");
+            let tasks = std::fs::read_dir(task_root)
                 .map_err(|_| GateError::ResourceVerificationFailed)?;
-            if actual.dev() == expected.dev() && actual.ino() == expected.ino() {
-                matches.push(pid);
+            let mut child_pids = Vec::new();
+
+            // Linux records a child under the specific thread that created it.
+            // A Rust supervisor may spawn systemd-run from a worker thread, so
+            // inspect every task rather than assuming the thread-group leader.
+            for task in tasks {
+                let task = task.map_err(|_| GateError::ResourceVerificationFailed)?;
+                let thread_id = task.file_name();
+                let children_path = format!(
+                    "/proc/{parent_pid}/task/{}/children",
+                    thread_id.to_string_lossy()
+                );
+                let children = match std::fs::read_to_string(children_path) {
+                    Ok(children) => children,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(_) => return Err(GateError::ResourceVerificationFailed),
+                };
+                for token in children.split_whitespace() {
+                    let pid = token
+                        .parse::<u32>()
+                        .map_err(|_| GateError::ResourceVerificationFailed)?;
+                    child_pids.push(pid);
+                }
             }
+            child_pids.sort_unstable();
+            child_pids.dedup();
+
+            let mut matches = Vec::new();
+            for pid in child_pids {
+                let exe_path = format!("/proc/{pid}/exe");
+                let Ok(executable) = std::fs::File::open(exe_path) else {
+                    continue;
+                };
+                let actual = executable
+                    .metadata()
+                    .map_err(|_| GateError::ResourceVerificationFailed)?;
+                if actual.dev() == expected.dev() && actual.ino() == expected.ino() {
+                    matches.push(pid);
+                }
+            }
+
+            if matches.len() > 1 {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            if let Some(pid) = matches.first() {
+                return Ok(*pid);
+            }
+            if Instant::now() >= deadline {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        if matches.len() != 1 {
-            return Err(GateError::ResourceVerificationFailed);
-        }
-        Ok(matches[0])
     }
 }
 
