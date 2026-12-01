@@ -1184,6 +1184,11 @@ mod tests {
             .read_to_string(&mut contents)
             .unwrap();
         assert_eq!(contents, "approved descriptor");
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        assert!(
+            status.lines().any(|line| line.trim() == "NoNewPrivs:\t1"),
+            "no_new_privs must be set before exec"
+        );
         assert_eq!(unsafe { libc::fcntl(denied, libc::F_GETFD) }, -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),
