@@ -22,6 +22,7 @@ REQUIRED_CHECKS = (
     "file_browser_dialog",
     "bubblewrap_binary",
     "bubblewrap_security_options",
+    "systemd_scope_fd_handoff",
 )
 MAX_REPORT_BYTES = 8192
 
