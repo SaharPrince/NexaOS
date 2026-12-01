@@ -1615,35 +1615,45 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
 
 #[cfg(target_os = "linux")]
 fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
-    // Exact allowlist from the Bubblewrap plan; unexpected host mounts fail closed.
-    const EXPECTED: [(&str, &str, Option<&str>); 8] = [
-        ("/", "ro", None),
-        ("/app/program.exe", "ro", None),
-        ("/usr/lib/nexaos/nexa-landlock-exec", "ro", None),
-        ("/usr/bin/wine", "ro", None),
-        ("/home/nexa", "rw", None),
-        ("/tmp", "rw", Some("tmpfs")),
-        ("/proc", "rw", Some("proc")),
-        ("/dev", "rw", None),
+    // Bubblewrap --dev creates /dev/pts. --proc may also bind selected
+    // sensitive procfs subtrees read-only when the kernel exposes them writable.
+    const EXPECTED: [(&str, &str, Option<&str>, bool); 13] = [
+        ("/", "ro", None, true),
+        ("/app/program.exe", "ro", None, true),
+        ("/usr/lib/nexaos/nexa-landlock-exec", "ro", None, true),
+        ("/usr/bin/wine", "ro", None, true),
+        ("/home/nexa", "rw", None, true),
+        ("/tmp", "rw", Some("tmpfs"), true),
+        ("/proc", "rw", Some("proc"), true),
+        ("/dev", "rw", Some("tmpfs"), true),
+        ("/dev/pts", "rw", Some("devpts"), true),
+        ("/proc/sys", "ro", Some("proc"), false),
+        ("/proc/sysrq-trigger", "ro", Some("proc"), false),
+        ("/proc/irq", "ro", Some("proc"), false),
+        ("/proc/bus", "ro", Some("proc"), false),
     ];
     let entries = parse_proc_mountinfo(mountinfo)?;
-    if entries.len() != EXPECTED.len() {
-        return Err(GateError::ResourceVerificationFailed);
-    }
-    for (mount_point, access, fs_type) in EXPECTED {
-        let mut matches = entries
+    let mut observed_paths = std::collections::BTreeSet::new();
+
+    for entry in &entries {
+        if !observed_paths.insert(entry.mount_point.as_str()) {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        let (expected_path, access, fs_type, _) = EXPECTED
             .iter()
-            .filter(|entry| entry.mount_point == mount_point);
-        let entry = matches
-            .next()
+            .find(|(path, _, _, _)| *path == entry.mount_point)
             .ok_or(GateError::ResourceVerificationFailed)?;
-        if matches.next().is_some()
-            || !entry.options.contains(access)
-            || entry
-                .options
-                .contains(if access == "ro" { "rw" } else { "ro" })
+        if !entry.options.contains(*access)
+            || entry.options.contains(if *access == "ro" { "rw" } else { "ro" })
             || fs_type.is_some_and(|expected| entry.fs_type != expected)
+            || entry.mount_point != *expected_path
         {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+
+    for (path, _, _, required) in EXPECTED {
+        if required && !observed_paths.contains(path) {
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -1681,6 +1691,30 @@ fn ensure_pidfd_alive(pidfd: &std::os::fd::OwnedFd) -> Result<(), GateError> {
 }
 
 #[cfg(target_os = "linux")]
+fn pin_process_executable(
+    pid: u32,
+    pinned_executable: &std::fs::File,
+) -> Result<std::os::fd::OwnedFd, GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let pidfd = open_process_pidfd(pid)?;
+    ensure_pidfd_alive(&pidfd)?;
+    let actual_executable = std::fs::File::open(format!("/proc/{pid}/exe"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let actual = actual_executable
+        .metadata()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let expected = pinned_executable
+        .metadata()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if actual.dev() != expected.dev() || actual.ino() != expected.ino() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    ensure_pidfd_alive(&pidfd)?;
+    Ok(pidfd)
+}
+
+#[cfg(target_os = "linux")]
 fn verify_process_descends_from(pid: u32, ancestor_pid: u32) -> Result<(), GateError> {
     if pid == 0 || ancestor_pid == 0 || pid == ancestor_pid {
         return Err(GateError::ResourceVerificationFailed);
@@ -1710,25 +1744,65 @@ fn verify_process_descends_from(pid: u32, ancestor_pid: u32) -> Result<(), GateE
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Debug)]
+#[allow(dead_code)] // Held across the future READY/GO exchange to prevent PID reuse.
+struct VerifiedHelperProcess {
+    pid: u32,
+    helper_pidfd: std::os::fd::OwnedFd,
+    bubblewrap_pidfd: std::os::fd::OwnedFd,
+}
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+impl VerifiedHelperProcess {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    fn ensure_alive(&self) -> Result<(), GateError> {
+        ensure_pidfd_alive(&self.helper_pidfd)?;
+        ensure_pidfd_alive(&self.bubblewrap_pidfd)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
+    let fields = parse_proc_status_fields(status)?;
+    if fields.get("NoNewPrivs").map(String::as_str) != Some("1")
+        || fields.get("Seccomp").map(String::as_str) != Some("2")
+        || fields.get("Threads").and_then(|value| value.parse::<u32>().ok()) != Some(1)
+        || fields
+            .get("Seccomp_filters")
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_none_or(|count| count == 0)
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_namespace_isolation(pid: u32) -> Result<(), GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    for namespace in ["user", "mnt", "pid", "ipc", "net", "uts"] {
+        let helper = std::fs::metadata(format!("/proc/{pid}/ns/{namespace}"))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let host = std::fs::metadata(format!("/proc/self/ns/{namespace}"))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        if helper.dev() == host.dev() && helper.ino() == host.ino() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn verify_helper_process_security(
     pid: u32,
     pinned_helper: &std::fs::File,
-) -> Result<(), GateError> {
-    use std::os::unix::fs::MetadataExt;
-
-    let pidfd = open_process_pidfd(pid)?;
-    ensure_pidfd_alive(&pidfd)?;
-    let actual_executable = std::fs::File::open(format!("/proc/{pid}/exe"))
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
-    let actual = actual_executable
-        .metadata()
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
-    let expected = pinned_helper
-        .metadata()
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
-    if actual.dev() != expected.dev() || actual.ino() != expected.ino() {
-        return Err(GateError::ResourceVerificationFailed);
-    }
+) -> Result<std::os::fd::OwnedFd, GateError> {
+    let pidfd = pin_process_executable(pid, pinned_helper)?;
 
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
         .map_err(|_| GateError::ResourceVerificationFailed)?;
@@ -1737,10 +1811,10 @@ fn verify_helper_process_security(
     let mountinfo = std::fs::read_to_string(format!("/proc/{pid}/mountinfo"))
         .map_err(|_| GateError::ResourceVerificationFailed)?;
     verify_helper_mount_layout(&mountinfo)?;
-    // Landlock is attested by the pinned helper emitting READY only after its
-    // hard-requirement policy and seccomp filter have both been applied.
+    // The pinned helper emits READY only after its hard-requirement Landlock
+    // policy and seccomp filter both succeed.
     ensure_pidfd_alive(&pidfd)?;
-    Ok(())
+    Ok(pidfd)
 }
 
 /// Argument-vector-only systemd scope wrapper around a Bubblewrap plan.
@@ -1921,10 +1995,14 @@ impl SystemdScopePlan {
     /// and seccomp state before its PID can be returned for the GO handshake.
     #[cfg(target_os = "linux")]
     #[allow(dead_code)] // Used by the future in-crate supervisor lifecycle, not a public verification shortcut.
-    fn verify_process_membership(&self, systemd_run_pid: u32) -> Result<u32, GateError> {
+    fn verify_process_membership(&self, systemd_run_pid: u32) -> Result<VerifiedHelperProcess, GateError> {
         let bubblewrap_pid = self
             ._bubblewrap
             .find_bubblewrap_child_pid(systemd_run_pid)?;
+        let bubblewrap_pidfd = pin_process_executable(
+            bubblewrap_pid,
+            &self._bubblewrap._pinned_bubblewrap,
+        )?;
         let output = std::process::Command::new("/usr/bin/systemctl")
             .args([
                 "--user",
@@ -1965,8 +2043,14 @@ impl SystemdScopePlan {
         }
         verify_process_descends_from(helper_pid, bubblewrap_pid)?;
         verify_cgroup_v2_effective_controls(cgroup_path, helper_pid, self.limits)?;
-        verify_helper_process_security(helper_pid, &self._bubblewrap._pinned_landlock_helper)?;
-        Ok(helper_pid)
+        let helper_pidfd =
+            verify_helper_process_security(helper_pid, &self._bubblewrap._pinned_landlock_helper)?;
+        ensure_pidfd_alive(&bubblewrap_pidfd)?;
+        Ok(VerifiedHelperProcess {
+            pid: helper_pid,
+            helper_pidfd,
+            bubblewrap_pidfd,
+        })
     }
 
     pub fn from_bubblewrap(limits: SystemdResourceLimits, bubblewrap: BubblewrapPlan) -> Self {
@@ -3278,6 +3362,7 @@ mod helper_process_verification_tests {
             "6 1 0:40 / /tmp rw - tmpfs tmpfs rw",
             "7 1 0:41 / /proc rw - proc proc rw",
             "8 1 0:42 / /dev rw - tmpfs tmpfs rw",
+            "9 1 0:43 / /dev/pts rw - devpts devpts rw",
         ]
         .join("\n")
     }
@@ -3305,14 +3390,14 @@ mod helper_process_verification_tests {
     }
 
     #[test]
-    fn helper_mount_layout_requires_exact_readonly_and_private_mounts() {
+    fn helper_mount_layout_accepts_only_required_and_documented_optional_mounts() {
         assert_eq!(verify_helper_mount_layout(&valid_mountinfo()), Ok(()));
         let writable_root = valid_mountinfo().replace(" / / ro ", " / / rw ");
         assert_eq!(
             verify_helper_mount_layout(&writable_root),
             Err(GateError::ResourceVerificationFailed)
         );
-        let extra_mount = format!("{}\n9 1 8:1 / /run rw - ext4 /dev/root rw", valid_mountinfo());
+        let extra_mount = format!("{}\n10 1 8:1 / /run rw - ext4 /dev/root rw", valid_mountinfo());
         assert_eq!(
             verify_helper_mount_layout(&extra_mount),
             Err(GateError::ResourceVerificationFailed)
@@ -3325,6 +3410,11 @@ mod helper_process_verification_tests {
             verify_helper_mount_layout(&missing_app),
             Err(GateError::ResourceVerificationFailed)
         );
+        let optional_proc_mounts = format!(
+            "{}\n10 1 0:41 /sys /proc/sys ro - proc proc rw\n11 1 0:41 /irq /proc/irq ro - proc proc rw",
+            valid_mountinfo()
+        );
+        assert_eq!(verify_helper_mount_layout(&optional_proc_mounts), Ok(()));
     }
 
     #[test]
