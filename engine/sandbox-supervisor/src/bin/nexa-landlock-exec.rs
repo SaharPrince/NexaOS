@@ -5,6 +5,43 @@
 //! --self-test is a harmless CI probe; it never starts Wine or executes a PE.
 use std::process::ExitCode;
 
+
+#[cfg(target_os = "linux")]
+fn await_supervisor_release<R, W>(input: &mut R, output: &mut W) -> Result<(), String>
+where
+    R: std::io::Read,
+    W: std::io::Write,
+{
+    use std::io::{Read, Write};
+
+    output
+        .write_all(nexa_sandbox_supervisor::SUPERVISOR_READY_TOKEN)
+        .map_err(|_| "could not emit launch-ready marker".to_string())?;
+    output
+        .flush()
+        .map_err(|_| "could not flush launch-ready marker".to_string())?;
+
+    let mut release = [0u8; nexa_sandbox_supervisor::SUPERVISOR_GO_TOKEN.len()];
+    input
+        .read_exact(&mut release)
+        .map_err(|_| "supervisor release token was incomplete".to_string())?;
+    if release.as_slice() != nexa_sandbox_supervisor::SUPERVISOR_GO_TOKEN {
+        return Err("supervisor release token was invalid".to_string());
+    }
+
+    // The supervisor closes the one-shot GO pipe after writing the token. EOF
+    // prevents accidental extra protocol bytes from being inherited by Wine.
+    let mut trailing = [0u8; 1];
+    if input
+        .read(&mut trailing)
+        .map_err(|_| "could not validate supervisor release pipe".to_string())?
+        != 0
+    {
+        return Err("unexpected data after supervisor release token".to_string());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     use std::ffi::OsStr;
@@ -38,6 +75,20 @@ fn main() -> ExitCode {
 
     if let Err(error) = nexa_sandbox_supervisor::enforce_seccomp_syscall_policy() {
         eprintln!("NexaOS refused launch: required seccomp policy was not enforced: {error:?}");
+        return ExitCode::FAILURE;
+    }
+
+    // Wine cannot start until the supervisor has verified the restricted
+    // helper process and returned the exact one-shot GO token.
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut input = stdin.lock();
+    let mut output = stdout.lock();
+    let release = await_supervisor_release(&mut input, &mut output);
+    drop(output);
+    drop(input);
+    if let Err(error) = release {
+        eprintln!("NexaOS refused launch: {error}");
         return ExitCode::FAILURE;
     }
 
@@ -153,3 +204,42 @@ fn self_test() -> Result<(), String> {
     println!("Landlock enforced: app state and /tmp writable; /var/tmp write denied");
     Ok(())
 }
+
+
+#[cfg(all(test, target_os = "linux"))]
+mod handshake_tests {
+    use super::await_supervisor_release;
+    use std::io::Cursor;
+
+    #[test]
+    fn emits_ready_and_accepts_exact_go_token_followed_by_eof() {
+        let mut input = Cursor::new(nexa_sandbox_supervisor::SUPERVISOR_GO_TOKEN.to_vec());
+        let mut output = Vec::new();
+        assert_eq!(await_supervisor_release(&mut input, &mut output), Ok(()));
+        assert_eq!(
+            output,
+            nexa_sandbox_supervisor::SUPERVISOR_READY_TOKEN
+        );
+    }
+
+    #[test]
+    fn refuses_eof_without_supervisor_release() {
+        let mut input = Cursor::new(Vec::<u8>::new());
+        let mut output = Vec::new();
+        assert!(await_supervisor_release(&mut input, &mut output).is_err());
+        assert_eq!(output, nexa_sandbox_supervisor::SUPERVISOR_READY_TOKEN);
+    }
+
+    #[test]
+    fn refuses_malformed_release_tokens_and_trailing_bytes() {
+        let mut malformed = Cursor::new(b"GO\n".to_vec());
+        let mut output = Vec::new();
+        assert!(await_supervisor_release(&mut malformed, &mut output).is_err());
+
+        let mut trailing =
+            Cursor::new([nexa_sandbox_supervisor::SUPERVISOR_GO_TOKEN, b"X"].concat());
+        let mut output = Vec::new();
+        assert!(await_supervisor_release(&mut trailing, &mut output).is_err());
+    }
+}
+
