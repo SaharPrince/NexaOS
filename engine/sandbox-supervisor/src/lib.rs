@@ -580,7 +580,6 @@ fn validate_trusted_directory_chain(path: &Path, trusted_uid: u32) -> Result<(),
 /// bounded to 250,000 entries and 64 directory levels.
 #[cfg(target_os = "linux")]
 fn validate_trusted_runtime_tree(root: &Path, trusted_uid: u32) -> Result<(), GateError> {
-    use rustix::fs::OFlags;
     use std::os::unix::fs::MetadataExt;
 
     validate_trusted_directory_chain(root, trusted_uid)?;
