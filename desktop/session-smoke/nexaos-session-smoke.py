@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,12 @@ def diagnostic(message: str) -> None:
             stream.flush()
     except OSError:
         pass
+
+
+def safe_probe_output(output: str) -> str:
+    """Reduce subprocess diagnostics to a bounded, single-line CI-safe summary."""
+    normalized = " ".join(output.split())
+    return re.sub(r"[^A-Za-z0-9_.:/=+ -]", "_", normalized)[:160]
 
 
 REPORT_DEVICE = Path("/dev/virtio-ports/org.nexaos.session-smoke")
@@ -160,7 +167,9 @@ import sys
 expected = sys.argv[1].encode("ascii")
 state_dir = sys.argv[2]
 unrelated_fd = int(sys.argv[3])
-namespace_specs = sys.argv[4].split(",")
+unrelated_dev = int(sys.argv[4])
+unrelated_ino = int(sys.argv[5])
+namespace_specs = sys.argv[6].split(",")
 
 def fail(code, label):
     print(f"NEXAOS_BWRAP_FAILURE:{code}:{label}", file=sys.stderr, flush=True)
@@ -186,11 +195,16 @@ with open(state_path, "rb") as state:
         fail(63, "private_state_write_mismatch")
 
 try:
-    os.fstat(unrelated_fd)
+    descriptors = os.listdir("/proc/self/fd")
 except OSError:
-    pass
-else:
-    fail(64, "unrelated_fd_leaked")
+    fail(64, "fd_table_unavailable")
+for descriptor in descriptors:
+    try:
+        metadata = os.stat("/proc/self/fd/" + descriptor)
+    except OSError:
+        continue
+    if metadata.st_dev == unrelated_dev and metadata.st_ino == unrelated_ino:
+        fail(64, "unrelated_fd_leaked")
 
 for entry in namespace_specs:
     namespace_name, expected_inode = entry.split(":", 1)
@@ -225,6 +239,7 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
             # can be reopened for an unrelated purpose and create a false failure.
             unrelated_fd = fcntl.fcntl(low_unrelated_fd, fcntl.F_DUPFD_CLOEXEC, 512)
             os.close(low_unrelated_fd)
+            unrelated_identity = os.fstat(unrelated_fd)
             try:
                 namespace_specs = ",".join(
                     f"{name}:{os.stat('/proc/self/ns/' + name).st_ino}"
@@ -277,6 +292,8 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
                     expected.decode("ascii"),
                     "/tmp/nexa-bwrap-probe/state",
                     str(unrelated_fd),
+                    str(unrelated_identity.st_dev),
+                    str(unrelated_identity.st_ino),
                     namespace_specs,
                 ]
                 result = subprocess.run(
@@ -306,6 +323,10 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
                 None,
             )
             detail = marker or f"exit_status_{result.returncode}"
+            if not marker:
+                output = safe_probe_output(result.stderr or result.stdout or "")
+                if output:
+                    detail += ":" + output
             PROBE_FAILURES["bubblewrap_sandbox_mounts"] = detail
             diagnostic("Bubblewrap namespace/FD probe failed: " + detail)
             return False
@@ -389,7 +410,8 @@ show = subprocess.run(
     check=False, capture_output=True, text=True, timeout=5,
 )
 if show.returncode != 0:
-    fail(53, "systemctl_show_failed")
+    show_error = " ".join(show.stderr.split())[:100]
+    fail(53, "systemctl_show_failed" + (":" + show_error if show_error else ""))
 properties = dict(
     line.split("=", 1) for line in show.stdout.splitlines() if "=" in line
 )
@@ -463,6 +485,10 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
                 None,
             )
             detail = marker or f"exit_status_{result.returncode}"
+            if not marker:
+                output = safe_probe_output(result.stderr or result.stdout or "")
+                if output:
+                    detail += ":" + output
             PROBE_FAILURES["systemd_scope_fd_handoff"] = detail
             diagnostic("systemd scope FD/cgroup verification failed: " + detail)
             return False

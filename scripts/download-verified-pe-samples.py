@@ -9,12 +9,17 @@ import hashlib
 import io
 from pathlib import Path
 import sys
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import urllib.request
 import zipfile
 
 ROOT = Path("target/real-world-pe")
 MAX_DOWNLOAD = 100 * 1024 * 1024
 MAX_MEMBER = 100 * 1024 * 1024
+MAX_DOWNLOAD_ATTEMPTS = 4
+RETRYABLE_HTTP_STATUS = {408, 425, 429, 500, 502, 503, 504, 618}
 
 SAMPLES = (
     {
@@ -50,15 +55,55 @@ def digest(data: bytes, algorithm: str) -> str:
     return hashlib.new(algorithm, data).hexdigest()
 
 
+def _cache_busted_release_url(url: str, attempt: int) -> str:
+    """Bypass stale cached GitHub release redirects when signed URLs expire."""
+    parts = urlsplit(url)
+    if parts.hostname != "github.com":
+        return url
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    query.append(("nexa_cache_bust", f"{time.time_ns()}-{attempt}"))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
 def download(url: str) -> bytes:
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "NexaOS-PE-corpus-validation/1.0"}
-    )
-    with urllib.request.urlopen(request, timeout=45) as response:
-        data = response.read(MAX_DOWNLOAD + 1)
-    if len(data) > MAX_DOWNLOAD:
-        raise ValueError(f"download exceeds {MAX_DOWNLOAD} bytes: {url}")
-    return data
+    last_error: Exception | None = None
+    for attempt in range(1, MAX_DOWNLOAD_ATTEMPTS + 1):
+        request_url = url if attempt == 1 else _cache_busted_release_url(url, attempt)
+        request = urllib.request.Request(
+            request_url,
+            headers={
+                "User-Agent": "NexaOS-PE-corpus-validation/1.0",
+                "Cache-Control": "no-cache",
+                "Pragma": "no-cache",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                data = response.read(MAX_DOWNLOAD + 1)
+            if len(data) > MAX_DOWNLOAD:
+                raise ValueError(f"download exceeds {MAX_DOWNLOAD} bytes: {url}")
+            if attempt > 1:
+                print(f"Recovered {urlsplit(url).hostname} download on attempt {attempt}")
+            return data
+        except HTTPError as error:
+            if error.code not in RETRYABLE_HTTP_STATUS or attempt == MAX_DOWNLOAD_ATTEMPTS:
+                raise
+            last_error = error
+            error_label = f"HTTP {error.code}"
+        except (URLError, TimeoutError) as error:
+            if attempt == MAX_DOWNLOAD_ATTEMPTS:
+                raise
+            last_error = error
+            error_label = type(error).__name__
+
+        delay = min(2 ** (attempt - 1), 8)
+        print(
+            f"Transient {error_label} downloading {urlsplit(url).hostname}; "
+            f"retry {attempt + 1}/{MAX_DOWNLOAD_ATTEMPTS} in {delay}s"
+        )
+        time.sleep(delay)
+
+    raise RuntimeError("download retries exhausted") from last_error
 
 
 def extract_exact_member(archive: bytes, wanted_name: str) -> bytes:

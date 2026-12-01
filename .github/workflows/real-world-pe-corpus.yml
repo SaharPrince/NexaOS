@@ -54,6 +54,8 @@ jobs:
         with:
           python-version: '3.x'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Test transient upstream download retries
+        run: python -m unittest discover --start-directory scripts/tests --pattern "test_download_verified_pe_samples.py" --verbose
       - name: Download and verify pinned upstream PE files
         run: python scripts/download-verified-pe-samples.py
       - name: Check Rust formatting
