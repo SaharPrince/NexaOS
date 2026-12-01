@@ -44,6 +44,14 @@ class SessionReportValidationTests(unittest.TestCase):
             validate_report(report),
         )
 
+    def test_rejects_missing_systemd_scope_fd_and_cgroup_check(self):
+        report = self.passing_report()
+        del report["checks"]["systemd_scope_fd_handoff"]
+        self.assertIn(
+            "required check failed: systemd_scope_fd_handoff",
+            validate_report(report),
+        )
+
     def test_rejects_unknown_schema(self):
         report = self.passing_report()
         report["schema_version"] = 2
