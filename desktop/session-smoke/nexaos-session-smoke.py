@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -43,6 +44,7 @@ REQUIRED_CHECKS = (
     "file_browser_dialog",
     "bubblewrap_binary",
     "bubblewrap_security_options",
+    "systemd_scope_fd_handoff",
 )
 
 
@@ -139,6 +141,131 @@ def bubblewrap_security_options_available() -> bool:
         return False
     return True
 
+def systemd_scope_fd_handoff_available() -> bool:
+    """Exercise a real user scope, FD inheritance, and effective cgroup controls."""
+    systemd_run = shutil.which("systemd-run")
+    python = shutil.which("python3")
+    systemctl = shutil.which("systemctl")
+    if not systemd_run or not python or not systemctl:
+        diagnostic("systemd scope smoke test is missing a required system utility")
+        return False
+
+    expected = b"NEXAOS_SYSTEMD_SCOPE_FD_HANDOFF_OK"
+    child_probe = r"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+fd = int(sys.argv[1])
+unit = sys.argv[2]
+expected = b"NEXAOS_SYSTEMD_SCOPE_FD_HANDOFF_OK"
+os.lseek(fd, 0, os.SEEK_SET)
+if os.read(fd, len(expected)) != expected:
+    raise SystemExit(41)
+
+cgroup_line = next(
+    (line for line in Path("/proc/self/cgroup").read_text().splitlines()
+     if line.startswith("0::")),
+    None,
+)
+if cgroup_line is None:
+    raise SystemExit(42)
+cgroup_path = cgroup_line[3:]
+if not cgroup_path.endswith(unit) or ".." in Path(cgroup_path).parts:
+    raise SystemExit(43)
+
+cgroup_root = Path("/sys/fs/cgroup").resolve(strict=True)
+cgroup_dir = (cgroup_root / cgroup_path.lstrip("/")).resolve(strict=True)
+if cgroup_dir != cgroup_root and cgroup_root not in cgroup_dir.parents:
+    raise SystemExit(44)
+
+def read(name):
+    return (cgroup_dir / name).read_text().strip()
+
+if read("memory.max") != "536870912":
+    raise SystemExit(45)
+cpu = read("cpu.max").split()
+if len(cpu) != 2 or int(cpu[0]) * 100 != int(cpu[1]) * 150:
+    raise SystemExit(46)
+if read("pids.max") != "256":
+    raise SystemExit(47)
+weights = read("io.weight").splitlines()
+if not any(line.split()[:2] == ["default", "500"] for line in weights):
+    raise SystemExit(48)
+if str(os.getpid()) not in read("cgroup.procs").split():
+    raise SystemExit(49)
+status = Path("/proc/self/status").read_text().splitlines()
+if not any(line.strip() == "NoNewPrivs:\t1" for line in status):
+    raise SystemExit(50)
+
+show = subprocess.run(
+    ["/usr/bin/systemctl", "--user", "show", unit,
+     "--property=ActiveState", "--property=SubState",
+     "--property=KillMode", "--property=NoNewPrivileges"],
+    check=True, capture_output=True, text=True, timeout=5,
+)
+properties = dict(
+    line.split("=", 1) for line in show.stdout.splitlines() if "=" in line
+)
+if properties.get("ActiveState") != "active" or properties.get("SubState") != "running":
+    raise SystemExit(51)
+if properties.get("KillMode") != "control-group":
+    raise SystemExit(52)
+if properties.get("NoNewPrivileges") != "yes":
+    raise SystemExit(53)
+
+print("NEXAOS_SCOPE_FD_HANDOFF_OK")
+"""
+
+    unit = f"nexa-sandbox-ci-fd-{os.getpid()}.scope"
+    command = [
+        systemd_run,
+        "--user",
+        "--scope",
+        "--quiet",
+        f"--unit={unit}",
+        "--property=MemoryMax=536870912",
+        "--property=CPUQuota=150%",
+        "--property=TasksMax=256",
+        "--property=IOWeight=500",
+        "--property=MemoryAccounting=yes",
+        "--property=CPUAccounting=yes",
+        "--property=TasksAccounting=yes",
+        "--property=KillMode=control-group",
+        "--property=SendSIGKILL=yes",
+        "--property=NoNewPrivileges=yes",
+        "--",
+        python,
+        "-c",
+        child_probe,
+        "3",
+        unit,
+    ]
+    try:
+        with tempfile.TemporaryFile() as inherited:
+            inherited.write(expected)
+            inherited.flush()
+            inherited.seek(0)
+            fd = inherited.fileno()
+            command[-3] = str(fd)
+            result = subprocess.run(
+                command,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                pass_fds=(fd,),
+            )
+        if result.returncode != 0 or result.stdout.strip() != expected.decode("ascii"):
+            diagnostic("systemd scope FD/cgroup verification failed with status " + str(result.returncode))
+            return False
+        return True
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        diagnostic("systemd scope FD/cgroup verification failed: " + type(error).__name__)
+        return False
+
+
 def process_exists(expected: str) -> bool:
     """Check process comm names only; never read command lines or environments."""
     try:
@@ -166,6 +293,7 @@ def main() -> int:
     checks = {
         "bubblewrap_binary": bubblewrap_available(),
         "bubblewrap_security_options": bubblewrap_security_options_available(),
+        "systemd_scope_fd_handoff": False,
         "x11_display": bool(os.environ.get("DISPLAY")),
         "dbus_session_bus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")),
         "lxqt_session": process_exists("lxqt-session"),
@@ -201,6 +329,12 @@ def main() -> int:
         ) if not checks[name])
         send_report(report)
         return 1
+
+    checks["systemd_scope_fd_handoff"] = systemd_scope_fd_handoff_available()
+    diagnostic(
+        "systemd scope descriptor/cgroup smoke test: "
+        + ("passed" if checks["systemd_scope_fd_handoff"] else "failed")
+    )
 
     diagnostic("session prerequisites passed; creating QApplication")
     try:
