@@ -310,6 +310,7 @@ pub const SUPERVISOR_GO_TOKEN: &[u8] = b"NEXAOS_LAUNCH_GO_V1\n";
 /// child write to block the supervisor indefinitely. The original descriptor
 /// status flags are restored before returning.
 #[cfg(target_os = "linux")]
+#[allow(dead_code)] // Consumed by the future in-crate helper supervisor, not exposed as a public API.
 fn read_helper_ready<R: std::os::fd::AsRawFd>(
     stream: &mut R,
     timeout: std::time::Duration,
