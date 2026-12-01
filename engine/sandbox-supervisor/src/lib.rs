@@ -477,7 +477,6 @@ fn open_directory_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File
     Ok(directory)
 }
 
-
 /// Verify each directory leading to a protected runtime path.
 ///
 /// Root-owned sticky ancestors (notably /tmp in tests) are allowed because the
@@ -485,10 +484,7 @@ fn open_directory_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File
 /// The final directory and every other ancestor must be owned by the trusted UID
 /// or root and must not be group/world writable.
 #[cfg(target_os = "linux")]
-fn validate_trusted_directory_chain(
-    path: &Path,
-    trusted_uid: u32,
-) -> Result<(), GateError> {
+fn validate_trusted_directory_chain(path: &Path, trusted_uid: u32) -> Result<(), GateError> {
     use std::os::unix::fs::MetadataExt;
 
     if !path.is_absolute()
@@ -508,21 +504,16 @@ fn validate_trusted_directory_chain(
             continue;
         };
         current.push(part);
-        let metadata = std::fs::symlink_metadata(&current)
-            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let metadata =
+            std::fs::symlink_metadata(&current).map_err(|_| GateError::InvalidSandboxLayout)?;
         let is_final = current == path;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(GateError::InvalidSandboxLayout);
         }
 
-        let owner_is_trusted =
-            metadata.uid() == trusted_uid || (!is_final && metadata.uid() == 0);
-        let safe_sticky_parent = !is_final
-            && metadata.uid() == 0
-            && metadata.mode() & 0o1000 != 0;
-        if !owner_is_trusted
-            || (metadata.mode() & 0o022 != 0 && !safe_sticky_parent)
-        {
+        let owner_is_trusted = metadata.uid() == trusted_uid || (!is_final && metadata.uid() == 0);
+        let safe_sticky_parent = !is_final && metadata.uid() == 0 && metadata.mode() & 0o1000 != 0;
+        if !owner_is_trusted || (metadata.mode() & 0o022 != 0 && !safe_sticky_parent) {
             return Err(GateError::InvalidSandboxLayout);
         }
     }
@@ -535,10 +526,7 @@ fn validate_trusted_directory_chain(
 /// The runtime is intentionally a curated, symlink-free tree so its read-only
 /// mount cannot resolve an executable or library outside the reviewed image.
 #[cfg(target_os = "linux")]
-fn validate_trusted_runtime_tree(
-    root: &Path,
-    trusted_uid: u32,
-) -> Result<(), GateError> {
+fn validate_trusted_runtime_tree(root: &Path, trusted_uid: u32) -> Result<(), GateError> {
     use std::os::unix::fs::MetadataExt;
 
     validate_trusted_directory_chain(root, trusted_uid)?;
@@ -567,9 +555,7 @@ fn validate_trusted_runtime_tree(
         if depth > 64 {
             return Err(GateError::InvalidSandboxLayout);
         }
-        for entry in std::fs::read_dir(directory)
-            .map_err(|_| GateError::InvalidSandboxLayout)?
-        {
+        for entry in std::fs::read_dir(directory).map_err(|_| GateError::InvalidSandboxLayout)? {
             let entry = entry.map_err(|_| GateError::InvalidSandboxLayout)?;
             *visited = visited
                 .checked_add(1)
@@ -579,8 +565,8 @@ fn validate_trusted_runtime_tree(
             }
 
             let path = entry.path();
-            let metadata = std::fs::symlink_metadata(&path)
-                .map_err(|_| GateError::InvalidSandboxLayout)?;
+            let metadata =
+                std::fs::symlink_metadata(&path).map_err(|_| GateError::InvalidSandboxLayout)?;
             if metadata.dev() != root_device
                 || metadata.uid() != trusted_uid
                 || metadata.mode() & 0o022 != 0
@@ -606,16 +592,12 @@ fn validate_trusted_runtime_tree(
 
 /// A host tool must be a trusted executable in a trusted, non-writable path.
 #[cfg(target_os = "linux")]
-fn validate_trusted_executable_path(
-    path: &Path,
-    trusted_uid: u32,
-) -> Result<(), GateError> {
+fn validate_trusted_executable_path(path: &Path, trusted_uid: u32) -> Result<(), GateError> {
     use std::os::unix::fs::MetadataExt;
 
     let parent = path.parent().ok_or(GateError::InvalidSandboxLayout)?;
     validate_trusted_directory_chain(parent, trusted_uid)?;
-    let metadata =
-        std::fs::symlink_metadata(path).map_err(|_| GateError::InvalidSandboxLayout)?;
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| GateError::InvalidSandboxLayout)?;
     if metadata.file_type().is_symlink()
         || !metadata.is_file()
         || metadata.uid() != trusted_uid
@@ -656,19 +638,22 @@ pub struct BubblewrapPlan {
     _pinned_landlock_helper: std::fs::File,
     // Pins the verified Wine runtime file, not just its mutable pathname.
     _pinned_wine: std::fs::File,
+    // Pins the complete read-only runtime root as a directory descriptor.
+    _pinned_runtime: std::fs::File,
 }
 
 #[cfg(target_os = "linux")]
 impl BubblewrapPlan {
     /// The exact source descriptors referenced by the fixed Bubblewrap args.
     /// These are the only descriptors that may survive the systemd-run exec.
-    fn pinned_source_fds(&self) -> [std::os::fd::RawFd; 5] {
+    fn pinned_source_fds(&self) -> [std::os::fd::RawFd; 6] {
         use std::os::fd::AsRawFd;
         [
             self._pinned_executable.as_raw_fd(),
             self._pinned_state.as_raw_fd(),
             self._pinned_landlock_helper.as_raw_fd(),
             self._pinned_wine.as_raw_fd(),
+            self._pinned_runtime.as_raw_fd(),
             self._pinned_bubblewrap.as_raw_fd(),
         ]
     }
@@ -796,17 +781,29 @@ impl BubblewrapLayout {
         let pinned_bubblewrap = open_file_beneath(bwrap_parent, &bwrap)?;
         let runtime = canonical_file(&self.runtime_root)?;
         validate_trusted_runtime_tree(&runtime, trusted_uid)?;
+        let pinned_runtime =
+            std::fs::File::open(&runtime).map_err(|_| GateError::InvalidSandboxLayout)?;
+        use std::os::unix::fs::MetadataExt;
+        let runtime_metadata = pinned_runtime
+            .metadata()
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let runtime_path_metadata =
+            std::fs::symlink_metadata(&runtime).map_err(|_| GateError::InvalidSandboxLayout)?;
+        if !runtime_metadata.is_dir()
+            || runtime_path_metadata.file_type().is_symlink()
+            || runtime_path_metadata.dev() != runtime_metadata.dev()
+            || runtime_path_metadata.ino() != runtime_metadata.ino()
+        {
+            return Err(GateError::InvalidSandboxLayout);
+        }
         let apps = canonical_file(&self.apps_root)?;
+        validate_trusted_directory_chain(&apps, trusted_uid)?;
         let state_root = canonical_file(&self.app_state_root)?;
         let pinned_executable = open_file_beneath(&apps, spec.executable_path())?;
-        use std::os::unix::fs::MetadataExt;
         let pinned_metadata = pinned_executable
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
         let bwrap_metadata = pinned_bubblewrap
-            .metadata()
-            .map_err(|_| GateError::InvalidSandboxLayout)?;
-        let runtime_metadata = runtime
             .metadata()
             .map_err(|_| GateError::InvalidSandboxLayout)?;
         let apps_metadata = apps
@@ -832,7 +829,9 @@ impl BubblewrapLayout {
             || bwrap_metadata.mode() & 0o6022 != 0
             || runtime_metadata.uid() != trusted_uid
             || runtime_metadata.mode() & 0o022 != 0
+            || apps_metadata.uid() != trusted_uid
             || apps_metadata.mode() & 0o022 != 0
+            || pinned_metadata.uid() != trusted_uid
             || state_root_metadata.mode() & 0o022 != 0
             || pinned_metadata.mode() & 0o6022 != 0
             || !landlock_helper_metadata.is_file()
@@ -885,8 +884,10 @@ impl BubblewrapLayout {
         arg!("--unshare-ipc");
         arg!("--unshare-net");
         arg!("--unshare-uts");
-        arg!("--ro-bind");
-        args.push(runtime.as_os_str().to_owned());
+        arg!("--ro-bind-fd");
+        args.push(std::ffi::OsString::from(
+            std::os::fd::AsRawFd::as_raw_fd(&pinned_runtime).to_string(),
+        ));
         arg!("/");
         // Bind the already-opened helper inode read-only; no path lookup occurs
         // when Bubblewrap installs the executable that applies Landlock.
@@ -962,6 +963,7 @@ impl BubblewrapLayout {
             _pinned_state: pinned_state,
             _pinned_landlock_helper: pinned_landlock_helper,
             _pinned_wine: wine,
+            _pinned_runtime: pinned_runtime,
         })
     }
 }
@@ -1127,7 +1129,10 @@ fn verify_cgroup_v2_files(
                 .ok_or(GateError::ResourceVerificationFailed)?;
             let delegated = std::fs::read_to_string(parent.join("cgroup.subtree_control"))
                 .map_err(|_| GateError::ResourceVerificationFailed)?;
-            if delegated.split_whitespace().any(|controller| controller == "io") {
+            if delegated
+                .split_whitespace()
+                .any(|controller| controller == "io")
+            {
                 return Err(GateError::ResourceVerificationFailed);
             }
             None
@@ -1268,7 +1273,7 @@ fn validate_user_runtime_dir(path: &Path) -> Result<PathBuf, GateError> {
 #[cfg(target_os = "linux")]
 fn install_descriptor_handoff(
     command: &mut std::process::Command,
-    descriptors: [std::os::fd::RawFd; 5],
+    descriptors: [std::os::fd::RawFd; 6],
 ) -> Result<(), GateError> {
     // Validate the whitelist in the parent before installing a pre-exec hook.
     for (index, fd) in descriptors.iter().enumerate() {
@@ -1282,8 +1287,9 @@ fn install_descriptor_handoff(
 
     use std::os::unix::process::CommandExt;
     // close_range(CLOEXEC) prevents every unrelated descriptor from crossing
-    // exec. Only the pinned Bubblewrap executable and its four input descriptors
-    // are then made inheritable. There is intentionally no fallback on kernels
+    // exec. Only the pinned Bubblewrap executable and five input descriptors
+    // (app, state, helper, Wine, and runtime root) are made inheritable.
+    // There is intentionally no fallback on kernels
     // that lack close_range(CLOSE_RANGE_CLOEXEC).
     unsafe {
         command.pre_exec(move || {
@@ -1496,7 +1502,7 @@ mod tests {
             .split(',')
             .map(|value| value.parse().unwrap())
             .collect();
-        assert_eq!(allowed.len(), 5);
+        assert_eq!(allowed.len(), 6);
         for fd in &allowed {
             assert!(
                 unsafe { libc::fcntl(*fd, libc::F_GETFD) } >= 0,
@@ -1524,7 +1530,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn descriptor_handoff_keeps_only_the_five_pinned_sources() {
+    fn descriptor_handoff_keeps_only_the_six_pinned_sources() {
         use std::io::Write;
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::process::Command;
@@ -1538,7 +1544,7 @@ mod tests {
         approved_source.write_all(b"approved descriptor").unwrap();
         approved_source.sync_all().unwrap();
         let mut other_sources = Vec::new();
-        for index in 0..4 {
+        for index in 0..5 {
             let path = root.join(format!("approved-{index}.txt"));
             other_sources.push(std::fs::File::create(path).unwrap());
         }
@@ -1552,6 +1558,7 @@ mod tests {
             other_sources[1].as_raw_fd(),
             other_sources[2].as_raw_fd(),
             other_sources[3].as_raw_fd(),
+            other_sources[4].as_raw_fd(),
         ]
         .into_iter()
         .enumerate()
@@ -1594,6 +1601,7 @@ mod tests {
                 pinned[2].as_raw_fd(),
                 pinned[3].as_raw_fd(),
                 pinned[4].as_raw_fd(),
+                pinned[5].as_raw_fd(),
             ],
         )
         .unwrap();
@@ -1662,7 +1670,6 @@ mod tests {
             "--unshare-ipc",
             "--unshare-net",
             "--unshare-uts",
-            "--ro-bind",
             "--ro-bind-fd",
             "--bind-fd",
             "/usr/lib/nexaos/nexa-landlock-exec",
@@ -1681,8 +1688,8 @@ mod tests {
         assert!(!args.iter().any(|arg| arg.contains("state/demo-app")));
         assert_eq!(
             args.iter().filter(|arg| *arg == "--ro-bind-fd").count(),
-            3,
-            "app executable, Landlock helper, and Wine must each be bound from pinned descriptors"
+            4,
+            "runtime root, app executable, helper, and Wine must be bound from pinned descriptors"
         );
         assert_eq!(
             args.iter().filter(|arg| *arg == "--bind-fd").count(),
@@ -1690,22 +1697,21 @@ mod tests {
             "private app state must be bound from its pinned directory descriptor"
         );
         let tmpfs = args.iter().position(|arg| arg == "--tmpfs").unwrap();
-        assert_eq!(&args[tmpfs - 4..tmpfs], ["--perms", "1777", "--size", "268435456"]);
+        assert_eq!(
+            &args[tmpfs - 4..tmpfs],
+            ["--perms", "1777", "--size", "268435456"]
+        );
         assert_eq!(args[tmpfs + 1], "/tmp");
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
         std::fs::remove_dir_all(root).unwrap();
     }
-
 
     #[cfg(target_os = "linux")]
     #[test]
     fn trusted_runtime_tree_rejects_wrong_owner_nested_writable_content_and_symlinks() {
         use std::os::unix::fs::{symlink, PermissionsExt};
 
-        let root = std::env::temp_dir().join(format!(
-            "nexa-runtime-trust-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("nexa-runtime-trust-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (_layout, _) = create_symlink_test_layout(&root);
         let runtime = root.join("runtime");
@@ -1738,10 +1744,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn bubblewrap_plan_rejects_non_fixed_wine_target() {
-        let root = std::env::temp_dir().join(format!(
-            "nexa-bwrap-wine-target-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("nexa-bwrap-wine-target-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (mut layout, request) = create_symlink_test_layout(&root);
         layout.wine_in_sandbox = PathBuf::from("/usr/local/bin/wine");
@@ -1985,6 +1989,56 @@ mod tests {
                 process_id,
                 &process_cgroup,
                 "NoNewPrivs:\t0\n",
+                limits,
+            ),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cgroup_v2_verifier_allows_unavailable_io_controller_but_rejects_missing_delegated_file() {
+        let root = std::env::temp_dir().join(format!(
+            "nexa-cgroup-io-optional-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let parent = root.join("parent");
+        let child = parent.join("scope");
+        std::fs::create_dir_all(&child).unwrap();
+        let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
+        let expected_path = "/user.slice/nexa-app-demo-app.scope";
+        let process_id = 4242;
+        let process_cgroup = format!("0::{expected_path}\n");
+        let process_status = "Name:\tbwrap\nNoNewPrivs:\t1\n";
+
+        std::fs::write(parent.join("cgroup.subtree_control"), "cpu memory pids\n").unwrap();
+        std::fs::write(child.join("memory.max"), "536870912\n").unwrap();
+        std::fs::write(child.join("cpu.max"), "150000 100000\n").unwrap();
+        std::fs::write(child.join("pids.max"), "256\n").unwrap();
+        std::fs::write(child.join("cgroup.procs"), "4242\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &child,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
+                limits,
+            ),
+            Ok(())
+        );
+
+        std::fs::write(parent.join("cgroup.subtree_control"), "cpu io memory pids\n").unwrap();
+        assert_eq!(
+            verify_cgroup_v2_files(
+                &child,
+                expected_path,
+                process_id,
+                &process_cgroup,
+                process_status,
                 limits,
             ),
             Err(GateError::ResourceVerificationFailed)
