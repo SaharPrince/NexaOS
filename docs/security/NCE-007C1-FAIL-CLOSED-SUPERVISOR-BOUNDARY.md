@@ -159,10 +159,12 @@ Landlock rules are attached to filesystem hierarchies and are inherited by child
 ## Trusted runtime and helper release gate
 
 Production planning requires a root-owned runtime directory and a curated
-runtime tree of root-owned regular files and directories, all on one
-filesystem, without symlinks, special files, group/world write permissions,
-or setuid/setgid bits. Validation is bounded to 250,000 entries and 64
-directory levels. The host Bubblewrap binary and all its ancestor directories
+runtime tree of root-owned regular files, directories, and internal
+symlinks, all on one filesystem, with no special files, group/world write
+permissions, or setuid/setgid bits. openat2 resolves absolute and relative
+symlink targets relative to the runtime-root descriptor, rejects magic links
+and mount crossings, and cannot resolve outside the root. Validation is
+bounded to 250,000 entries and 64 directory levels. The host Bubblewrap binary and all its ancestor directories
 are checked for trusted ownership and non-writable permissions. The managed
 application store and selected executable are also required to be owned by
 the trusted installer; per-application writable state remains private to the
