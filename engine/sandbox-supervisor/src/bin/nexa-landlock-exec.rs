@@ -110,6 +110,22 @@ fn self_test() -> Result<(), String> {
         return Err("seccomp did not deny name_to_handle_at with EPERM".to_string());
     }
 
+    // clone3 hides its namespace flags behind a userspace pointer, which
+    // seccomp cannot dereference. The policy returns ENOSYS, allowing libc to
+    // use the older clone path where namespace flags are individually denied.
+    let clone3_result = unsafe {
+        libc::syscall(
+            libc::SYS_clone3 as libc::c_long,
+            std::ptr::null::<libc::c_void>(),
+            0usize,
+        )
+    };
+    if clone3_result != -1
+        || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOSYS)
+    {
+        return Err("seccomp did not make clone3 unavailable with ENOSYS".to_string());
+    }
+
     fs::write(&state_file, b"state")
         .map_err(|error| format!("app-state write should be allowed: {error}"))?;
     fs::write(&tmp_file, b"temporary")
