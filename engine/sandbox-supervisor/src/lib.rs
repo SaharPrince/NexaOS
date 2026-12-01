@@ -306,30 +306,22 @@ pub const REQUIRED_CONTROLS: [RequiredControl; 14] = [
 pub const SUPERVISOR_READY_TOKEN: &[u8] = b"NEXAOS_LAUNCH_READY_V1\n";
 pub const SUPERVISOR_GO_TOKEN: &[u8] = b"NEXAOS_LAUNCH_GO_V1\n";
 
-/// Release the helper only after it emits the exact READY token and the
-/// caller's live-process verification succeeds. The release pipe is consumed
-/// and dropped on every return path, so a failed verification leaves the
-/// helper with EOF instead of a GO token.
-///
-/// The caller must apply a bounded wait to the ready stream before invoking
-/// this routine; this function handles protocol contents, not process timeouts.
+/// Release the helper only after the caller has collected the exact READY
+/// token with a bounded read and its live-process verification succeeds.
+/// The release pipe is consumed and dropped on every return path, so a failed
+/// verification leaves the helper with EOF instead of a GO token.
 #[cfg(target_os = "linux")]
 #[allow(dead_code)] // Used by the future in-crate supervisor lifecycle; never exposed as a public release API.
-fn release_verified_helper<R, W, F>(
-    ready_stream: &mut R,
+fn release_verified_helper<W, F>(
+    ready_token: &[u8],
     release_pipe: W,
     verify: F,
 ) -> Result<(), GateError>
 where
-    R: std::io::Read,
     W: std::io::Write,
     F: FnOnce() -> Result<(), GateError>,
 {
-    let mut ready = [0u8; SUPERVISOR_READY_TOKEN.len()];
-    ready_stream
-        .read_exact(&mut ready)
-        .map_err(|_| GateError::DescriptorHandoffFailed)?;
-    if ready != SUPERVISOR_READY_TOKEN {
+    if ready_token != SUPERVISOR_READY_TOKEN {
         return Err(GateError::DescriptorHandoffFailed);
     }
 
@@ -345,7 +337,6 @@ where
     drop(release_pipe);
     Ok(())
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateError {
     InvalidApplicationId,
@@ -2738,12 +2729,10 @@ mod supervisor_helper_protocol_tests {
 
     #[test]
     fn emits_go_only_after_exact_ready_and_successful_verification_then_closes_pipe() {
-        let (mut ready_reader, mut ready_writer) = UnixStream::pair().unwrap();
-        ready_writer.write_all(SUPERVISOR_READY_TOKEN).unwrap();
         let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
 
         let mut verified = false;
-        release_verified_helper(&mut ready_reader, go_writer, || {
+        release_verified_helper(SUPERVISOR_READY_TOKEN, go_writer, || {
             verified = true;
             Ok(())
         })
@@ -2757,15 +2746,12 @@ mod supervisor_helper_protocol_tests {
 
     #[test]
     fn malformed_ready_token_never_releases_helper() {
-        let (mut ready_reader, mut ready_writer) = UnixStream::pair().unwrap();
-        ready_writer
-            .write_all(&vec![b'X'; SUPERVISOR_READY_TOKEN.len()])
-            .unwrap();
         let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
+        let wrong_token = vec![b"X"[0]; SUPERVISOR_READY_TOKEN.len()];
 
         let mut verified = false;
         assert_eq!(
-            release_verified_helper(&mut ready_reader, go_writer, || {
+            release_verified_helper(&wrong_token, go_writer, || {
                 verified = true;
                 Ok(())
             }),
@@ -2779,13 +2765,26 @@ mod supervisor_helper_protocol_tests {
     }
 
     #[test]
+    fn short_ready_token_never_releases_helper() {
+        let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
+        let short_token = &SUPERVISOR_READY_TOKEN[..SUPERVISOR_READY_TOKEN.len() - 1];
+
+        assert_eq!(
+            release_verified_helper(short_token, go_writer, || Ok(())),
+            Err(GateError::DescriptorHandoffFailed)
+        );
+
+        let mut received = Vec::new();
+        go_reader.read_to_end(&mut received).unwrap();
+        assert!(received.is_empty());
+    }
+
+    #[test]
     fn verification_failure_closes_pipe_without_sending_go() {
-        let (mut ready_reader, mut ready_writer) = UnixStream::pair().unwrap();
-        ready_writer.write_all(SUPERVISOR_READY_TOKEN).unwrap();
         let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
 
         assert_eq!(
-            release_verified_helper(&mut ready_reader, go_writer, || {
+            release_verified_helper(SUPERVISOR_READY_TOKEN, go_writer, || {
                 Err(GateError::ResourceVerificationFailed)
             }),
             Err(GateError::ResourceVerificationFailed)
