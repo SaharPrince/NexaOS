@@ -2725,7 +2725,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod supervisor_helper_protocol_tests {
     use super::{release_verified_helper, GateError, SUPERVISOR_GO_TOKEN, SUPERVISOR_READY_TOKEN};
-    use std::io::{Read, Write};
+    use std::io::Read;
     use std::os::unix::net::UnixStream;
 
     #[test]
