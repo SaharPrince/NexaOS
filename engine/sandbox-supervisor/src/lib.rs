@@ -1996,14 +1996,11 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-
     #[cfg(target_os = "linux")]
     #[test]
-    fn cgroup_v2_verifier_allows_unavailable_io_controller_but_rejects_missing_delegated_file() {
-        let root = std::env::temp_dir().join(format!(
-            "nexa-cgroup-io-optional-{}",
-            std::process::id()
-        ));
+    fn cgroup_v2_verifier_allows_unavailable_io_controller_but_rejects_missing_delegated_file {
+        let root =
+            std::env::temp_dir().join(format!("nexa-cgroup-io-optional-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let parent = root.join("parent");
         let child = parent.join("scope");
@@ -2031,7 +2028,11 @@ mod tests {
             Ok(())
         );
 
-        std::fs::write(parent.join("cgroup.subtree_control"), "cpu io memory pids\n").unwrap();
+        std::fs::write(
+            parent.join("cgroup.subtree_control"),
+            "cpu io memory pids\n",
+        )
+        .unwrap();
         assert_eq!(
             verify_cgroup_v2_files(
                 &child,
