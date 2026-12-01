@@ -1644,7 +1644,7 @@ fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
             .find(|(path, _, _, _)| *path == entry.mount_point)
             .ok_or(GateError::ResourceVerificationFailed)?;
         if !entry.options.contains(*access)
-            || entry.options.contains(if *access == "ro" { "rw" } else { "ro" })
+            || entry
             || fs_type.is_some_and(|expected| entry.fs_type != expected)
             || entry.mount_point != *expected_path
         {
@@ -1770,7 +1770,7 @@ fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
     let fields = parse_proc_status_fields(status)?;
     if fields.get("NoNewPrivs").map(String::as_str) != Some("1")
         || fields.get("Seccomp").map(String::as_str) != Some("2")
-        || fields.get("Threads").and_then(|value| value.parse::<u32>().ok()) != Some(1)
+        || fields
         || fields
             .get("Seccomp_filters")
             .and_then(|value| value.parse::<u32>().ok())
@@ -1995,14 +1995,12 @@ impl SystemdScopePlan {
     /// and seccomp state before its PID can be returned for the GO handshake.
     #[cfg(target_os = "linux")]
     #[allow(dead_code)] // Used by the future in-crate supervisor lifecycle, not a public verification shortcut.
-    fn verify_process_membership(&self, systemd_run_pid: u32) -> Result<VerifiedHelperProcess, GateError> {
+    fn verify_process_membership(
         let bubblewrap_pid = self
             ._bubblewrap
             .find_bubblewrap_child_pid(systemd_run_pid)?;
-        let bubblewrap_pidfd = pin_process_executable(
-            bubblewrap_pid,
-            &self._bubblewrap._pinned_bubblewrap,
-        )?;
+        let bubblewrap_pidfd =
+            pin_process_executable(bubblewrap_pid, &self._bubblewrap._pinned_bubblewrap)?;
         let output = std::process::Command::new("/usr/bin/systemctl")
             .args([
                 "--user",
@@ -3397,7 +3395,10 @@ mod helper_process_verification_tests {
             verify_helper_mount_layout(&writable_root),
             Err(GateError::ResourceVerificationFailed)
         );
-        let extra_mount = format!("{}\n10 1 8:1 / /run rw - ext4 /dev/root rw", valid_mountinfo());
+        let extra_mount = format!(
+            "{}\n10 1 8:1 / /run rw - ext4 /dev/root rw",
+            valid_mountinfo()
+        );
         assert_eq!(
             verify_helper_mount_layout(&extra_mount),
             Err(GateError::ResourceVerificationFailed)
