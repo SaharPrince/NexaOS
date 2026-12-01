@@ -301,6 +301,11 @@ pub const REQUIRED_CONTROLS: [RequiredControl; 14] = [
     RequiredControl::ProcessTreeSupervision,
 ];
 
+/// Helper-to-supervisor launch gate protocol. READY is emitted only after
+/// Landlock and seccomp report full enforcement. The helper then requires GO.
+pub const SUPERVISOR_READY_TOKEN: &[u8] = b"NEXAOS_LAUNCH_READY_V1\n";
+pub const SUPERVISOR_GO_TOKEN: &[u8] = b"NEXAOS_LAUNCH_GO_V1\n";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateError {
     InvalidApplicationId,
@@ -472,6 +477,156 @@ fn open_directory_beneath(root: &Path, candidate: &Path) -> Result<std::fs::File
     Ok(directory)
 }
 
+
+/// Verify each directory leading to a protected runtime path.
+///
+/// Root-owned sticky ancestors (notably /tmp in tests) are allowed because the
+/// sticky bit prevents an untrusted user from replacing another owner's entry.
+/// The final directory and every other ancestor must be owned by the trusted UID
+/// or root and must not be group/world writable.
+#[cfg(target_os = "linux")]
+fn validate_trusted_directory_chain(
+    path: &Path,
+    trusted_uid: u32,
+) -> Result<(), GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    if !path.is_absolute()
+        || path.components().any(|component| {
+            !matches!(
+                component,
+                std::path::Component::RootDir | std::path::Component::Normal(_)
+            )
+        })
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+
+    let mut current = PathBuf::from("/");
+    for component in path.components() {
+        let std::path::Component::Normal(part) = component else {
+            continue;
+        };
+        current.push(part);
+        let metadata = std::fs::symlink_metadata(&current)
+            .map_err(|_| GateError::InvalidSandboxLayout)?;
+        let is_final = current == path;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+
+        let owner_is_trusted =
+            metadata.uid() == trusted_uid || (!is_final && metadata.uid() == 0);
+        let safe_sticky_parent = !is_final
+            && metadata.uid() == 0
+            && metadata.mode() & 0o1000 != 0;
+        if !owner_is_trusted
+            || (metadata.mode() & 0o022 != 0 && !safe_sticky_parent)
+        {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+    }
+    Ok(())
+}
+
+/// Validate the complete runtime image, not just the executable paths that
+/// happen to be opened now. Any untrusted owner, writable directory/file,
+/// symlink, mount crossing, special file, or excessive tree size is rejected.
+/// The runtime is intentionally a curated, symlink-free tree so its read-only
+/// mount cannot resolve an executable or library outside the reviewed image.
+#[cfg(target_os = "linux")]
+fn validate_trusted_runtime_tree(
+    root: &Path,
+    trusted_uid: u32,
+) -> Result<(), GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    validate_trusted_directory_chain(root, trusted_uid)?;
+    let root_metadata =
+        std::fs::symlink_metadata(root).map_err(|_| GateError::InvalidSandboxLayout)?;
+    if root_metadata.uid() != trusted_uid
+        || !root_metadata.is_dir()
+        || root_metadata.file_type().is_symlink()
+        || root_metadata.mode() & 0o022 != 0
+        || root_metadata.mode() & 0o6000 != 0
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+    let root_device = root_metadata.dev();
+    let mut visited = 0usize;
+
+    fn visit(
+        directory: &Path,
+        root_device: u64,
+        trusted_uid: u32,
+        depth: usize,
+        visited: &mut usize,
+    ) -> Result<(), GateError> {
+        use std::os::unix::fs::MetadataExt;
+
+        if depth > 64 {
+            return Err(GateError::InvalidSandboxLayout);
+        }
+        for entry in std::fs::read_dir(directory)
+            .map_err(|_| GateError::InvalidSandboxLayout)?
+        {
+            let entry = entry.map_err(|_| GateError::InvalidSandboxLayout)?;
+            *visited = visited
+                .checked_add(1)
+                .ok_or(GateError::InvalidSandboxLayout)?;
+            if *visited > 250_000 {
+                return Err(GateError::InvalidSandboxLayout);
+            }
+
+            let path = entry.path();
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|_| GateError::InvalidSandboxLayout)?;
+            if metadata.dev() != root_device
+                || metadata.uid() != trusted_uid
+                || metadata.mode() & 0o022 != 0
+                || metadata.mode() & 0o6000 != 0
+                || metadata.file_type().is_symlink()
+            {
+                return Err(GateError::InvalidSandboxLayout);
+            }
+
+            if metadata.is_dir() {
+                visit(&path, root_device, trusted_uid, depth + 1, visited)?;
+            } else if !metadata.is_file() {
+                // Devices, sockets, FIFOs, and other special files are not
+                // part of the immutable application runtime image.
+                return Err(GateError::InvalidSandboxLayout);
+            }
+        }
+        Ok(())
+    }
+
+    visit(root, root_device, trusted_uid, 0, &mut visited)
+}
+
+/// A host tool must be a trusted executable in a trusted, non-writable path.
+#[cfg(target_os = "linux")]
+fn validate_trusted_executable_path(
+    path: &Path,
+    trusted_uid: u32,
+) -> Result<(), GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let parent = path.parent().ok_or(GateError::InvalidSandboxLayout)?;
+    validate_trusted_directory_chain(parent, trusted_uid)?;
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|_| GateError::InvalidSandboxLayout)?;
+    if metadata.file_type().is_symlink()
+        || !metadata.is_file()
+        || metadata.uid() != trusted_uid
+        || metadata.mode() & 0o111 == 0
+        || metadata.mode() & 0o6022 != 0
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+    Ok(())
+}
+
 #[cfg(not(target_os = "linux"))]
 fn open_directory_beneath(_root: &Path, _candidate: &Path) -> Result<std::fs::File, GateError> {
     Err(GateError::InvalidSandboxLayout)
@@ -607,9 +762,28 @@ pub struct BubblewrapLayout {
 
 #[cfg(unix)]
 impl BubblewrapLayout {
-    /// Build a restrictive baseline profile. All directories must already be
-    /// provisioned by the trusted installer; this method never creates them.
+    /// Build a restrictive baseline profile. Runtime and host Bubblewrap
+    /// content must be owned by root and immutable to unprivileged users.
+    /// This method never creates directories and has no pathname fallback.
+    #[cfg(target_os = "linux")]
     pub fn plan(&self, spec: &LaunchSpec) -> Result<BubblewrapPlan, GateError> {
+        self.plan_with_trusted_uid(spec, 0)
+    }
+
+    /// Unit-test fixtures live in the unprivileged CI workspace, so their
+    /// owner is used only by tests. Production planning always requires UID 0.
+    #[cfg(all(test, target_os = "linux"))]
+    fn plan_for_test(&self, spec: &LaunchSpec) -> Result<BubblewrapPlan, GateError> {
+        let trusted_uid = unsafe { libc::geteuid() };
+        self.plan_with_trusted_uid(spec, trusted_uid)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn plan_with_trusted_uid(
+        &self,
+        spec: &LaunchSpec,
+        trusted_uid: u32,
+    ) -> Result<BubblewrapPlan, GateError> {
         use std::ffi::OsString;
 
         let canonical_file = |path: &Path| {
@@ -617,9 +791,11 @@ impl BubblewrapLayout {
                 .map_err(|_| GateError::InvalidSandboxLayout)
         };
         let bwrap = canonical_file(&self.bubblewrap)?;
+        validate_trusted_executable_path(&bwrap, trusted_uid)?;
         let bwrap_parent = bwrap.parent().ok_or(GateError::InvalidSandboxLayout)?;
         let pinned_bubblewrap = open_file_beneath(bwrap_parent, &bwrap)?;
         let runtime = canonical_file(&self.runtime_root)?;
+        validate_trusted_runtime_tree(&runtime, trusted_uid)?;
         let apps = canonical_file(&self.apps_root)?;
         let state_root = canonical_file(&self.app_state_root)?;
         let pinned_executable = open_file_beneath(&apps, spec.executable_path())?;
@@ -652,7 +828,9 @@ impl BubblewrapLayout {
 
         if !pinned_metadata.is_file()
             || bwrap_metadata.mode() & 0o111 == 0
+            || bwrap_metadata.uid() != trusted_uid
             || bwrap_metadata.mode() & 0o6022 != 0
+            || runtime_metadata.uid() != trusted_uid
             || runtime_metadata.mode() & 0o022 != 0
             || apps_metadata.mode() & 0o022 != 0
             || state_root_metadata.mode() & 0o022 != 0
@@ -669,12 +847,10 @@ impl BubblewrapLayout {
             return Err(GateError::InvalidSandboxLayout);
         }
 
-        if !self.wine_in_sandbox.is_absolute()
-            || self
-                .wine_in_sandbox
-                .components()
-                .any(|part| matches!(part, std::path::Component::ParentDir))
-        {
+        // The helper's exec target is intentionally fixed. A caller cannot
+        // select a different runtime binary while the helper still execs Wine
+        // from its fixed /usr/bin/wine path.
+        if self.wine_in_sandbox != Path::new("/usr/bin/wine") {
             return Err(GateError::InvalidSandboxLayout);
         }
         let wine_host_path = runtime.join(
@@ -734,8 +910,11 @@ impl BubblewrapLayout {
         arg!("/dev");
         arg!("--dev");
         arg!("/dev");
-        arg!("--dir");
-        arg!("/tmp");
+        // Bounded private temporary storage: 256 MiB maximum, sticky 1777.
+        arg!("--perms");
+        arg!("1777");
+        arg!("--size");
+        arg!("268435456");
         arg!("--tmpfs");
         arg!("/tmp");
         arg!("--dir");
@@ -930,15 +1109,31 @@ fn verify_cgroup_v2_files(
     let cpu_matches = u128::from(cpu_quota) * 100
         == u128::from(cpu_period) * u128::from(limits.cpu_quota_percent);
 
-    let io_weight = read_value("io.weight")?
-        .lines()
-        .find_map(|line| {
-            let mut fields = line.split_whitespace();
-            (fields.next() == Some("default"))
-                .then(|| fields.next()?.parse::<u16>().ok())
-                .flatten()
-        })
-        .ok_or(GateError::ResourceVerificationFailed)?;
+    let io_weight = match std::fs::read_to_string(cgroup_dir.join("io.weight")) {
+        Ok(contents) => Some(
+            contents
+                .lines()
+                .find_map(|line| {
+                    let mut fields = line.split_whitespace();
+                    (fields.next() == Some("default"))
+                        .then(|| fields.next()?.parse::<u16>().ok())
+                        .flatten()
+                })
+                .ok_or(GateError::ResourceVerificationFailed)?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let parent = cgroup_dir
+                .parent()
+                .ok_or(GateError::ResourceVerificationFailed)?;
+            let delegated = std::fs::read_to_string(parent.join("cgroup.subtree_control"))
+                .map_err(|_| GateError::ResourceVerificationFailed)?;
+            if delegated.split_whitespace().any(|controller| controller == "io") {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            None
+        }
+        Err(_) => return Err(GateError::ResourceVerificationFailed),
+    };
 
     let process_list = read_value("cgroup.procs")?;
     let process_is_member = process_list
@@ -956,7 +1151,7 @@ fn verify_cgroup_v2_files(
     if memory_max != limits.memory_max_bytes
         || !cpu_matches
         || tasks_max != limits.tasks_max
-        || io_weight != limits.io_weight
+        || io_weight.is_some_and(|weight| weight != limits.io_weight)
         || !process_is_member
         || reported_cgroup != expected_cgroup_path
         || !no_new_privs
@@ -1263,7 +1458,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let layout_root = root.join("layout");
         let (layout, request) = create_symlink_test_layout(&layout_root);
-        let mut plan = layout.plan(&request).unwrap();
+        let mut plan = layout.plan_for_test(&request).unwrap();
 
         // Use a stable, harmless OS utility directly. The parent-child scan
         // is scoped to this test process, so only this test's sleep child can
@@ -1455,7 +1650,7 @@ mod tests {
             wine_in_sandbox: PathBuf::from("/usr/bin/wine"),
         };
         let launch = LaunchSpec::new("demo-app", exe).unwrap();
-        let plan = layout.plan(&launch).unwrap();
+        let plan = layout.plan_for_test(&launch).unwrap();
         let args: Vec<String> = plan
             .args
             .iter()
@@ -1475,6 +1670,10 @@ mod tests {
             "--clearenv",
             "--die-with-parent",
             "--new-session",
+            "--perms",
+            "1777",
+            "--size",
+            "268435456",
         ] {
             assert!(args.iter().any(|arg| arg == required), "missing {required}");
         }
@@ -1490,7 +1689,66 @@ mod tests {
             1,
             "private app state must be bound from its pinned directory descriptor"
         );
+        let tmpfs = args.iter().position(|arg| arg == "--tmpfs").unwrap();
+        assert_eq!(&args[tmpfs - 4..tmpfs], ["--perms", "1777", "--size", "268435456"]);
+        assert_eq!(args[tmpfs + 1], "/tmp");
         assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trusted_runtime_tree_rejects_wrong_owner_nested_writable_content_and_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let root = std::env::temp_dir().join(format!(
+            "nexa-runtime-trust-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let (_layout, _) = create_symlink_test_layout(&root);
+        let runtime = root.join("runtime");
+        let trusted_uid = unsafe { libc::geteuid() };
+
+        assert_eq!(validate_trusted_runtime_tree(&runtime, trusted_uid), Ok(()));
+        assert_eq!(
+            validate_trusted_runtime_tree(&runtime, trusted_uid.wrapping_add(1)),
+            Err(GateError::InvalidSandboxLayout)
+        );
+
+        let nested = runtime.join("usr/lib/nexaos");
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(
+            validate_trusted_runtime_tree(&runtime, trusted_uid),
+            Err(GateError::InvalidSandboxLayout)
+        );
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let outside = root.join("outside-runtime-file");
+        std::fs::write(&outside, b"not part of the runtime").unwrap();
+        symlink(&outside, runtime.join("usr/bin/outside-link")).unwrap();
+        assert_eq!(
+            validate_trusted_runtime_tree(&runtime, trusted_uid),
+            Err(GateError::InvalidSandboxLayout)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bubblewrap_plan_rejects_non_fixed_wine_target() {
+        let root = std::env::temp_dir().join(format!(
+            "nexa-bwrap-wine-target-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let (mut layout, request) = create_symlink_test_layout(&root);
+        layout.wine_in_sandbox = PathBuf::from("/usr/local/bin/wine");
+        assert!(matches!(
+            layout.plan_for_test(&request),
+            Err(GateError::InvalidSandboxLayout)
+        ));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1520,7 +1778,7 @@ mod tests {
         };
         let launch = LaunchSpec::new("demo-app", outside).unwrap();
         assert!(matches!(
-            layout.plan(&launch),
+            layout.plan_for_test(&launch),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -1785,7 +2043,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("nexa-systemd-plan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (layout, request) = create_symlink_test_layout(&root);
-        let bwrap = layout.plan(&request).unwrap();
+        let bwrap = layout.plan_for_test(&request).unwrap();
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
         let plan = SystemdScopePlan::from_bubblewrap(limits, bwrap);
         let runtime_dir = root.join("xdg-runtime");
@@ -2073,7 +2331,7 @@ mod tests {
         let request = LaunchSpec::new("demo-app", root.join("apps/demo.exe")).unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2095,7 +2353,7 @@ mod tests {
         symlink(&outside, &wine).unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2117,7 +2375,7 @@ mod tests {
         symlink(&outside_state, &app_state).unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2135,7 +2393,7 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2153,7 +2411,7 @@ mod tests {
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o4755)).unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2171,7 +2429,7 @@ mod tests {
         std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o2755)).unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2191,7 +2449,7 @@ mod tests {
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o4755)).unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2209,7 +2467,7 @@ mod tests {
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o4755)).unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
@@ -2229,7 +2487,7 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            layout.plan(&request),
+            layout.plan_for_test(&request),
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
