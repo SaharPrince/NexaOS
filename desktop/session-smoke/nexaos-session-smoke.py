@@ -7,6 +7,7 @@ small, non-sensitive result over a dedicated QEMU virtio-serial port.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import time
 import traceback
 
 DIAGNOSTIC_LOG = Path("/tmp/nexaos-session-smoke.log")
+PROBE_FAILURES: dict[str, str] = {}
 
 
 def diagnostic(message: str) -> None:
@@ -44,6 +46,7 @@ REQUIRED_CHECKS = (
     "file_browser_dialog",
     "bubblewrap_binary",
     "bubblewrap_security_options",
+    "bubblewrap_sandbox_mounts",
     "systemd_scope_fd_handoff",
 )
 
@@ -159,9 +162,13 @@ state_dir = sys.argv[2]
 unrelated_fd = int(sys.argv[3])
 namespace_specs = sys.argv[4].split(",")
 
+def fail(code, label):
+    print(f"NEXAOS_BWRAP_FAILURE:{code}:{label}", file=sys.stderr, flush=True)
+    raise SystemExit(code)
+
 with open("/etc/hostname", "rb") as source:
     if source.read() != expected:
-        raise SystemExit(61)
+        fail(61, "pinned_read_mismatch")
 
 try:
     with open("/etc/hostname", "ab") as target:
@@ -169,30 +176,30 @@ try:
 except OSError:
     pass
 else:
-    raise SystemExit(62)
+    fail(62, "read_only_mount_writable")
 
 state_path = os.path.join(state_dir, "state-probe")
 with open(state_path, "wb") as state:
     state.write(b"private-state-writable")
 with open(state_path, "rb") as state:
     if state.read() != b"private-state-writable":
-        raise SystemExit(63)
+        fail(63, "private_state_write_mismatch")
 
 try:
     os.fstat(unrelated_fd)
 except OSError:
     pass
 else:
-    raise SystemExit(64)
+    fail(64, "unrelated_fd_leaked")
 
 for entry in namespace_specs:
     namespace_name, expected_inode = entry.split(":", 1)
     actual_inode = os.stat("/proc/self/ns/" + namespace_name).st_ino
     if actual_inode == int(expected_inode):
-        raise SystemExit(65)
+        fail(65, "namespace_not_isolated")
 
 if set(os.environ) != {"HOME", "PATH", "LANG"}:
-    raise SystemExit(66)
+    fail(66, "environment_not_minimal")
 
 print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
 """
@@ -212,7 +219,12 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
                 state_path,
                 os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
             )
-            unrelated_fd = os.open(unrelated_path, os.O_RDONLY | os.O_CLOEXEC)
+            low_unrelated_fd = os.open(unrelated_path, os.O_RDONLY | os.O_CLOEXEC)
+            # Keep this deliberately far above descriptors Bubblewrap or Python
+            # might reuse while setting up the child. A low-numbered closed FD
+            # can be reopened for an unrelated purpose and create a false failure.
+            unrelated_fd = fcntl.fcntl(low_unrelated_fd, fcntl.F_DUPFD_CLOEXEC, 512)
+            os.close(low_unrelated_fd)
             try:
                 namespace_specs = ",".join(
                     f"{name}:{os.stat('/proc/self/ns/' + name).st_ino}"
@@ -288,16 +300,20 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
             result.returncode != 0
             or result.stdout.strip() != "NEXAOS_BWRAP_FD_NAMESPACE_OK"
         ):
-            diagnostic(
-                "Bubblewrap namespace/FD probe failed with status "
-                + str(result.returncode)
-                + ": "
-                + (result.stderr or "").strip()[:240]
+            marker = next(
+                (line.strip() for line in (result.stderr or "").splitlines()
+                 if line.startswith("NEXAOS_BWRAP_FAILURE:")),
+                None,
             )
+            detail = marker or f"exit_status_{result.returncode}"
+            PROBE_FAILURES["bubblewrap_sandbox_mounts"] = detail
+            diagnostic("Bubblewrap namespace/FD probe failed: " + detail)
             return False
         return True
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        diagnostic("Bubblewrap namespace/FD probe failed: " + type(error).__name__)
+        detail = "exception:" + type(error).__name__
+        PROBE_FAILURES["bubblewrap_sandbox_mounts"] = detail
+        diagnostic("Bubblewrap namespace/FD probe failed: " + detail)
         return False
 
 
@@ -320,9 +336,14 @@ import sys
 fd = int(sys.argv[1])
 unit = sys.argv[2]
 expected = b"NEXAOS_SYSTEMD_SCOPE_FD_HANDOFF_OK"
+
+def fail(code, label):
+    print(f"NEXAOS_SYSTEMD_SCOPE_FAILURE:{code}:{label}", file=sys.stderr, flush=True)
+    raise SystemExit(code)
+
 os.lseek(fd, 0, os.SEEK_SET)
 if os.read(fd, len(expected)) != expected:
-    raise SystemExit(41)
+    fail(41, "descriptor_not_inherited")
 
 cgroup_line = next(
     (line for line in Path("/proc/self/cgroup").read_text().splitlines()
@@ -330,34 +351,34 @@ cgroup_line = next(
     None,
 )
 if cgroup_line is None:
-    raise SystemExit(42)
+    fail(42, "cgroup_v2_membership_missing")
 cgroup_path = cgroup_line[3:]
 if not cgroup_path.endswith(unit) or ".." in Path(cgroup_path).parts:
-    raise SystemExit(43)
+    fail(43, "unexpected_cgroup_path")
 
 cgroup_root = Path("/sys/fs/cgroup").resolve(strict=True)
 cgroup_dir = (cgroup_root / cgroup_path.lstrip("/")).resolve(strict=True)
 if cgroup_dir != cgroup_root and cgroup_root not in cgroup_dir.parents:
-    raise SystemExit(44)
+    fail(44, "cgroup_path_escape")
 
 def read(name):
     return (cgroup_dir / name).read_text().strip()
 
 if read("memory.max") != "536870912":
-    raise SystemExit(45)
+    fail(45, "memory_limit_mismatch")
 cpu = read("cpu.max").split()
 if len(cpu) != 2 or int(cpu[0]) * 100 != int(cpu[1]) * 150:
-    raise SystemExit(46)
+    fail(46, "cpu_quota_mismatch")
 if read("pids.max") != "256":
-    raise SystemExit(47)
+    fail(47, "task_limit_mismatch")
 weights = read("io.weight").splitlines()
 if not any(line.split()[:2] == ["default", "500"] for line in weights):
-    raise SystemExit(48)
+    fail(48, "io_weight_mismatch")
 if str(os.getpid()) not in read("cgroup.procs").split():
-    raise SystemExit(49)
+    fail(49, "child_missing_from_cgroup_procs")
 status = Path("/proc/self/status").read_text().splitlines()
 if not any(line.strip() == "NoNewPrivs:\t1" for line in status):
-    raise SystemExit(50)
+    fail(50, "no_new_privs_missing")
 
 show = subprocess.run(
     ["/usr/bin/systemctl", "--user", "show", unit,
@@ -365,20 +386,22 @@ show = subprocess.run(
      "--property=MemoryAccounting", "--property=CPUAccounting",
      "--property=TasksAccounting", "--property=KillMode",
      "--property=SendSIGKILL", "--property=CollectMode"],
-    check=True, capture_output=True, text=True, timeout=5,
+    check=False, capture_output=True, text=True, timeout=5,
 )
+if show.returncode != 0:
+    fail(53, "systemctl_show_failed")
 properties = dict(
     line.split("=", 1) for line in show.stdout.splitlines() if "=" in line
 )
 if properties.get("ActiveState") != "active" or properties.get("SubState") != "running":
-    raise SystemExit(51)
+    fail(51, "scope_not_active_running")
 if properties.get("KillMode") != "control-group":
-    raise SystemExit(52)
+    fail(52, "kill_mode_mismatch")
 for name in ("MemoryAccounting", "CPUAccounting", "TasksAccounting", "SendSIGKILL"):
     if properties.get(name) != "yes":
-        raise SystemExit(54)
+        fail(54, "resource_accounting_or_send_sigkill_disabled")
 if properties.get("CollectMode") != "inactive-or-failed":
-    raise SystemExit(55)
+    fail(55, "collect_mode_mismatch")
 
 print("NEXAOS_SCOPE_FD_HANDOFF_OK")
 """
@@ -434,11 +457,20 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
                 preexec_fn=set_no_new_privs,
             )
         if result.returncode != 0 or result.stdout.strip() != expected.decode("ascii"):
-            diagnostic("systemd scope FD/cgroup verification failed with status " + str(result.returncode))
+            marker = next(
+                (line.strip() for line in (result.stderr or "").splitlines()
+                 if line.startswith("NEXAOS_SYSTEMD_SCOPE_FAILURE:")),
+                None,
+            )
+            detail = marker or f"exit_status_{result.returncode}"
+            PROBE_FAILURES["systemd_scope_fd_handoff"] = detail
+            diagnostic("systemd scope FD/cgroup verification failed: " + detail)
             return False
         return True
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        diagnostic("systemd scope FD/cgroup verification failed: " + type(error).__name__)
+        detail = "exception:" + type(error).__name__
+        PROBE_FAILURES["systemd_scope_fd_handoff"] = detail
+        diagnostic("systemd scope FD/cgroup verification failed: " + detail)
         return False
 
 
@@ -625,7 +657,8 @@ def main() -> int:
 
             for name in REQUIRED_CHECKS:
                 if not checks[name]:
-                    failures.append(name)
+                    detail = PROBE_FAILURES.get(name)
+                    failures.append(f"{name}:{detail}" if detail else name)
 
         except Exception as error:  # report the failure instead of silently timing out
             diagnostic("GUI check exception: " + traceback.format_exc())
