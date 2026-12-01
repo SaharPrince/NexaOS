@@ -248,7 +248,7 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
             inherited.flush()
             inherited.seek(0)
             fd = inherited.fileno()
-            command[-3] = str(fd)
+            command[-2] = str(fd)
             result = subprocess.run(
                 command,
                 check=False,
