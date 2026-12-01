@@ -471,7 +471,7 @@ pub struct BubblewrapPlan {
 impl BubblewrapPlan {
     /// The exact source descriptors referenced by the fixed Bubblewrap args.
     /// These are the only descriptors that may survive the systemd-run exec.
-    fn pinned_source_fds(&self) -> [std::os::fd::RawFd; 4] {
+    fn pinned_source_fds(&self) -> [std::os::fd::RawFd; 5] {
         use std::os::fd::AsRawFd;
         [
             self._pinned_executable.as_raw_fd(),
@@ -1095,6 +1095,55 @@ mod tests {
     use super::*;
     fn spec() -> LaunchSpec {
         LaunchSpec::new("demo-app", PathBuf::from("/opt/nexa/apps/demo.exe")).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pinned_child_process_probe() {
+        if let Ok(delay) = std::env::var("NEXA_TEST_PINNED_CHILD_SLEEP_MS") {
+            std::thread::sleep(std::time::Duration::from_millis(
+                delay.parse::<u64>().unwrap(),
+            ));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn find_bubblewrap_child_pid_matches_pinned_executable_inode() {
+        use std::process::{Command, Stdio};
+
+        let executable = std::env::current_exe().unwrap();
+        let pinned_bubblewrap = std::fs::File::open(&executable).unwrap();
+        let probe = std::env::current_exe().unwrap();
+        let mut child = Command::new(probe)
+            .args([
+                "--exact",
+                "tests::pinned_child_process_probe",
+                "--nocapture",
+            ])
+            .env("NEXA_TEST_PINNED_CHILD_SLEEP_MS", "2000")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let (layout, request) = create_symlink_test_layout(
+            &std::env::temp_dir().join(format!(
+                "nexa-child-inode-{}",
+                std::process::id()
+            )),
+        );
+        let plan = layout.plan(&request).unwrap();
+
+        // The test fixture's bwrap is not the current test executable, so
+        // exercise the same inode comparison through a narrowly-scoped local
+        // copy of the plan with its pinned bwrap descriptor replaced.
+        let mut plan = plan;
+        plan._pinned_bubblewrap = pinned_bubblewrap;
+        let child_pid = plan.find_bubblewrap_child_pid(std::process::id()).unwrap();
+        assert_eq!(child_pid, child.id());
+        child.kill().unwrap();
+        let _ = child.wait();
     }
 
     #[cfg(target_os = "linux")]
