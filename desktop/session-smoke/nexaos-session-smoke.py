@@ -141,6 +141,166 @@ def bubblewrap_security_options_available() -> bool:
         return False
     return True
 
+def bubblewrap_sandbox_mounts_available() -> bool:
+    """Exercise real namespaces, pinned bind FDs, and unrelated-FD closure."""
+    binary = shutil.which("bwrap")
+    python = shutil.which("python3")
+    if not binary or not python:
+        diagnostic("Bubblewrap integration probe is missing a required executable")
+        return False
+
+    expected = b"NEXAOS_BWRAP_PINNED_READ_ONLY_FIXTURE"
+    child_probe = r"""
+import os
+import sys
+
+expected = sys.argv[1].encode("ascii")
+state_dir = sys.argv[2]
+unrelated_fd = int(sys.argv[3])
+namespace_specs = sys.argv[4].split(",")
+
+with open("/etc/hostname", "rb") as source:
+    if source.read() != expected:
+        raise SystemExit(61)
+
+try:
+    with open("/etc/hostname", "ab") as target:
+        target.write(b"must-not-write")
+except OSError:
+    pass
+else:
+    raise SystemExit(62)
+
+state_path = os.path.join(state_dir, "state-probe")
+with open(state_path, "wb") as state:
+    state.write(b"private-state-writable")
+with open(state_path, "rb") as state:
+    if state.read() != b"private-state-writable":
+        raise SystemExit(63)
+
+try:
+    os.fstat(unrelated_fd)
+except OSError:
+    pass
+else:
+    raise SystemExit(64)
+
+for entry in namespace_specs:
+    namespace_name, expected_inode = entry.split(":", 1)
+    actual_inode = os.stat("/proc/self/ns/" + namespace_name).st_ino
+    if actual_inode == int(expected_inode):
+        raise SystemExit(65)
+
+if set(os.environ) != {"HOME", "PATH", "LANG"}:
+    raise SystemExit(66)
+
+print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
+"""
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="nexa-bwrap-probe-") as temporary:
+            root = Path(temporary)
+            source_path = root / "read-only-source"
+            source_path.write_bytes(expected)
+            state_path = root / "private-state"
+            state_path.mkdir(mode=0o700)
+            unrelated_path = root / "unrelated"
+            unrelated_path.write_bytes(b"must-not-leak")
+
+            source_fd = os.open(source_path, os.O_RDONLY | os.O_CLOEXEC)
+            state_fd = os.open(
+                state_path,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
+            )
+            unrelated_fd = os.open(unrelated_path, os.O_RDONLY | os.O_CLOEXEC)
+            try:
+                namespace_specs = ",".join(
+                    f"{name}:{os.stat('/proc/self/ns/' + name).st_ino}"
+                    for name in ("user", "pid", "ipc", "net", "uts")
+                )
+                command = [
+                    binary,
+                    "--die-with-parent",
+                    "--new-session",
+                    "--unshare-user",
+                    "--unshare-pid",
+                    "--unshare-ipc",
+                    "--unshare-net",
+                    "--unshare-uts",
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--proc",
+                    "/proc",
+                    "--dev",
+                    "/dev",
+                    "--tmpfs",
+                    "/tmp",
+                    "--dir",
+                    "/tmp/nexa-bwrap-probe",
+                    "--dir",
+                    "/tmp/nexa-bwrap-probe/state",
+                    "--ro-bind-fd",
+                    str(source_fd),
+                    "/etc/hostname",
+                    "--bind-fd",
+                    str(state_fd),
+                    "/tmp/nexa-bwrap-probe/state",
+                    "--chdir",
+                    "/tmp/nexa-bwrap-probe",
+                    "--clearenv",
+                    "--setenv",
+                    "HOME",
+                    "/tmp/nexa-bwrap-probe/state",
+                    "--setenv",
+                    "PATH",
+                    "/usr/bin:/bin",
+                    "--setenv",
+                    "LANG",
+                    "C.UTF-8",
+                    "--",
+                    python,
+                    "-c",
+                    child_probe,
+                    expected.decode("ascii"),
+                    "/tmp/nexa-bwrap-probe/state",
+                    str(unrelated_fd),
+                    namespace_specs,
+                ]
+                result = subprocess.run(
+                    command,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    pass_fds=(source_fd, state_fd, unrelated_fd),
+                    env={
+                        "PATH": "/usr/bin:/bin",
+                        "LANG": "C.UTF-8",
+                    },
+                )
+            finally:
+                os.close(source_fd)
+                os.close(state_fd)
+                os.close(unrelated_fd)
+
+        if (
+            result.returncode != 0
+            or result.stdout.strip() != "NEXAOS_BWRAP_FD_NAMESPACE_OK"
+        ):
+            diagnostic(
+                "Bubblewrap namespace/FD probe failed with status "
+                + str(result.returncode)
+                + ": "
+                + (result.stderr or "").strip()[:240]
+            )
+            return False
+        return True
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        diagnostic("Bubblewrap namespace/FD probe failed: " + type(error).__name__)
+        return False
+
+
 def systemd_scope_fd_handoff_available() -> bool:
     """Exercise a real user scope, FD inheritance, and effective cgroup controls."""
     systemd_run = shutil.which("systemd-run")
@@ -309,6 +469,7 @@ def main() -> int:
     checks = {
         "bubblewrap_binary": bubblewrap_available(),
         "bubblewrap_security_options": bubblewrap_security_options_available(),
+        "bubblewrap_sandbox_mounts": False,
         "systemd_scope_fd_handoff": False,
         "x11_display": bool(os.environ.get("DISPLAY")),
         "dbus_session_bus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")),
@@ -346,6 +507,11 @@ def main() -> int:
         send_report(report)
         return 1
 
+    checks["bubblewrap_sandbox_mounts"] = bubblewrap_sandbox_mounts_available()
+    diagnostic(
+        "Bubblewrap namespace/mount/FD smoke test: "
+        + ("passed" if checks["bubblewrap_sandbox_mounts"] else "failed")
+    )
     checks["systemd_scope_fd_handoff"] = systemd_scope_fd_handoff_available()
     diagnostic(
         "systemd scope descriptor/cgroup smoke test: "
