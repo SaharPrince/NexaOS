@@ -154,3 +154,39 @@ The helper policy is deliberately strict:
 Landlock rules are attached to filesystem hierarchies and are inherited by child processes; access is granted when a matching rule on the path allows it, while other policy layers and ordinary filesystem permissions remain in force. The helper must therefore apply the policy after Bubblewrap has constructed the final mount tree, not against host paths before namespace setup.
 
 **Current status:** the dedicated helper applies Landlock ABI V5 and seccomp before its fixed Wine `exec`. CI tests verify that approved writes in app state and private `/tmp` work, an outside write is denied, and a selected blocked syscall returns `EPERM`. The Bubblewrap plan pins the helper and Wine descriptors. The live image packages the helper and libseccomp runtime. The Linux backend still returns `BackendUnavailable`; the product does not yet spawn the scope or launch Wine. The target live-session QEMU test now verifies systemd-run descriptor inheritance and effective cgroup controls using a harmless Python process; that guest test and a full harmless Bubblewrap integration test must pass before the backend can be considered for authorization.
+
+
+## Trusted runtime and helper release gate
+
+Production planning requires a root-owned runtime directory and a curated
+runtime tree of root-owned regular files and directories, all on one
+filesystem, without symlinks, special files, group/world write permissions,
+or setuid/setgid bits. Validation is bounded to 250,000 entries and 64
+directory levels. The host Bubblewrap binary and all its ancestor directories
+are checked for trusted ownership and non-writable permissions. The managed
+application store and selected executable are also required to be owned by
+the trusted installer; per-application writable state remains private to the
+logged-in user.
+
+The complete read-only runtime root is passed to Bubblewrap using a pinned
+directory FD, not a mutable path argument. The descriptor allowlist now holds
+six descriptors: application executable, app state, Landlock helper, Wine,
+runtime root, and Bubblewrap itself.
+
+Wine is fixed to /usr/bin/wine to match the helper's only permitted exec path.
+The sandbox /tmp is capped at 256 MiB and uses mode 1777 with the sticky bit.
+
+After applying Landlock and seccomp, the helper emits
+NEXAOS_LAUNCH_READY_V1 and waits for exactly one NEXAOS_LAUNCH_GO_V1 token
+followed by EOF on its one-shot control pipe. Missing, malformed, partial, or
+extra data fails closed. The production supervisor spawner still needs to
+receive READY, inspect the live helper's namespaces, mount layout, cgroup,
+NoNewPrivs and seccomp state, then send GO and close the pipe. The backend
+remains unavailable; this helper gate does not enable application launching.
+
+IOWeight remains a systemd scheduling preference, not a bandwidth cap.
+Systemd property readback must match the requested value. The effective
+io.weight file is required only when the parent cgroup delegates the io
+controller; when it does not, no kernel cgroup file exists and IOWeight is not
+represented as an effective hard resource limit.
+
