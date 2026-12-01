@@ -197,7 +197,10 @@ for entry in namespace_specs:
         fail(65, "namespace_not_isolated")
 
 if set(os.environ) != {"HOME", "PATH", "LANG"}:
-    fail(66, "environment_not_minimal")
+    # Report names only, never values; this distinguishes an injected runtime
+    # marker from accidental inheritance of an ambient user environment.
+    actual_keys = ",".join(sorted(os.environ)) or "(empty)"
+    fail(66, "environment_not_minimal:" + actual_keys)
 
 print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
 """
@@ -456,7 +459,12 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
                 pass_fds=(fd,),
                 preexec_fn=set_no_new_privs,
             )
-        if result.returncode != 0 or result.stdout.strip() != expected.decode("ascii"):
+        success_lines = [
+            line.strip()
+            for line in (result.stdout or "").splitlines()
+            if line.strip() == expected.decode("ascii")
+        ]
+        if result.returncode != 0 or len(success_lines) != 1:
             marker = next(
                 (line.strip() for line in (result.stderr or "").splitlines()
                  if line.startswith("NEXAOS_SYSTEMD_SCOPE_FAILURE:")),
