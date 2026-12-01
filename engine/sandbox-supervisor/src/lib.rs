@@ -306,6 +306,45 @@ pub const REQUIRED_CONTROLS: [RequiredControl; 14] = [
 pub const SUPERVISOR_READY_TOKEN: &[u8] = b"NEXAOS_LAUNCH_READY_V1\n";
 pub const SUPERVISOR_GO_TOKEN: &[u8] = b"NEXAOS_LAUNCH_GO_V1\n";
 
+/// Release the helper only after it emits the exact READY token and the
+/// caller's live-process verification succeeds. The release pipe is consumed
+/// and dropped on every return path, so a failed verification leaves the
+/// helper with EOF instead of a GO token.
+///
+/// The caller must apply a bounded wait to the ready stream before invoking
+/// this routine; this function handles protocol contents, not process timeouts.
+#[cfg(target_os = "linux")]
+fn release_verified_helper<R, W, F>(
+    ready_stream: &mut R,
+    release_pipe: W,
+    verify: F,
+) -> Result<(), GateError>
+where
+    R: std::io::Read,
+    W: std::io::Write,
+    F: FnOnce() -> Result<(), GateError>,
+{
+    let mut ready = [0u8; SUPERVISOR_READY_TOKEN.len()];
+    ready_stream
+        .read_exact(&mut ready)
+        .map_err(|_| GateError::DescriptorHandoffFailed)?;
+    if ready != SUPERVISOR_READY_TOKEN {
+        return Err(GateError::DescriptorHandoffFailed);
+    }
+
+    verify()?;
+
+    let mut release_pipe = release_pipe;
+    release_pipe
+        .write_all(SUPERVISOR_GO_TOKEN)
+        .and_then(|()| release_pipe.flush())
+        .map_err(|_| GateError::DescriptorHandoffFailed)?;
+    // Drop closes the one-shot pipe. The helper requires EOF immediately
+    // after GO and refuses to exec if any bytes follow the release token.
+    drop(release_pipe);
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateError {
     InvalidApplicationId,
@@ -1480,8 +1519,10 @@ impl SystemdScopePlan {
             .env("DBUS_SESSION_BUS_ADDRESS", bus_address)
             .env("PATH", "/usr/bin:/bin")
             .env("LANG", "C.UTF-8")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            // The pinned helper emits READY on stdout and waits for GO on
+            // stdin. Only the future in-crate supervisor may consume these pipes.
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
         install_descriptor_handoff(&mut command, self._bubblewrap.pinned_source_fds())?;
         Ok(command)
@@ -2685,5 +2726,70 @@ mod tests {
             Err(GateError::InvalidSandboxLayout)
         ));
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod supervisor_helper_protocol_tests {
+    use super::{release_verified_helper, GateError, SUPERVISOR_GO_TOKEN, SUPERVISOR_READY_TOKEN};
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn emits_go_only_after_exact_ready_and_successful_verification_then_closes_pipe() {
+        let (mut ready_reader, mut ready_writer) = UnixStream::pair().unwrap();
+        ready_writer.write_all(SUPERVISOR_READY_TOKEN).unwrap();
+        let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
+
+        let mut verified = false;
+        release_verified_helper(&mut ready_reader, go_writer, || {
+            verified = true;
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(verified);
+        let mut received = Vec::new();
+        go_reader.read_to_end(&mut received).unwrap();
+        assert_eq!(received, SUPERVISOR_GO_TOKEN);
+    }
+
+    #[test]
+    fn malformed_ready_token_never_releases_helper() {
+        let (mut ready_reader, mut ready_writer) = UnixStream::pair().unwrap();
+        ready_writer.write_all(b"NOT_READY").unwrap();
+        let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
+
+        let mut verified = false;
+        assert_eq!(
+            release_verified_helper(&mut ready_reader, go_writer, || {
+                verified = true;
+                Ok(())
+            }),
+            Err(GateError::DescriptorHandoffFailed)
+        );
+
+        assert!(!verified);
+        let mut received = Vec::new();
+        go_reader.read_to_end(&mut received).unwrap();
+        assert!(received.is_empty());
+    }
+
+    #[test]
+    fn verification_failure_closes_pipe_without_sending_go() {
+        let (mut ready_reader, mut ready_writer) = UnixStream::pair().unwrap();
+        ready_writer.write_all(SUPERVISOR_READY_TOKEN).unwrap();
+        let (mut go_reader, go_writer) = UnixStream::pair().unwrap();
+
+        assert_eq!(
+            release_verified_helper(&mut ready_reader, go_writer, || {
+                Err(GateError::ResourceVerificationFailed)
+            }),
+            Err(GateError::ResourceVerificationFailed)
+        );
+
+        let mut received = Vec::new();
+        go_reader.read_to_end(&mut received).unwrap();
+        assert!(received.is_empty());
     }
 }
