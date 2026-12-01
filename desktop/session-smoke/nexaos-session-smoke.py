@@ -485,28 +485,26 @@ print("NEXAOS_SCOPE_FD_HANDOFF_OK")
                 preexec_fn=set_no_new_privs,
             )
         output_streams = (result.stdout or "", result.stderr or "")
-        output_lines = [
-            line.strip()
-            for stream in output_streams
-            for line in stream.splitlines()
-        ]
+        combined_output = "\n".join(output_streams)
         success_marker = expected.decode("ascii")
-        success_lines = [line for line in output_lines if line == success_marker]
-        failure_marker = next(
-            (
-                line for line in output_lines
-                if line.startswith("NEXAOS_SYSTEMD_SCOPE_FAILURE:")
-            ),
-            None,
+        # systemd-run may decorate or prefix forwarded output. Count the fixed
+        # success token across both streams rather than requiring a bare line.
+        # A non-zero status, any child failure token, or duplicate success
+        # tokens still fails closed.
+        success_count = len(re.findall(re.escape(success_marker), combined_output))
+        failure_match = re.search(
+            r"NEXAOS_SYSTEMD_SCOPE_FAILURE:[0-9]+:[A-Za-z0-9_.:-]+",
+            combined_output,
         )
+        failure_marker = failure_match.group(0) if failure_match else None
         if (
             result.returncode != 0
             or failure_marker is not None
-            or len(success_lines) != 1
+            or success_count != 1
         ):
             detail = failure_marker or f"exit_status_{result.returncode}"
             if failure_marker is None:
-                output = safe_probe_output("\n".join(output_streams))
+                output = safe_probe_output(combined_output)
                 if output:
                     detail += ":" + output
             PROBE_FAILURES["systemd_scope_fd_handoff"] = detail
