@@ -3352,7 +3352,6 @@ mod helper_process_verification_tests {
     }
 
     fn valid_status() -> String {
-    fn valid_status() -> String {
         [
             "Name:\thelper",
             "State:\tS (sleeping)",
