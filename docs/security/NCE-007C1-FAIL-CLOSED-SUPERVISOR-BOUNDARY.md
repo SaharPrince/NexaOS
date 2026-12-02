@@ -145,7 +145,7 @@ The helper policy is deliberately strict:
 - Require Landlock ABI V5. This covers the filesystem access rights introduced through device-ioctl mediation; systems that cannot enforce the selected ABI fail closed.
 - Handle every filesystem access right available through ABI V5. The root rule permits read and execute access; app state and private `/tmp` receive only the required file-write, create, remove, rename/reference, and truncate rights. Device-node creation and device-ioctl rights are not granted.
 - Require the returned status to report `RulesetStatus::FullyEnforced` and `no_new_privs == true`. Any unsupported ABI, missing path, rule error, partial enforcement, or unexpected thread state aborts before Wine starts.
-- The dedicated `nexa-landlock-exec` binary checks that it is single-threaded, applies the ruleset, then uses a shell-free `exec` of only `/usr/bin/wine /app/program.exe`. It rejects any other command or path.
+- The dedicated `nexa-landlock-exec` binary checks that it is single-threaded, applies the ruleset, then uses a shell-free `exec` of only `/usr/bin/wine /tmp/nexa-app/program.exe`. It rejects any other command or path.
 - The Bubblewrap planner opens and pins the helper beneath the dedicated runtime root and binds that exact descriptor read-only at `/usr/lib/nexaos/nexa-landlock-exec`; the profile invokes the helper instead of invoking Wine directly.
 - The helper's `--self-test` is run in the disposable Ubuntu CI job. It verifies that app-state and `/tmp` writes succeed and that writing beneath `/var/tmp` is denied. It never launches Wine or executes a Windows application sample.
 
@@ -239,3 +239,11 @@ This is the first live test of the actual Rust supervisor READY/GO orchestration
 not authorization for application launches. The Linux backend remains
 `BackendUnavailable`; the production profile still requires and verifies its
 pinned Wine mount, while this smoke-only profile deliberately omits Wine.
+
+
+The pinned application executable is mounted read-only at
+`/tmp/nexa-app/program.exe`, beneath the private 256 MiB `/tmp` tmpfs.
+Its parent directory is therefore created on a writable private mount, not
+inside the read-only runtime root. The executable itself remains a read-only
+bind mount from its already-open descriptor; other temporary writes continue
+to follow the existing Landlock and tmpfs policy.

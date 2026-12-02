@@ -8,6 +8,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// Fixed in-sandbox location for the pinned application executable.
+pub const SANDBOX_EXECUTABLE_PATH: &str = "/tmp/nexa-app/program.exe";
+
 /// Apply the mandatory Landlock filesystem policy from a dedicated, single-threaded
 /// launcher helper immediately before exec. This must not run in the supervisor.
 #[cfg(target_os = "linux")]
@@ -1108,7 +1111,7 @@ impl BubblewrapLayout {
             return Err(GateError::InvalidSandboxLayout);
         }
 
-        let sandbox_exe = Path::new("/app/program.exe");
+        let sandbox_exe = Path::new(SANDBOX_EXECUTABLE_PATH);
         let mut args: Vec<OsString> = Vec::new();
         macro_rules! arg {
             ($value:expr) => {
@@ -1159,7 +1162,7 @@ impl BubblewrapLayout {
         arg!("--tmpfs");
         arg!("/tmp");
         arg!("--dir");
-        arg!("/app");
+        arg!("/tmp/nexa-app");
         arg!("--ro-bind-fd");
         args.push(std::ffi::OsString::from(
             std::os::fd::AsRawFd::as_raw_fd(&pinned_executable).to_string(),
@@ -1622,7 +1625,7 @@ fn verify_helper_mount_layout_with_profile(
     // sensitive procfs subtrees read-only when the kernel exposes them writable.
     const EXPECTED: [(&str, &str, Option<&str>, bool); 21] = [
         ("/", "ro", None, true),
-        ("/app/program.exe", "ro", None, true),
+        (SANDBOX_EXECUTABLE_PATH, "ro", None, true),
         ("/usr/lib/nexaos/nexa-landlock-exec", "ro", None, true),
         ("/usr/bin/wine", "ro", None, true),
         ("/home", "rw", Some("tmpfs"), true),
@@ -2423,10 +2426,10 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
     arg!("--tmpfs");
     arg!("/tmp");
     arg!("--dir");
-    arg!("/app");
+    arg!("/tmp/nexa-app");
     arg!("--ro-bind-fd");
     arg!(pinned_executable.as_raw_fd().to_string());
-    arg!("/app/program.exe");
+    arg!(SANDBOX_EXECUTABLE_PATH);
     arg!("--tmpfs");
     arg!("/home");
     arg!("--dir");
@@ -2804,13 +2807,22 @@ mod tests {
             1,
             "private app state must be bound from its pinned directory descriptor"
         );
+        let private_tmp = args
+            .windows(2)
+            .position(|pair| pair == ["--tmpfs", "/tmp"])
+            .expect("private /tmp tmpfs must exist");
+        let app_directory = args
+            .windows(2)
+            .position(|pair| pair == ["--dir", "/tmp/nexa-app"])
+            .expect("application directory must be created under private /tmp");
+        assert!(app_directory > private_tmp);
         let tmpfs = args.iter().position(|arg| arg == "--tmpfs").unwrap();
         assert_eq!(
             &args[tmpfs - 4..tmpfs],
             ["--perms", "1777", "--size", "268435456"]
         );
         assert_eq!(args[tmpfs + 1], "/tmp");
-        assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
+        assert_eq!(args.last().map(String::as_str), Some(SANDBOX_EXECUTABLE_PATH));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3303,7 +3315,7 @@ mod tests {
         assert!(args.contains(&"--property=CollectMode=inactive-or-failed".to_string()));
         assert!(args.contains(&"--".to_string()));
         assert!(args.iter().all(|arg| arg != "sh" && arg != "-c"));
-        assert_eq!(args.last().map(String::as_str), Some("/app/program.exe"));
+        assert_eq!(args.last().map(String::as_str), Some(SANDBOX_EXECUTABLE_PATH));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3859,7 +3871,7 @@ mod helper_process_verification_tests {
     fn valid_mountinfo() -> String {
         [
             "1 0 8:1 / / ro - ext4 /dev/root ro",
-            "2 1 8:1 /program.exe /app/program.exe ro - ext4 /dev/root ro",
+            "2 1 8:1 /program.exe /tmp/nexa-app/program.exe ro - ext4 /dev/root ro",
             "3 1 8:1 /helper /usr/lib/nexaos/nexa-landlock-exec ro - ext4 /dev/root ro",
             "4 1 8:1 /wine /usr/bin/wine ro - ext4 /dev/root ro",
             "16 1 0:44 / /home rw - tmpfs tmpfs rw",
@@ -3917,7 +3929,7 @@ mod helper_process_verification_tests {
             Err(GateError::ResourceVerificationFailed)
         );
         let missing_app = valid_mountinfo().replace(
-            "2 1 8:1 /program.exe /app/program.exe ro - ext4 /dev/root ro\n",
+            "2 1 8:1 /program.exe /tmp/nexa-app/program.exe ro - ext4 /dev/root ro\n",
             "",
         );
         assert_eq!(

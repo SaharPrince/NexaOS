@@ -68,9 +68,9 @@ fn main() -> ExitCode {
     // mount are fixed by Bubblewrap's reviewed profile.
     if args.len() != 2
         || args[0] != OsStr::new("/usr/bin/wine")
-        || args[1] != OsStr::new("/app/program.exe")
+        || args[1] != OsStr::new(nexa_sandbox_supervisor::SANDBOX_EXECUTABLE_PATH)
     {
-        eprintln!("usage: nexa-landlock-exec /usr/bin/wine /app/program.exe");
+        eprintln!("usage: nexa-landlock-exec /usr/bin/wine <fixed sandbox executable>");
         return ExitCode::FAILURE;
     }
 
@@ -101,7 +101,7 @@ fn main() -> ExitCode {
     // exec() replaces this single-threaded helper. No intermediate shell or
     // extra process is created, and Wine inherits the Landlock restrictions.
     let error = std::process::Command::new("/usr/bin/wine")
-        .arg("/app/program.exe")
+        .arg(nexa_sandbox_supervisor::SANDBOX_EXECUTABLE_PATH)
         .exec();
     eprintln!("NexaOS could not exec the fixed Wine runtime: {error}");
     ExitCode::FAILURE
