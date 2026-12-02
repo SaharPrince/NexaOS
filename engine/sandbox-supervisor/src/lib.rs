@@ -908,6 +908,7 @@ impl BubblewrapPlan {
 
     /// Find the direct child created by systemd-run by matching its live
     /// executable inode against the pinned Bubblewrap descriptor.
+    #[allow(dead_code)] // Used by the feature-gated harmless QEMU supervisor smoke test.
     fn find_bubblewrap_child_pid(&self, parent_pid: u32) -> Result<u32, GateError> {
         use std::os::unix::fs::MetadataExt;
         use std::time::{Duration, Instant};
@@ -1459,6 +1460,7 @@ fn resolve_cgroup_v2_directory(cgroup_path: &str) -> Result<PathBuf, GateError> 
 }
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)] // Used by the feature-gated harmless QEMU supervisor smoke test.
 fn find_pinned_process_in_cgroup(
     cgroup_path: &str,
     pinned_executable: &std::fs::File,
@@ -2261,10 +2263,6 @@ impl SystemdScopePlan {
             .clone())
     }
 
-    /// Verify the Bubblewrap monitor and pinned Landlock helper in the exact
-    /// systemd scope. Both process identities are PIDFD-pinned before READY/GO.
-    #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // Called only by the feature-gated harmless QEMU smoke runner.
     #[cfg(target_os = "linux")]
     fn report_verification_failure<T>(
         step: &str,
@@ -2276,6 +2274,10 @@ impl SystemdScopePlan {
         })
     }
 
+    /// Verify the Bubblewrap monitor and pinned Landlock helper in the exact
+    /// systemd scope. Both process identities are PIDFD-pinned before READY/GO.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Called only by the feature-gated harmless QEMU smoke runner.
     fn verify_process_membership(
         &self,
         systemd_run_pid: u32,
