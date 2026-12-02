@@ -2822,7 +2822,10 @@ mod tests {
             ["--perms", "1777", "--size", "268435456"]
         );
         assert_eq!(args[tmpfs + 1], "/tmp");
-        assert_eq!(args.last().map(String::as_str), Some(SANDBOX_EXECUTABLE_PATH));
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some(SANDBOX_EXECUTABLE_PATH)
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3315,7 +3318,10 @@ mod tests {
         assert!(args.contains(&"--property=CollectMode=inactive-or-failed".to_string()));
         assert!(args.contains(&"--".to_string()));
         assert!(args.iter().all(|arg| arg != "sh" && arg != "-c"));
-        assert_eq!(args.last().map(String::as_str), Some(SANDBOX_EXECUTABLE_PATH));
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some(SANDBOX_EXECUTABLE_PATH)
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
