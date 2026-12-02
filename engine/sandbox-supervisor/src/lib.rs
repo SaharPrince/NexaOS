@@ -3438,7 +3438,7 @@ mod helper_process_verification_tests {
             Err(GateError::ResourceVerificationFailed)
         );
         let optional_proc_mounts = format!(
-            "{}\n16 1 0:41 /sys /proc/sys ro - proc proc rw\n17 1 0:41 /irq /proc/irq ro - proc proc rw\n18 8 0:5 /console /dev/console rw - devtmpfs devtmpfs rw",
+            "{}\n17 1 0:41 /sys /proc/sys ro - proc proc rw\n18 1 0:41 /irq /proc/irq ro - proc proc rw\n19 8 0:5 /console /dev/console rw - devtmpfs devtmpfs rw",
             valid_mountinfo()
         );
         assert_eq!(verify_helper_mount_layout(&optional_proc_mounts), Ok(()));
