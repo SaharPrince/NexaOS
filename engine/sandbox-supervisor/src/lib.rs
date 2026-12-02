@@ -2265,87 +2265,72 @@ impl SystemdScopePlan {
     /// systemd scope. Both process identities are PIDFD-pinned before READY/GO.
     #[cfg(target_os = "linux")]
     #[allow(dead_code)] // Called only by the feature-gated harmless QEMU smoke runner.
+    #[cfg(target_os = "linux")]
+    fn report_verification_failure<T>(
+        step: &str,
+        result: Result<T, GateError>,
+    ) -> Result<T, GateError> {
+        result.map_err(|error| {
+            eprintln!("supervisor process verification step={step} error={error:?}");
+            error
+        })
+    }
+
     fn verify_process_membership(
         &self,
         systemd_run_pid: u32,
         require_wine_mount: bool,
     ) -> Result<VerifiedHelperProcess, GateError> {
-        let bubblewrap_pid = self
-            ._bubblewrap
-            .find_bubblewrap_child_pid(systemd_run_pid)
-            .map_err(|error| {
-                eprintln!(
-                    "supervisor process verification step=find_bubblewrap_child_pid error={error:?}"
-                );
-                error
-            })?;
-        let bubblewrap_pidfd = pin_process_executable(
-            bubblewrap_pid,
-            &self._bubblewrap._pinned_bubblewrap,
-        )
-        .map_err(|error| {
-            eprintln!(
-                "supervisor process verification step=pin_bubblewrap_executable error={error:?}"
-            );
-            error
-        })?;
-        let cgroup_path = self.read_verified_control_group().map_err(|error| {
-            eprintln!(
-                "supervisor process verification step=read_verified_control_group error={error:?}"
-            );
-            error
-        })?;
-        verify_cgroup_v2_effective_controls(&cgroup_path, bubblewrap_pid, self.limits)
-            .map_err(|error| {
-                eprintln!(
-                    "supervisor process verification step=verify_bubblewrap_cgroup_controls error={error:?}"
-                );
-                error
-            })?;
-        let helper_pid = find_pinned_process_in_cgroup(
-            &cgroup_path,
-            &self._bubblewrap._pinned_landlock_helper,
-        )
-        .map_err(|error| {
-            eprintln!(
-                "supervisor process verification step=find_pinned_helper_in_cgroup error={error:?}"
-            );
-            error
-        })?;
+        let bubblewrap_pid = Self::report_verification_failure(
+            "find_bubblewrap_child_pid",
+            self._bubblewrap
+                .find_bubblewrap_child_pid(systemd_run_pid),
+        )?;
+        let bubblewrap_pidfd = Self::report_verification_failure(
+            "pin_bubblewrap_executable",
+            pin_process_executable(bubblewrap_pid, &self._bubblewrap._pinned_bubblewrap),
+        )?;
+        let cgroup_path = Self::report_verification_failure(
+            "read_verified_control_group",
+            self.read_verified_control_group(),
+        )?;
+        Self::report_verification_failure(
+            "verify_bubblewrap_cgroup_controls",
+            verify_cgroup_v2_effective_controls(&cgroup_path, bubblewrap_pid, self.limits),
+        )?;
+        let helper_pid = Self::report_verification_failure(
+            "find_pinned_helper_in_cgroup",
+            find_pinned_process_in_cgroup(
+                &cgroup_path,
+                &self._bubblewrap._pinned_landlock_helper,
+            ),
+        )?;
         if helper_pid == bubblewrap_pid {
-            eprintln!("supervisor process verification step=distinct_helper_identity error=ResourceVerificationFailed");
+            eprintln!(
+                "supervisor process verification step=distinct_helper_identity error=ResourceVerificationFailed"
+            );
             return Err(GateError::ResourceVerificationFailed);
         }
-        verify_process_descends_from(helper_pid, bubblewrap_pid).map_err(|error| {
-            eprintln!(
-                "supervisor process verification step=verify_helper_ancestry error={error:?}"
-            );
-            error
-        })?;
-        verify_cgroup_v2_effective_controls(&cgroup_path, helper_pid, self.limits)
-            .map_err(|error| {
-                eprintln!(
-                    "supervisor process verification step=verify_helper_cgroup_controls error={error:?}"
-                );
-                error
-            })?;
-        let helper_pidfd = verify_helper_process_security(
-            helper_pid,
-            &self._bubblewrap._pinned_landlock_helper,
-            require_wine_mount,
-        )
-        .map_err(|error| {
-            eprintln!(
-                "supervisor process verification step=verify_helper_security_and_mounts error={error:?}"
-            );
-            error
-        })?;
-        ensure_pidfd_alive(&bubblewrap_pidfd).map_err(|error| {
-            eprintln!(
-                "supervisor process verification step=confirm_bubblewrap_pidfd_alive error={error:?}"
-            );
-            error
-        })?;
+        Self::report_verification_failure(
+            "verify_helper_ancestry",
+            verify_process_descends_from(helper_pid, bubblewrap_pid),
+        )?;
+        Self::report_verification_failure(
+            "verify_helper_cgroup_controls",
+            verify_cgroup_v2_effective_controls(&cgroup_path, helper_pid, self.limits),
+        )?;
+        let helper_pidfd = Self::report_verification_failure(
+            "verify_helper_security_and_mounts",
+            verify_helper_process_security(
+                helper_pid,
+                &self._bubblewrap._pinned_landlock_helper,
+                require_wine_mount,
+            ),
+        )?;
+        Self::report_verification_failure(
+            "confirm_bubblewrap_pidfd_alive",
+            ensure_pidfd_alive(&bubblewrap_pidfd),
+        )?;
         Ok(VerifiedHelperProcess {
             pid: helper_pid,
             bubblewrap_pid,
