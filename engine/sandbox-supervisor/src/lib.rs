@@ -1288,6 +1288,70 @@ fn parse_systemd_scope_properties(
 }
 
 #[cfg(unix)]
+fn parse_systemd_usec_timespan(value: &str) -> Option<u64> {
+    // systemctl show formats time-typed *USec properties as timespans
+    // (for example, 1s or 190ms), not as raw integers. The policy caps
+    // CPUQuota at 1000%, so its value is always below one minute.
+    let mut total_usec = 0u64;
+    let mut previous_unit_usec = u64::MAX;
+    let mut found_component = false;
+
+    for component in value.split_whitespace() {
+        let (number, unit_usec) = if let Some(number) = component.strip_suffix("ms") {
+            (number, 1_000u64)
+        } else if let Some(number) = component.strip_suffix("us") {
+            (number, 1u64)
+        } else if let Some(number) = component.strip_suffix('s') {
+            (number, 1_000_000u64)
+        } else {
+            return None;
+        };
+
+        // format_timespan emits units from largest to smallest. Reject
+        // repeated or reordered units rather than accepting ambiguous input.
+        if number.is_empty() || unit_usec >= previous_unit_usec {
+            return None;
+        }
+
+        let mut number_parts = number.split('.');
+        let whole = number_parts.next()?.parse::<u64>().ok()?;
+        let fraction = number_parts.next();
+        if number_parts.next().is_some() {
+            return None;
+        }
+
+        let fractional_usec = match fraction {
+            Some(digits)
+                if !digits.is_empty()
+                    && digits.len() <= 6
+                    && digits.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                let denominator = 10u64.checked_pow(digits.len() as u32)?;
+                let numerator = digits.parse::<u64>().ok()?.checked_mul(unit_usec)?;
+                if numerator % denominator != 0 {
+                    return None;
+                }
+                numerator / denominator
+            }
+            Some(_) => return None,
+            None => 0,
+        };
+
+        let component_usec = whole
+            .checked_mul(unit_usec)?
+            .checked_add(fractional_usec)?;
+        if component_usec == 0 {
+            return None;
+        }
+        total_usec = total_usec.checked_add(component_usec)?;
+        previous_unit_usec = unit_usec;
+        found_component = true;
+    }
+
+    (found_component && total_usec > 0).then_some(total_usec)
+}
+
+#[cfg(unix)]
 fn verify_systemd_scope_properties(
     output: &str,
     limits: SystemdResourceLimits,
@@ -1299,7 +1363,6 @@ fn verify_systemd_scope_properties(
         ("ActiveState", "active".to_string()),
         ("SubState", "running".to_string()),
         ("MemoryMax", limits.memory_max_bytes.to_string()),
-        ("CPUQuotaPerSecUSec", expected_cpu_quota.to_string()),
         ("TasksMax", limits.tasks_max.to_string()),
         ("IOWeight", limits.io_weight.to_string()),
         ("MemoryAccounting", "yes".to_string()),
@@ -1324,6 +1387,17 @@ fn verify_systemd_scope_properties(
             }
         }
     }
+
+    let actual_cpu_value = properties.get("CPUQuotaPerSecUSec");
+    let actual_cpu_usec = actual_cpu_value.and_then(|value| parse_systemd_usec_timespan(value));
+    if actual_cpu_usec != Some(expected_cpu_quota) {
+        eprintln!(
+            "systemd property read-back mismatch property=CPUQuotaPerSecUSec expected_usec={expected_cpu_quota} actual={} parsed_usec={actual_cpu_usec:?}",
+            actual_cpu_value.map(String::as_str).unwrap_or("<missing>")
+        );
+        return Err(GateError::ResourceVerificationFailed);
+    }
+
     let cgroup = properties.get("ControlGroup").ok_or_else(|| {
         eprintln!("systemd property read-back missing_property=ControlGroup");
         GateError::ResourceVerificationFailed
@@ -3036,6 +3110,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn systemd_cpu_quota_timespan_parser_accepts_only_exact_bounded_values() {
+        assert_eq!(parse_systemd_usec_timespan("1s"), Some(1_000_000));
+        assert_eq!(parse_systemd_usec_timespan("190ms"), Some(190_000));
+        assert_eq!(parse_systemd_usec_timespan("1.500s"), Some(1_500_000));
+        assert_eq!(parse_systemd_usec_timespan("1s 500ms"), Some(1_500_000));
+        assert_eq!(parse_systemd_usec_timespan("10s"), Some(10_000_000));
+
+        assert_eq!(parse_systemd_usec_timespan("infinity"), None);
+        assert_eq!(parse_systemd_usec_timespan("1000000"), None);
+        assert_eq!(parse_systemd_usec_timespan("1.0000001s"), None);
+        assert_eq!(parse_systemd_usec_timespan("1s 1s"), None);
+        assert_eq!(parse_systemd_usec_timespan("1ms 1s"), None);
+        assert_eq!(parse_systemd_usec_timespan("0s"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn systemd_scope_readback_requires_exact_active_resource_controls() {
         let limits = SystemdResourceLimits::new(512 * 1024 * 1024, 150, 256, 500).unwrap();
         let output = concat!(
@@ -3043,7 +3134,7 @@ mod tests {
             "SubState=running\n",
             "ControlGroup=/user.slice/user-1000.slice/app.slice/nexa-app-demo-app.scope\n",
             "MemoryMax=536870912\n",
-            "CPUQuotaPerSecUSec=1500000\n",
+            "CPUQuotaPerSecUSec=1.500s\n",
             "TasksMax=256\n",
             "IOWeight=500\n",
             "KillMode=control-group\n",
@@ -3069,7 +3160,7 @@ mod tests {
         let duplicate = concat!(
             "ActiveState=active\nActiveState=active\n",
             "SubState=running\nControlGroup=/user.slice/nexa-app-demo-app.scope\n",
-            "MemoryMax=536870912\nCPUQuotaPerSecUSec=1500000\n",
+            "MemoryMax=536870912\nCPUQuotaPerSecUSec=1.500s\n",
             "TasksMax=256\nIOWeight=500\nKillMode=control-group\n",
             "MemoryAccounting=yes\nCPUAccounting=yes\nTasksAccounting=yes\n",
             "SendSIGKILL=yes\nCollectMode=inactive-or-failed\n",
@@ -3082,7 +3173,7 @@ mod tests {
         let weak = concat!(
             "ActiveState=active\nSubState=running\n",
             "ControlGroup=/user.slice/nexa.scope\n",
-            "MemoryMax=1073741824\nCPUQuotaPerSecUSec=1500000\n",
+            "MemoryMax=1073741824\nCPUQuotaPerSecUSec=1.500s\n",
             "TasksMax=256\nIOWeight=500\nKillMode=process\n",
             "MemoryAccounting=yes\nCPUAccounting=yes\nTasksAccounting=yes\n",
             "SendSIGKILL=yes\nCollectMode=inactive-or-failed\n",
@@ -3095,7 +3186,7 @@ mod tests {
         let wrong_unit = concat!(
             "ActiveState=active\nSubState=running\n",
             "ControlGroup=/user.slice/nexa-app-another-app.scope\n",
-            "MemoryMax=536870912\nCPUQuotaPerSecUSec=1500000\n",
+            "MemoryMax=536870912\nCPUQuotaPerSecUSec=1.500s\n",
             "TasksMax=256\nIOWeight=500\nKillMode=control-group\n",
         );
         assert_eq!(
