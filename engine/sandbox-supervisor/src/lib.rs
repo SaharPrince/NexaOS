@@ -1677,7 +1677,7 @@ fn verify_helper_mount_layout_with_profile(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
     verify_helper_mount_layout_with_profile(mountinfo, true)
 }
@@ -1820,11 +1820,7 @@ impl VerifiedHelperProcess {
         if current_cgroup != self.cgroup_path {
             return Err(GateError::ResourceVerificationFailed);
         }
-        verify_cgroup_v2_effective_controls(
-            &self.cgroup_path,
-            self.bubblewrap_pid,
-            scope.limits,
-        )?;
+        verify_cgroup_v2_effective_controls(&self.cgroup_path, self.bubblewrap_pid, scope.limits)?;
         verify_cgroup_v2_effective_controls(&self.cgroup_path, self.pid, scope.limits)?;
 
         // Re-read the helper's enforced state and mount namespace immediately
@@ -2063,10 +2059,7 @@ fn wait_child_bounded(
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
-fn wait_for_cgroup_empty(
-    cgroup_path: &str,
-    timeout: std::time::Duration,
-) -> Result<(), GateError> {
+fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Result<(), GateError> {
     use std::time::{Duration, Instant};
 
     let relative = Path::new(cgroup_path)
@@ -2371,8 +2364,7 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
     let pinned_wine = open_smoke_executable(Path::new("/usr/bin/true"))?;
     let pinned_helper = open_smoke_executable(Path::new("/usr/lib/nexaos/nexa-landlock-exec"))?;
     let pinned_state = open_directory_beneath(Path::new("/tmp"), &app_state)?;
-    let pinned_runtime = std::fs::File::open("/")
-        .map_err(|_| GateError::InvalidSandboxLayout)?;
+    let pinned_runtime = std::fs::File::open("/").map_err(|_| GateError::InvalidSandboxLayout)?;
 
     let mut args = Vec::<std::ffi::OsString>::new();
     macro_rules! arg {

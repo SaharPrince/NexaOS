@@ -117,7 +117,6 @@ fn main() -> ExitCode {
 struct PolicyProbePaths {
     state_file: std::path::PathBuf,
     tmp_file: std::path::PathBuf,
-    denied_dir: std::path::PathBuf,
     denied_file: std::path::PathBuf,
 }
 
@@ -151,7 +150,6 @@ fn prepare_policy_probe() -> Result<PolicyProbePaths, String> {
     Ok(PolicyProbePaths {
         state_file,
         tmp_file,
-        denied_dir,
         denied_file,
     })
 }
@@ -212,7 +210,8 @@ fn verify_policy_probe(paths: &PolicyProbePaths) -> Result<(), String> {
         }
     }
 
-    fs::remove_file(&paths.state_file).map_err(|error| format!("remove app-state probe: {error}"))?;
+    fs::remove_file(&paths.state_file)
+        .map_err(|error| format!("remove app-state probe: {error}"))?;
     fs::remove_file(&paths.tmp_file).map_err(|error| format!("remove /tmp probe: {error}"))?;
     Ok(())
 }
