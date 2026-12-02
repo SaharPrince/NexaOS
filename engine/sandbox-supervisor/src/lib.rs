@@ -1276,7 +1276,10 @@ fn parse_systemd_scope_properties(
             eprintln!("systemd property read-back rejected empty_value property={key}");
             return Err(GateError::ResourceVerificationFailed);
         }
-        if properties.insert(key.to_string(), value.to_string()).is_some() {
+        if properties
+            .insert(key.to_string(), value.to_string())
+            .is_some()
+        {
             eprintln!("systemd property read-back rejected duplicate_property={key}");
             return Err(GateError::ResourceVerificationFailed);
         }
@@ -2281,12 +2284,11 @@ impl SystemdScopePlan {
             "--property=CollectMode",
             &self.unit_name,
         ]);
-        let output =
-            run_command_bounded(&mut command, std::time::Duration::from_secs(5), true)
-                .map_err(|error| {
-                    eprintln!("systemd property read-back command failed error={error:?}");
-                    error
-                })?;
+        let output = run_command_bounded(&mut command, std::time::Duration::from_secs(5), true)
+            .map_err(|error| {
+                eprintln!("systemd property read-back command failed error={error:?}");
+                error
+            })?;
         if !output.status.success() {
             let stderr: String = String::from_utf8_lossy(&output.stderr)
                 .chars()
