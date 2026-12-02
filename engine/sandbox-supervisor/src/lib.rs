@@ -2283,8 +2283,7 @@ impl SystemdScopePlan {
     ) -> Result<VerifiedHelperProcess, GateError> {
         let bubblewrap_pid = Self::report_verification_failure(
             "find_bubblewrap_child_pid",
-            self._bubblewrap
-                .find_bubblewrap_child_pid(systemd_run_pid),
+            self._bubblewrap.find_bubblewrap_child_pid(systemd_run_pid),
         )?;
         let bubblewrap_pidfd = Self::report_verification_failure(
             "pin_bubblewrap_executable",
@@ -2300,10 +2299,7 @@ impl SystemdScopePlan {
         )?;
         let helper_pid = Self::report_verification_failure(
             "find_pinned_helper_in_cgroup",
-            find_pinned_process_in_cgroup(
-                &cgroup_path,
-                &self._bubblewrap._pinned_landlock_helper,
-            ),
+            find_pinned_process_in_cgroup(&cgroup_path, &self._bubblewrap._pinned_landlock_helper),
         )?;
         if helper_pid == bubblewrap_pid {
             eprintln!(
