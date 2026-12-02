@@ -1701,14 +1701,14 @@ fn ensure_pidfd_alive(pidfd: &std::os::fd::OwnedFd) -> Result<(), GateError> {
 }
 
 #[cfg(target_os = "linux")]
-fn pin_process_executable(
+fn verify_pidfd_executable(
     pid: u32,
+    pidfd: &std::os::fd::OwnedFd,
     pinned_executable: &std::fs::File,
-) -> Result<std::os::fd::OwnedFd, GateError> {
+) -> Result<(), GateError> {
     use std::os::unix::fs::MetadataExt;
 
-    let pidfd = open_process_pidfd(pid)?;
-    ensure_pidfd_alive(&pidfd)?;
+    ensure_pidfd_alive(pidfd)?;
     let actual_executable = std::fs::File::open(format!("/proc/{pid}/exe"))
         .map_err(|_| GateError::ResourceVerificationFailed)?;
     let actual = actual_executable
@@ -1720,7 +1720,17 @@ fn pin_process_executable(
     if actual.dev() != expected.dev() || actual.ino() != expected.ino() {
         return Err(GateError::ResourceVerificationFailed);
     }
-    ensure_pidfd_alive(&pidfd)?;
+    ensure_pidfd_alive(pidfd)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn pin_process_executable(
+    pid: u32,
+    pinned_executable: &std::fs::File,
+) -> Result<std::os::fd::OwnedFd, GateError> {
+    let pidfd = open_process_pidfd(pid)?;
+    verify_pidfd_executable(pid, &pidfd, pinned_executable)?;
     Ok(pidfd)
 }
 
@@ -1755,9 +1765,11 @@ fn verify_process_descends_from(pid: u32, ancestor_pid: u32) -> Result<(), GateE
 
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
-#[allow(dead_code)] // Held across the future READY/GO exchange to prevent PID reuse.
+#[allow(dead_code)] // Held across READY/GO to prevent PID reuse and detect exec substitution.
 struct VerifiedHelperProcess {
     pid: u32,
+    bubblewrap_pid: u32,
+    cgroup_path: String,
     helper_pidfd: std::os::fd::OwnedFd,
     bubblewrap_pidfd: std::os::fd::OwnedFd,
 }
@@ -1772,6 +1784,43 @@ impl VerifiedHelperProcess {
     fn ensure_alive(&self) -> Result<(), GateError> {
         ensure_pidfd_alive(&self.helper_pidfd)?;
         ensure_pidfd_alive(&self.bubblewrap_pidfd)
+    }
+
+    /// Recheck both pinned executable inodes and the live scope immediately
+    /// before GO. PIDFDs prevent PID reuse, but do not prevent execve replacing
+    /// the executable image of the same process.
+    fn ensure_matches(&self, scope: &SystemdScopePlan) -> Result<(), GateError> {
+        self.ensure_alive()?;
+        verify_pidfd_executable(
+            self.pid,
+            &self.helper_pidfd,
+            &scope._bubblewrap._pinned_landlock_helper,
+        )?;
+        verify_pidfd_executable(
+            self.bubblewrap_pid,
+            &self.bubblewrap_pidfd,
+            &scope._bubblewrap._pinned_bubblewrap,
+        )?;
+        verify_process_descends_from(self.pid, self.bubblewrap_pid)?;
+
+        let current_cgroup = scope.read_verified_control_group()?;
+        if current_cgroup != self.cgroup_path {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        verify_cgroup_v2_effective_controls(
+            &self.cgroup_path,
+            self.bubblewrap_pid,
+            scope.limits,
+        )?;
+        verify_cgroup_v2_effective_controls(&self.cgroup_path, self.pid, scope.limits)?;
+
+        // Re-read the helper's enforced state and mount namespace immediately
+        // before release; this also catches an exec or namespace change after
+        // the first membership verification.
+        let rechecked_pidfd =
+            verify_helper_process_security(self.pid, &scope._bubblewrap._pinned_landlock_helper)?;
+        drop(rechecked_pidfd);
+        self.ensure_alive()
     }
 }
 
@@ -1922,6 +1971,188 @@ fn install_descriptor_handoff(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn run_command_bounded(
+    command: &mut std::process::Command,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, GateError> {
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    if timeout.is_zero() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return child
+                    .wait_with_output()
+                    .map_err(|_| GateError::ResourceVerificationFailed);
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(GateError::ResourceVerificationFailed);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_child_bounded(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::ExitStatus, GateError> {
+    use std::time::{Duration, Instant};
+
+    if timeout.is_zero() {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(GateError::ResourceVerificationFailed);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_cgroup_empty(
+    cgroup_path: &str,
+    timeout: std::time::Duration,
+) -> Result<(), GateError> {
+    use std::time::{Duration, Instant};
+
+    let relative = Path::new(cgroup_path)
+        .strip_prefix("/")
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let directory = Path::new("/sys/fs/cgroup").join(relative);
+    let deadline = Instant::now() + timeout;
+    loop {
+        let events = match std::fs::read_to_string(directory.join("cgroup.events")) {
+            Ok(events) => events,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(GateError::ResourceVerificationFailed),
+        };
+        let populated = events
+            .lines()
+            .find_map(|line| line.strip_prefix("populated "))
+            .and_then(|value| value.parse::<u8>().ok())
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        let processes = std::fs::read_to_string(directory.join("cgroup.procs"))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        if populated == 0 && processes.trim().is_empty() {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn stop_scope_bounded(unit_name: &str) {
+    let mut kill = std::process::Command::new("/usr/bin/systemctl");
+    kill.args([
+        "--user",
+        "kill",
+        "--signal=SIGKILL",
+        "--kill-whom=all",
+        unit_name,
+    ]);
+    let _ = run_command_bounded(&mut kill, std::time::Duration::from_secs(3));
+
+    let mut stop = std::process::Command::new("/usr/bin/systemctl");
+    stop.args(["--user", "--no-block", "stop", unit_name]);
+    let _ = run_command_bounded(&mut stop, std::time::Duration::from_secs(3));
+}
+
+#[cfg(target_os = "linux")]
+struct ScopeCleanupGuard {
+    unit_name: String,
+    armed: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl ScopeCleanupGuard {
+    fn new(unit_name: String) -> Self {
+        Self {
+            unit_name,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for ScopeCleanupGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        // Drop cannot wait on D-Bus. Issue asynchronous whole-scope teardown
+        // as a last-resort fallback; normal error paths use stop_scope_bounded.
+        let _ = std::process::Command::new("/usr/bin/systemctl")
+            .args([
+                "--user",
+                "kill",
+                "--signal=SIGKILL",
+                "--kill-whom=all",
+                &self.unit_name,
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let _ = std::process::Command::new("/usr/bin/systemctl")
+            .args(["--user", "--no-block", "stop", &self.unit_name])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
 #[cfg(unix)]
 impl SystemdScopePlan {
     /// Prepare the systemd-run command with strict descriptor inheritance.
@@ -1967,12 +2198,48 @@ impl SystemdScopePlan {
         Ok(command)
     }
 
-    /// Verify the Bubblewrap monitor and the pinned Landlock helper in its scope.
-    /// The helper must be the exact pinned inode, a descendant of Bubblewrap,
-    /// isolated in all required namespaces, and have the expected mounts, NNP,
-    /// and seccomp state before its PID can be returned for the GO handshake.
+    /// Re-read systemd's effective unit properties. The result is tied to
+    /// this plan's deterministic unit name and exact resource policy.
     #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // Used by the future in-crate supervisor lifecycle, not a public verification shortcut.
+    fn read_verified_control_group(&self) -> Result<String, GateError> {
+        let mut command = std::process::Command::new("/usr/bin/systemctl");
+        command.args([
+            "--user",
+            "show",
+            "--no-pager",
+            "--property=ActiveState",
+            "--property=SubState",
+            "--property=ControlGroup",
+            "--property=MemoryMax",
+            "--property=CPUQuotaPerSecUSec",
+            "--property=TasksMax",
+            "--property=IOWeight",
+            "--property=MemoryAccounting",
+            "--property=CPUAccounting",
+            "--property=TasksAccounting",
+            "--property=KillMode",
+            "--property=SendSIGKILL",
+            "--property=CollectMode",
+            &self.unit_name,
+        ]);
+        let output = run_command_bounded(&mut command, std::time::Duration::from_secs(5))?;
+        if !output.status.success() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        let properties =
+            String::from_utf8(output.stdout).map_err(|_| GateError::ResourceVerificationFailed)?;
+        verify_systemd_scope_properties(&properties, self.limits, &self.unit_name)?;
+        let properties = parse_systemd_scope_properties(&properties)?;
+        Ok(properties
+            .get("ControlGroup")
+            .ok_or(GateError::ResourceVerificationFailed)?
+            .clone())
+    }
+
+    /// Verify the Bubblewrap monitor and pinned Landlock helper in the exact
+    /// systemd scope. Both process identities are PIDFD-pinned before READY/GO.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Called only by the feature-gated harmless QEMU smoke runner.
     fn verify_process_membership(
         &self,
         systemd_run_pid: u32,
@@ -1982,51 +2249,22 @@ impl SystemdScopePlan {
             .find_bubblewrap_child_pid(systemd_run_pid)?;
         let bubblewrap_pidfd =
             pin_process_executable(bubblewrap_pid, &self._bubblewrap._pinned_bubblewrap)?;
-        let output = std::process::Command::new("/usr/bin/systemctl")
-            .args([
-                "--user",
-                "show",
-                "--no-pager",
-                "--property=ActiveState",
-                "--property=SubState",
-                "--property=ControlGroup",
-                "--property=MemoryMax",
-                "--property=CPUQuotaPerSecUSec",
-                "--property=TasksMax",
-                "--property=IOWeight",
-                "--property=MemoryAccounting",
-                "--property=CPUAccounting",
-                "--property=TasksAccounting",
-                "--property=KillMode",
-                "--property=SendSIGKILL",
-                "--property=CollectMode",
-                &self.unit_name,
-            ])
-            .output()
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
-        if !output.status.success() {
-            return Err(GateError::ResourceVerificationFailed);
-        }
-        let properties =
-            String::from_utf8(output.stdout).map_err(|_| GateError::ResourceVerificationFailed)?;
-        verify_systemd_scope_properties(&properties, self.limits, &self.unit_name)?;
-        let properties = parse_systemd_scope_properties(&properties)?;
-        let cgroup_path = properties
-            .get("ControlGroup")
-            .ok_or(GateError::ResourceVerificationFailed)?;
-        verify_cgroup_v2_effective_controls(cgroup_path, bubblewrap_pid, self.limits)?;
+        let cgroup_path = self.read_verified_control_group()?;
+        verify_cgroup_v2_effective_controls(&cgroup_path, bubblewrap_pid, self.limits)?;
         let helper_pid =
-            find_pinned_process_in_cgroup(cgroup_path, &self._bubblewrap._pinned_landlock_helper)?;
+            find_pinned_process_in_cgroup(&cgroup_path, &self._bubblewrap._pinned_landlock_helper)?;
         if helper_pid == bubblewrap_pid {
             return Err(GateError::ResourceVerificationFailed);
         }
         verify_process_descends_from(helper_pid, bubblewrap_pid)?;
-        verify_cgroup_v2_effective_controls(cgroup_path, helper_pid, self.limits)?;
+        verify_cgroup_v2_effective_controls(&cgroup_path, helper_pid, self.limits)?;
         let helper_pidfd =
             verify_helper_process_security(helper_pid, &self._bubblewrap._pinned_landlock_helper)?;
         ensure_pidfd_alive(&bubblewrap_pidfd)?;
         Ok(VerifiedHelperProcess {
             pid: helper_pid,
+            bubblewrap_pid,
+            cgroup_path,
             helper_pidfd,
             bubblewrap_pidfd,
         })
@@ -2067,6 +2305,194 @@ impl SystemdScopePlan {
             _bubblewrap: bubblewrap,
         }
     }
+}
+
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+struct SmokeStateDirectory {
+    path: PathBuf,
+}
+
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+impl Drop for SmokeStateDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Execute only the fixed helper self-test through the real supervisor
+/// protocol. The mounted /usr/bin/true fixture is never executed and no PE,
+/// Wine process, caller-selected command, or public launch permit is involved.
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+pub fn run_supervisor_smoke() -> Result<(), GateError> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    let pid = std::process::id();
+    let app_id = format!("qemu-smoke-{pid}");
+    let state_root = PathBuf::from(format!("/tmp/nexa-supervisor-smoke-{pid}"));
+    if state_root.exists() {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+    std::fs::create_dir(&state_root).map_err(|_| GateError::InvalidSandboxLayout)?;
+    std::fs::set_permissions(&state_root, std::fs::Permissions::from_mode(0o700))
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+    let state_guard = SmokeStateDirectory {
+        path: state_root.clone(),
+    };
+    let app_state = state_root.join(&app_id);
+    std::fs::create_dir(&app_state).map_err(|_| GateError::InvalidSandboxLayout)?;
+    std::fs::set_permissions(&app_state, std::fs::Permissions::from_mode(0o700))
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+
+    let pinned_bubblewrap = open_smoke_executable(Path::new("/usr/bin/bwrap"))?;
+    let pinned_executable = open_smoke_executable(Path::new("/usr/bin/true"))?;
+    let pinned_wine = open_smoke_executable(Path::new("/usr/bin/true"))?;
+    let pinned_helper = open_smoke_executable(Path::new("/usr/lib/nexaos/nexa-landlock-exec"))?;
+    let pinned_state = open_directory_beneath(Path::new("/tmp"), &app_state)?;
+    let pinned_runtime = std::fs::File::open("/")
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+
+    let mut args = Vec::<std::ffi::OsString>::new();
+    macro_rules! arg {
+        ($value:expr) => {
+            args.push(std::ffi::OsString::from($value));
+        };
+    }
+    use std::os::fd::AsRawFd;
+    arg!("--die-with-parent");
+    arg!("--new-session");
+    arg!("--unshare-user");
+    arg!("--unshare-pid");
+    arg!("--unshare-ipc");
+    arg!("--unshare-net");
+    arg!("--unshare-uts");
+    arg!("--ro-bind-fd");
+    arg!(pinned_runtime.as_raw_fd().to_string());
+    arg!("/");
+    arg!("--ro-bind-fd");
+    arg!(pinned_helper.as_raw_fd().to_string());
+    arg!("/usr/lib/nexaos/nexa-landlock-exec");
+    arg!("--ro-bind-fd");
+    arg!(pinned_wine.as_raw_fd().to_string());
+    arg!("/usr/bin/wine");
+    arg!("--dir");
+    arg!("/proc");
+    arg!("--proc");
+    arg!("/proc");
+    arg!("--dir");
+    arg!("/dev");
+    arg!("--dev");
+    arg!("/dev");
+    arg!("--perms");
+    arg!("1777");
+    arg!("--size");
+    arg!("268435456");
+    arg!("--tmpfs");
+    arg!("/tmp");
+    arg!("--dir");
+    arg!("/app");
+    arg!("--ro-bind-fd");
+    arg!(pinned_executable.as_raw_fd().to_string());
+    arg!("/app/program.exe");
+    arg!("--tmpfs");
+    arg!("/home");
+    arg!("--dir");
+    arg!("/home/nexa");
+    arg!("--bind-fd");
+    arg!(pinned_state.as_raw_fd().to_string());
+    arg!("/home/nexa");
+    arg!("--chdir");
+    arg!("/home/nexa");
+    arg!("--clearenv");
+    arg!("--setenv");
+    arg!("HOME");
+    arg!("/home/nexa");
+    arg!("--setenv");
+    arg!("PATH");
+    arg!("/usr/bin:/bin");
+    arg!("--setenv");
+    arg!("LANG");
+    arg!("C.UTF-8");
+    arg!("--");
+    arg!("/usr/lib/nexaos/nexa-landlock-exec");
+    arg!("--supervisor-self-test");
+
+    let bubblewrap = BubblewrapPlan {
+        args,
+        app_id,
+        _pinned_executable: pinned_executable,
+        _pinned_bubblewrap: pinned_bubblewrap,
+        _pinned_state: pinned_state,
+        _pinned_landlock_helper: pinned_helper,
+        _pinned_wine: pinned_wine,
+        _pinned_runtime: pinned_runtime,
+    };
+    let limits = SystemdResourceLimits::new(256 * 1024 * 1024, 100, 64, 500)?;
+    let scope = SystemdScopePlan::from_bubblewrap(limits, bubblewrap);
+    let unit_name = scope.unit_name.clone();
+    let mut command = scope.prepare_command()?;
+    let mut child = command
+        .spawn()
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let mut cleanup = ScopeCleanupGuard::new(unit_name.clone());
+
+    let result = (|| {
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or(GateError::DescriptorHandoffFailed)?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or(GateError::DescriptorHandoffFailed)?;
+        let ready = read_helper_ready(&mut stdout, Duration::from_secs(15))?;
+        drop(stdout);
+
+        let verified = scope.verify_process_membership(child.id())?;
+        release_verified_helper(&ready, stdin, || verified.ensure_matches(&scope))?;
+
+        let status = wait_child_bounded(&mut child, Duration::from_secs(15))?;
+        if !status.success() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        wait_for_cgroup_empty(&verified.cgroup_path, Duration::from_secs(5))?;
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => {
+            cleanup.disarm();
+            drop(scope);
+            drop(state_guard);
+            Ok(())
+        }
+        Err(error) => {
+            stop_scope_bounded(&unit_name);
+            let _ = child.kill();
+            let _ = wait_child_bounded(&mut child, Duration::from_secs(3));
+            Err(error)
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn open_smoke_executable(path: &Path) -> Result<std::fs::File, GateError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let parent = path.parent().ok_or(GateError::InvalidSandboxLayout)?;
+    validate_trusted_executable_path(path, 0)?;
+    let file = open_file_beneath(parent, path)?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| GateError::InvalidSandboxLayout)?;
+    if !metadata.is_file()
+        || metadata.uid() != 0
+        || metadata.mode() & 0o111 == 0
+        || metadata.mode() & 0o6022 != 0
+    {
+        return Err(GateError::InvalidSandboxLayout);
+    }
+    Ok(file)
 }
 
 #[cfg(test)]
