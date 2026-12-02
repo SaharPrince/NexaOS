@@ -54,6 +54,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    if args.len() == 1 && args[0] == OsStr::new("--supervisor-self-test") {
+        return match supervisor_self_test() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("NexaOS supervisor self-test refused release: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     // Do not accept caller-selected commands or paths. The launcher and app
     // mount are fixed by Bubblewrap's reviewed profile.
@@ -105,9 +114,16 @@ fn main() -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-fn self_test() -> Result<(), String> {
+struct PolicyProbePaths {
+    state_file: std::path::PathBuf,
+    tmp_file: std::path::PathBuf,
+    denied_dir: std::path::PathBuf,
+    denied_file: std::path::PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_policy_probe() -> Result<PolicyProbePaths, String> {
     use std::fs;
-    use std::io::ErrorKind;
     use std::path::PathBuf;
 
     let home_state = PathBuf::from("/home/nexa");
@@ -128,20 +144,23 @@ fn self_test() -> Result<(), String> {
     if denied_dir.exists() || state_file.exists() || tmp_file.exists() {
         return Err("a self-test path already exists".to_string());
     }
-
     fs::create_dir(&denied_dir).map_err(|error| format!("prepare denied path: {error}"))?;
     fs::write(denied_dir.join("before-policy"), b"prepared")
         .map_err(|error| format!("prepare denied fixture: {error}"))?;
 
-    nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
-        .map_err(|error| format!("apply required policy: {error:?}"))?;
+    Ok(PolicyProbePaths {
+        state_file,
+        tmp_file,
+        denied_dir,
+        denied_file,
+    })
+}
 
-    nexa_sandbox_supervisor::enforce_seccomp_syscall_policy()
-        .map_err(|error| format!("apply required seccomp policy: {error:?}"))?;
+#[cfg(target_os = "linux")]
+fn verify_policy_probe(paths: &PolicyProbePaths) -> Result<(), String> {
+    use std::fs;
+    use std::io::ErrorKind;
 
-    // name_to_handle_at with an invalid dirfd would return EBADF if allowed.
-    // EPERM therefore confirms that the seccomp rule, not ordinary privileges,
-    // rejected the syscall.
     let name_handle_result = unsafe {
         libc::syscall(
             libc::SYS_name_to_handle_at as libc::c_long,
@@ -158,9 +177,6 @@ fn self_test() -> Result<(), String> {
         return Err("seccomp did not deny name_to_handle_at with EPERM".to_string());
     }
 
-    // clone3 hides its namespace flags behind a userspace pointer, which
-    // seccomp cannot dereference. The policy returns ENOSYS, allowing libc to
-    // use the older clone path where namespace flags are individually denied.
     let clone3_result = unsafe {
         libc::syscall(
             libc::SYS_clone3 as libc::c_long,
@@ -172,17 +188,17 @@ fn self_test() -> Result<(), String> {
         return Err("seccomp did not make clone3 unavailable with ENOSYS".to_string());
     }
 
-    fs::write(&state_file, b"state")
+    fs::write(&paths.state_file, b"state")
         .map_err(|error| format!("app-state write should be allowed: {error}"))?;
-    fs::write(&tmp_file, b"temporary")
+    fs::write(&paths.tmp_file, b"temporary")
         .map_err(|error| format!("private /tmp write should be allowed: {error}"))?;
     let state_contents =
-        fs::read(&state_file).map_err(|error| format!("read app state: {error}"))?;
+        fs::read(&paths.state_file).map_err(|error| format!("read app state: {error}"))?;
     if state_contents != b"state" {
         return Err("app-state read returned unexpected contents".to_string());
     }
 
-    match fs::write(&denied_file, b"must be denied") {
+    match fs::write(&paths.denied_file, b"must be denied") {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
         Err(error) => {
             return Err(format!(
@@ -196,9 +212,41 @@ fn self_test() -> Result<(), String> {
         }
     }
 
-    fs::remove_file(&state_file).map_err(|error| format!("remove app-state probe: {error}"))?;
-    fs::remove_file(&tmp_file).map_err(|error| format!("remove /tmp probe: {error}"))?;
+    fs::remove_file(&paths.state_file).map_err(|error| format!("remove app-state probe: {error}"))?;
+    fs::remove_file(&paths.tmp_file).map_err(|error| format!("remove /tmp probe: {error}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn self_test() -> Result<(), String> {
+    let paths = prepare_policy_probe()?;
+    nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
+        .map_err(|error| format!("apply required policy: {error:?}"))?;
+    nexa_sandbox_supervisor::enforce_seccomp_syscall_policy()
+        .map_err(|error| format!("apply required seccomp policy: {error:?}"))?;
+    verify_policy_probe(&paths)?;
     println!("Landlock enforced: app state and /tmp writable; /dev/shm write denied");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn supervisor_self_test() -> Result<(), String> {
+    let paths = prepare_policy_probe()?;
+    nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
+        .map_err(|error| format!("apply required Landlock policy: {error:?}"))?;
+    nexa_sandbox_supervisor::enforce_seccomp_syscall_policy()
+        .map_err(|error| format!("apply required seccomp policy: {error:?}"))?;
+
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut input = stdin.lock();
+    let mut output = stdout.lock();
+    let release = await_supervisor_release(&mut input, &mut output);
+    drop(output);
+    drop(input);
+    release?;
+    verify_policy_probe(&paths)?;
+    // No stdout after READY: the supervisor owns the one-shot protocol stream.
     Ok(())
 }
 

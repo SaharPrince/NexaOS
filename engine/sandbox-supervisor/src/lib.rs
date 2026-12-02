@@ -1614,7 +1614,10 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
 }
 
 #[cfg(target_os = "linux")]
-fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
+fn verify_helper_mount_layout_with_profile(
+    mountinfo: &str,
+    require_wine_mount: bool,
+) -> Result<(), GateError> {
     // Bubblewrap --dev creates /dev/pts. --proc may also bind selected
     // sensitive procfs subtrees read-only when the kernel exposes them writable.
     const EXPECTED: [(&str, &str, Option<&str>, bool); 21] = [
@@ -1647,6 +1650,9 @@ fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
         if !observed_paths.insert(entry.mount_point.as_str()) {
             return Err(GateError::ResourceVerificationFailed);
         }
+        if !require_wine_mount && entry.mount_point == "/usr/bin/wine" {
+            return Err(GateError::ResourceVerificationFailed);
+        }
         let (expected_path, access, fs_type, _) = EXPECTED
             .iter()
             .find(|(path, _, _, _)| *path == entry.mount_point)
@@ -1663,11 +1669,17 @@ fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
     }
 
     for (path, _, _, required) in EXPECTED {
+        let required = required && (require_wine_mount || path != "/usr/bin/wine");
         if required && !observed_paths.contains(path) {
             return Err(GateError::ResourceVerificationFailed);
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
+    verify_helper_mount_layout_with_profile(mountinfo, true)
 }
 
 #[cfg(target_os = "linux")]
@@ -1770,6 +1782,7 @@ struct VerifiedHelperProcess {
     pid: u32,
     bubblewrap_pid: u32,
     cgroup_path: String,
+    require_wine_mount: bool,
     helper_pidfd: std::os::fd::OwnedFd,
     bubblewrap_pidfd: std::os::fd::OwnedFd,
 }
@@ -1817,8 +1830,11 @@ impl VerifiedHelperProcess {
         // Re-read the helper's enforced state and mount namespace immediately
         // before release; this also catches an exec or namespace change after
         // the first membership verification.
-        let rechecked_pidfd =
-            verify_helper_process_security(self.pid, &scope._bubblewrap._pinned_landlock_helper)?;
+        let rechecked_pidfd = verify_helper_process_security(
+            self.pid,
+            &scope._bubblewrap._pinned_landlock_helper,
+            self.require_wine_mount,
+        )?;
         drop(rechecked_pidfd);
         self.ensure_alive()
     }
@@ -1828,6 +1844,7 @@ impl VerifiedHelperProcess {
 fn verify_helper_process_security(
     pid: u32,
     pinned_helper: &std::fs::File,
+    require_wine_mount: bool,
 ) -> Result<std::os::fd::OwnedFd, GateError> {
     let pidfd = pin_process_executable(pid, pinned_helper)?;
 
@@ -1837,7 +1854,7 @@ fn verify_helper_process_security(
     verify_helper_namespace_isolation(pid)?;
     let mountinfo = std::fs::read_to_string(format!("/proc/{pid}/mountinfo"))
         .map_err(|_| GateError::ResourceVerificationFailed)?;
-    verify_helper_mount_layout(&mountinfo)?;
+    verify_helper_mount_layout_with_profile(&mountinfo, require_wine_mount)?;
     // The pinned helper emits READY only after its hard-requirement Landlock
     // policy and seccomp filter both succeed.
     ensure_pidfd_alive(&pidfd)?;
@@ -2014,7 +2031,7 @@ fn run_command_bounded(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 fn wait_child_bounded(
     child: &mut std::process::Child,
     timeout: std::time::Duration,
@@ -2045,7 +2062,7 @@ fn wait_child_bounded(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 fn wait_for_cgroup_empty(
     cgroup_path: &str,
     timeout: std::time::Duration,
@@ -2087,7 +2104,7 @@ fn wait_for_cgroup_empty(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 fn stop_scope_bounded(unit_name: &str) {
     let mut kill = std::process::Command::new("/usr/bin/systemctl");
     kill.args([
@@ -2104,13 +2121,13 @@ fn stop_scope_bounded(unit_name: &str) {
     let _ = run_command_bounded(&mut stop, std::time::Duration::from_secs(3));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 struct ScopeCleanupGuard {
     unit_name: String,
     armed: bool,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 impl ScopeCleanupGuard {
     fn new(unit_name: String) -> Self {
         Self {
@@ -2124,7 +2141,7 @@ impl ScopeCleanupGuard {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 impl Drop for ScopeCleanupGuard {
     fn drop(&mut self) {
         if !self.armed {
@@ -2243,6 +2260,7 @@ impl SystemdScopePlan {
     fn verify_process_membership(
         &self,
         systemd_run_pid: u32,
+        require_wine_mount: bool,
     ) -> Result<VerifiedHelperProcess, GateError> {
         let bubblewrap_pid = self
             ._bubblewrap
@@ -2258,13 +2276,17 @@ impl SystemdScopePlan {
         }
         verify_process_descends_from(helper_pid, bubblewrap_pid)?;
         verify_cgroup_v2_effective_controls(&cgroup_path, helper_pid, self.limits)?;
-        let helper_pidfd =
-            verify_helper_process_security(helper_pid, &self._bubblewrap._pinned_landlock_helper)?;
+        let helper_pidfd = verify_helper_process_security(
+            helper_pid,
+            &self._bubblewrap._pinned_landlock_helper,
+            require_wine_mount,
+        )?;
         ensure_pidfd_alive(&bubblewrap_pidfd)?;
         Ok(VerifiedHelperProcess {
             pid: helper_pid,
             bubblewrap_pid,
             cgroup_path,
+            require_wine_mount,
             helper_pidfd,
             bubblewrap_pidfd,
         })
@@ -2374,7 +2396,6 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
     arg!("/usr/lib/nexaos/nexa-landlock-exec");
     arg!("--ro-bind-fd");
     arg!(pinned_wine.as_raw_fd().to_string());
-    arg!("/usr/bin/wine");
     arg!("--dir");
     arg!("/proc");
     arg!("--proc");
@@ -2448,7 +2469,7 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
         let ready = read_helper_ready(&mut stdout, Duration::from_secs(15))?;
         drop(stdout);
 
-        let verified = scope.verify_process_membership(child.id())?;
+        let verified = scope.verify_process_membership(child.id(), false)?;
         release_verified_helper(&ready, stdin, || verified.ensure_matches(&scope))?;
 
         let status = wait_child_bounded(&mut child, Duration::from_secs(15))?;

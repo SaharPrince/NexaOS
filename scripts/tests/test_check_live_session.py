@@ -60,6 +60,14 @@ class SessionReportValidationTests(unittest.TestCase):
             validate_report(report),
         )
 
+    def test_rejects_missing_supervisor_helper_lifecycle_check(self):
+        report = self.passing_report()
+        del report["checks"]["supervisor_helper_lifecycle"]
+        self.assertIn(
+            "required check failed: supervisor_helper_lifecycle",
+            validate_report(report),
+        )
+
     def test_rejects_missing_bubblewrap_namespace_and_mount_check(self):
         report = self.passing_report()
         del report["checks"]["bubblewrap_sandbox_mounts"]

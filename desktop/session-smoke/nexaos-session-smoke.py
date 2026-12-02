@@ -55,6 +55,7 @@ REQUIRED_CHECKS = (
     "bubblewrap_sandbox_mounts",
     "landlock_seccomp_helper_self_test",
     "systemd_scope_fd_handoff",
+    "supervisor_helper_lifecycle",
 )
 
 
@@ -612,6 +613,54 @@ print(success_marker)
         return False
 
 
+def supervisor_helper_lifecycle_available() -> bool:
+    """Exercise the real Rust READY/GO supervisor with a fixed harmless helper fixture."""
+    runner = Path("/usr/lib/nexaos/nexa-supervisor-smoke")
+    if not runner.is_file():
+        detail = "runner_missing"
+        PROBE_FAILURES["supervisor_helper_lifecycle"] = detail
+        diagnostic("Supervisor lifecycle probe failed: " + detail)
+        return False
+
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    bus_address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if not runtime_dir or not bus_address:
+        detail = "user_session_bus_unavailable"
+        PROBE_FAILURES["supervisor_helper_lifecycle"] = detail
+        diagnostic("Supervisor lifecycle probe failed: " + detail)
+        return False
+
+    try:
+        result = subprocess.run(
+            [str(runner)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=45,
+            env={
+                "XDG_RUNTIME_DIR": runtime_dir,
+                "DBUS_SESSION_BUS_ADDRESS": bus_address,
+                "PATH": "/usr/bin:/bin",
+                "LANG": "C.UTF-8",
+            },
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        detail = "exception:" + type(error).__name__
+        PROBE_FAILURES["supervisor_helper_lifecycle"] = detail
+        diagnostic("Supervisor lifecycle probe failed: " + detail)
+        return False
+
+    if result.returncode != 0 or result.stdout.strip() != "NEXAOS_SUPERVISOR_LIFECYCLE_OK":
+        detail = f"exit_status_{result.returncode}"
+        output = safe_probe_output(result.stderr or result.stdout or "")
+        if output:
+            detail += ":" + output
+        PROBE_FAILURES["supervisor_helper_lifecycle"] = detail
+        diagnostic("Supervisor lifecycle probe failed: " + detail)
+        return False
+    return True
+
+
 def process_exists(expected: str) -> bool:
     """Check process comm names only; never read command lines or environments."""
     try:
@@ -642,6 +691,7 @@ def main() -> int:
         "bubblewrap_sandbox_mounts": False,
         "landlock_seccomp_helper_self_test": False,
         "systemd_scope_fd_handoff": False,
+        "supervisor_helper_lifecycle": False,
         "x11_display": bool(os.environ.get("DISPLAY")),
         "dbus_session_bus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")),
         "lxqt_session": process_exists("lxqt-session"),
@@ -692,6 +742,11 @@ def main() -> int:
     diagnostic(
         "systemd scope descriptor/cgroup smoke test: "
         + ("passed" if checks["systemd_scope_fd_handoff"] else "failed")
+    )
+    checks["supervisor_helper_lifecycle"] = supervisor_helper_lifecycle_available()
+    diagnostic(
+        "Rust supervisor READY/GO lifecycle: "
+        + ("passed" if checks["supervisor_helper_lifecycle"] else "failed")
     )
 
     diagnostic("session prerequisites passed; creating QApplication")

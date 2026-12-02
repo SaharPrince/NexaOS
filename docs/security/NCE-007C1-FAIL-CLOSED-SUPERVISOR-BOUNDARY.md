@@ -213,3 +213,29 @@ io.weight file is required only when the parent cgroup delegates the io
 controller; when it does not, no kernel cgroup file exists and IOWeight is not
 represented as an effective hard resource limit.
 
+
+
+### Full supervisor READY/GO lifecycle smoke test
+
+The QEMU session smoke image conditionally includes a feature-gated
+`nexa-supervisor-smoke` driver. It creates a private temporary app-state
+directory, pins the installed Bubblewrap binary, the packaged helper, the
+runtime root and a harmless `/usr/bin/true` file fixture, then starts the
+real `systemd-run --user --scope` + Bubblewrap chain. The helper applies
+Landlock and seccomp before emitting the fixed READY token and blocks until
+the supervisor has checked its PIDFD-pinned executable identity, parentage,
+namespaces, mount allowlist, NoNewPrivs/seccomp state, and effective cgroup
+controls. The supervisor rechecks the helper and Bubblewrap executable
+inodes and live scope immediately before sending the one-shot GO token.
+
+After GO, the helper runs only its filesystem/syscall policy self-test and
+exits. The `/usr/bin/true` fixture is mounted as inert test data and is never
+executed. No Wine process, Windows executable, or public launch permit is
+created. Any failure closes the release pipe and requests whole-scope
+termination; normal completion also waits for the cgroup to become empty.
+The runner is built and staged only when `NEXAOS_SESSION_SMOKE=1`.
+
+This is the first live test of the actual Rust supervisor READY/GO orchestration,
+not authorization for application launches. The Linux backend remains
+`BackendUnavailable`; the production profile still requires and verifies its
+pinned Wine mount, while this smoke-only profile deliberately omits Wine.
