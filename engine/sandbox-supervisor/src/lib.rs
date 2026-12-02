@@ -1653,6 +1653,18 @@ fn verify_helper_mount_layout_with_profile(
         if !require_wine_mount && entry.mount_point == "/usr/bin/wine" {
             return Err(GateError::ResourceVerificationFailed);
         }
+        // The smoke-only runtime uses the host root as a read-only fixture.
+        // Mask inherited host mounts at /sys and /run with private tmpfs mounts;
+        // these two mounts are never accepted by the production Wine profile.
+        if !require_wine_mount && matches!(entry.mount_point.as_str(), "/sys" | "/run") {
+            if entry.fs_type != "tmpfs"
+                || !entry.options.contains("rw")
+                || entry.options.contains("ro")
+            {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            continue;
+        }
         let (expected_path, access, fs_type, _) = EXPECTED
             .iter()
             .find(|(path, _, _, _)| *path == entry.mount_point)
@@ -2383,6 +2395,10 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
     arg!("--ro-bind-fd");
     arg!(pinned_runtime.as_raw_fd().to_string());
     arg!("/");
+    arg!("--tmpfs");
+    arg!("/sys");
+    arg!("--tmpfs");
+    arg!("/run");
     arg!("--ro-bind-fd");
     arg!(pinned_helper.as_raw_fd().to_string());
     arg!("/usr/lib/nexaos/nexa-landlock-exec");
@@ -3881,6 +3897,43 @@ mod helper_process_verification_tests {
             valid_mountinfo()
         );
         assert_eq!(verify_helper_mount_layout(&optional_proc_mounts), Ok(()));
+    }
+
+    #[test]
+    fn smoke_mount_profile_accepts_only_private_sys_and_run_overlays_without_wine() {
+        let without_wine = valid_mountinfo().replace(
+            "4 1 8:1 /wine /usr/bin/wine ro - ext4 /dev/root ro\n",
+            "",
+        );
+        let smoke_layout = format!(
+            "{}\n17 1 0:50 / /sys rw - tmpfs tmpfs rw\n18 1 0:51 / /run rw - tmpfs tmpfs rw",
+            without_wine
+        );
+        assert_eq!(
+            verify_helper_mount_layout_with_profile(&smoke_layout, false),
+            Ok(())
+        );
+        assert_eq!(
+            verify_helper_mount_layout(&smoke_layout),
+            Err(GateError::ResourceVerificationFailed)
+        );
+
+        let wrong_sys = smoke_layout.replace(
+            "17 1 0:50 / /sys rw - tmpfs tmpfs rw",
+            "17 1 0:50 / /sys rw - sysfs sysfs rw",
+        );
+        assert_eq!(
+            verify_helper_mount_layout_with_profile(&wrong_sys, false),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        let unexpected_mount = format!(
+            "{}\n19 1 0:52 / /media rw - tmpfs tmpfs rw",
+            smoke_layout
+        );
+        assert_eq!(
+            verify_helper_mount_layout_with_profile(&unexpected_mount, false),
+            Err(GateError::ResourceVerificationFailed)
+        );
     }
 
     #[test]
