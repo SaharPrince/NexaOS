@@ -2303,8 +2303,9 @@ impl SystemdScopePlan {
         let mut args = vec![
             OsString::from("--user"),
             OsString::from("--scope"),
-            // Explicitly preserve the supervisor READY/GO stdin/stdout pipes.
-            OsString::from("--pipe"),
+            // In --scope mode, systemd-run is the direct parent of the
+            // command, so stdin/stdout are inherited normally. Do not add
+            // --pipe here: systemd-run rejects it together with --scope.
             OsString::from("--quiet"),
             OsString::from(format!("--unit={unit_name}")),
             OsString::from(format!("--property=MemoryMax={}", limits.memory_max_bytes)),
@@ -2490,14 +2491,18 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
         })?;
         drop(stdout);
 
-        let verified = scope.verify_process_membership(child.id(), false).map_err(|error| {
-            eprintln!("supervisor smoke phase=verify_process_membership error={error:?}");
-            error
-        })?;
-        release_verified_helper(&ready, stdin, || verified.ensure_matches(&scope)).map_err(|error| {
-            eprintln!("supervisor smoke phase=release_go error={error:?}");
-            error
-        })?;
+        let verified = scope
+            .verify_process_membership(child.id(), false)
+            .map_err(|error| {
+                eprintln!("supervisor smoke phase=verify_process_membership error={error:?}");
+                error
+            })?;
+        release_verified_helper(&ready, stdin, || verified.ensure_matches(&scope)).map_err(
+            |error| {
+                eprintln!("supervisor smoke phase=release_go error={error:?}");
+                error
+            },
+        )?;
 
         let status = wait_child_bounded(&mut child, Duration::from_secs(15)).map_err(|error| {
             eprintln!("supervisor smoke phase=wait_systemd_run error={error:?}");
@@ -3285,7 +3290,7 @@ mod tests {
         assert!(args.contains(&"--unit=nexa-app-demo-app.scope".to_string()));
         assert!(args.contains(&"--user".to_string()));
         assert!(args.contains(&"--scope".to_string()));
-        assert!(args.contains(&"--pipe".to_string()));
+        assert!(!args.contains(&"--pipe".to_string()));
         assert!(args.contains(&"--property=MemoryMax=536870912".to_string()));
         assert!(args.contains(&"--property=CPUQuota=150%".to_string()));
         assert!(args.contains(&"--property=TasksMax=256".to_string()));
