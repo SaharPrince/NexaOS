@@ -1165,7 +1165,7 @@ impl BubblewrapLayout {
             std::os::fd::AsRawFd::as_raw_fd(&pinned_executable).to_string(),
         ));
         args.push(sandbox_exe.as_os_str().to_owned());
-        arg!("--dir");
+        arg!("--tmpfs");
         arg!("/home");
         arg!("--dir");
         arg!("/home/nexa");
@@ -1617,11 +1617,12 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
 fn verify_helper_mount_layout(mountinfo: &str) -> Result<(), GateError> {
     // Bubblewrap --dev creates /dev/pts. --proc may also bind selected
     // sensitive procfs subtrees read-only when the kernel exposes them writable.
-    const EXPECTED: [(&str, &str, Option<&str>, bool); 20] = [
+    const EXPECTED: [(&str, &str, Option<&str>, bool); 21] = [
         ("/", "ro", None, true),
         ("/app/program.exe", "ro", None, true),
         ("/usr/lib/nexaos/nexa-landlock-exec", "ro", None, true),
         ("/usr/bin/wine", "ro", None, true),
+        ("/home", "rw", Some("tmpfs"), true),
         ("/home/nexa", "rw", None, true),
         ("/tmp", "rw", Some("tmpfs"), true),
         ("/proc", "rw", Some("proc"), true),
@@ -3374,6 +3375,7 @@ mod helper_process_verification_tests {
             "2 1 8:1 /program.exe /app/program.exe ro - ext4 /dev/root ro",
             "3 1 8:1 /helper /usr/lib/nexaos/nexa-landlock-exec ro - ext4 /dev/root ro",
             "4 1 8:1 /wine /usr/bin/wine ro - ext4 /dev/root ro",
+            "16 1 0:44 / /home rw - tmpfs tmpfs rw",
             "5 1 8:1 /state /home/nexa rw - ext4 /dev/root rw",
             "6 1 0:40 / /tmp rw - tmpfs tmpfs rw",
             "7 1 0:41 / /proc rw - proc proc rw",

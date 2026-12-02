@@ -160,7 +160,9 @@ The interactive Debian live-session QEMU check now runs the packaged
 `nexa-landlock-exec --self-test` inside a disposable Bubblewrap user/PID/IPC/
 network/UTS namespace. The helper and app-state directory are passed by pinned
 file descriptors; the rest of the runtime root is read-only; Bubblewrap
-provides a private `/dev` (including `/dev/shm`) and private `/tmp`. The helper
+provides a private `/home` parent tmpfs, private `/dev` (including `/dev/shm`),
+and private `/tmp`. The production profile uses the same private `/home`
+parent before binding the pinned per-app state at `/home/nexa`. The helper
 must prove that app-state and `/tmp` writes succeed, a write under `/dev/shm`
 is denied by Landlock, and the selected seccomp probes return their expected
 errors. The guest report and host-side report validator both require this
