@@ -2462,32 +2462,55 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
     let limits = SystemdResourceLimits::new(256 * 1024 * 1024, 100, 64, 500)?;
     let scope = SystemdScopePlan::from_bubblewrap(limits, bubblewrap);
     let unit_name = scope.unit_name.clone();
-    let mut command = scope.prepare_command()?;
-    let mut child = command
-        .spawn()
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let mut command = scope.prepare_command().map_err(|error| {
+        eprintln!("supervisor smoke phase=prepare_command error={error:?}");
+        error
+    })?;
+    // Preserve diagnostics from systemd-run and Bubblewrap in the QEMU report.
+    // stdin/stdout remain the protocol channels; stderr is never parsed as READY.
+    command.stderr(std::process::Stdio::inherit());
+    let mut child = command.spawn().map_err(|error| {
+        eprintln!("supervisor smoke phase=spawn_systemd_run error={error}");
+        GateError::ResourceVerificationFailed
+    })?;
     let mut cleanup = ScopeCleanupGuard::new(unit_name.clone());
 
     let result = (|| {
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or(GateError::DescriptorHandoffFailed)?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or(GateError::DescriptorHandoffFailed)?;
-        let ready = read_helper_ready(&mut stdout, Duration::from_secs(15))?;
+        let mut stdout = child.stdout.take().ok_or_else(|| {
+            eprintln!("supervisor smoke phase=take_stdout error=missing_pipe");
+            GateError::DescriptorHandoffFailed
+        })?;
+        let stdin = child.stdin.take().ok_or_else(|| {
+            eprintln!("supervisor smoke phase=take_stdin error=missing_pipe");
+            GateError::DescriptorHandoffFailed
+        })?;
+        let ready = read_helper_ready(&mut stdout, Duration::from_secs(15)).map_err(|error| {
+            eprintln!("supervisor smoke phase=read_ready error={error:?}");
+            error
+        })?;
         drop(stdout);
 
-        let verified = scope.verify_process_membership(child.id(), false)?;
-        release_verified_helper(&ready, stdin, || verified.ensure_matches(&scope))?;
+        let verified = scope.verify_process_membership(child.id(), false).map_err(|error| {
+            eprintln!("supervisor smoke phase=verify_process_membership error={error:?}");
+            error
+        })?;
+        release_verified_helper(&ready, stdin, || verified.ensure_matches(&scope)).map_err(|error| {
+            eprintln!("supervisor smoke phase=release_go error={error:?}");
+            error
+        })?;
 
-        let status = wait_child_bounded(&mut child, Duration::from_secs(15))?;
+        let status = wait_child_bounded(&mut child, Duration::from_secs(15)).map_err(|error| {
+            eprintln!("supervisor smoke phase=wait_systemd_run error={error:?}");
+            error
+        })?;
         if !status.success() {
+            eprintln!("supervisor smoke phase=systemd_run_exit status={status}");
             return Err(GateError::ResourceVerificationFailed);
         }
-        wait_for_cgroup_empty(&verified.cgroup_path, Duration::from_secs(5))?;
+        wait_for_cgroup_empty(&verified.cgroup_path, Duration::from_secs(5)).map_err(|error| {
+            eprintln!("supervisor smoke phase=wait_cgroup_empty error={error:?}");
+            error
+        })?;
         Ok(())
     })();
 
