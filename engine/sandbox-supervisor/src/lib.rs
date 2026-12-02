@@ -2402,8 +2402,9 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
     arg!("--ro-bind-fd");
     arg!(pinned_helper.as_raw_fd().to_string());
     arg!("/usr/lib/nexaos/nexa-landlock-exec");
-    arg!("--ro-bind-fd");
-    arg!(pinned_wine.as_raw_fd().to_string());
+    // The smoke profile intentionally has no Wine mount. The pinned sixth
+    // descriptor remains in the supervisor's fixed six-FD allowlist so this
+    // test exercises the same descriptor hygiene contract as production.
     arg!("--dir");
     arg!("/proc");
     arg!("--proc");
