@@ -3901,10 +3901,8 @@ mod helper_process_verification_tests {
 
     #[test]
     fn smoke_mount_profile_accepts_only_private_sys_and_run_overlays_without_wine() {
-        let without_wine = valid_mountinfo().replace(
-            "4 1 8:1 /wine /usr/bin/wine ro - ext4 /dev/root ro\n",
-            "",
-        );
+        let without_wine =
+            valid_mountinfo().replace("4 1 8:1 /wine /usr/bin/wine ro - ext4 /dev/root ro\n", "");
         let smoke_layout = format!(
             "{}\n17 1 0:50 / /sys rw - tmpfs tmpfs rw\n18 1 0:51 / /run rw - tmpfs tmpfs rw",
             without_wine
@@ -3926,10 +3924,7 @@ mod helper_process_verification_tests {
             verify_helper_mount_layout_with_profile(&wrong_sys, false),
             Err(GateError::ResourceVerificationFailed)
         );
-        let unexpected_mount = format!(
-            "{}\n19 1 0:52 / /media rw - tmpfs tmpfs rw",
-            smoke_layout
-        );
+        let unexpected_mount = format!("{}\n19 1 0:52 / /media rw - tmpfs tmpfs rw", smoke_layout);
         assert_eq!(
             verify_helper_mount_layout_with_profile(&unexpected_mount, false),
             Err(GateError::ResourceVerificationFailed)
