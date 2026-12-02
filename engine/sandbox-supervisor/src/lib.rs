@@ -2156,11 +2156,11 @@ fn stop_scope_bounded(unit_name: &str) {
         "--kill-whom=all",
         unit_name,
     ]);
-    let _ = run_command_bounded(&mut kill, std::time::Duration::from_secs(3));
+    let _ = run_command_bounded(&mut kill, std::time::Duration::from_secs(3), false);
 
     let mut stop = std::process::Command::new("/usr/bin/systemctl");
     stop.args(["--user", "--no-block", "stop", unit_name]);
-    let _ = run_command_bounded(&mut stop, std::time::Duration::from_secs(3));
+    let _ = run_command_bounded(&mut stop, std::time::Duration::from_secs(3), false);
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
