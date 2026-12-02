@@ -2279,15 +2279,16 @@ impl SystemdScopePlan {
                 );
                 error
             })?;
-        let bubblewrap_pidfd =
-            pin_process_executable(bubblewrap_pid, &self._bubblewrap._pinned_bubblewrap).map_err(
-                |error| {
-                    eprintln!(
-                        "supervisor process verification step=pin_bubblewrap_executable error={error:?}"
-                    );
-                    error
-                },
-            )?;
+        let bubblewrap_pidfd = pin_process_executable(
+            bubblewrap_pid,
+            &self._bubblewrap._pinned_bubblewrap,
+        )
+        .map_err(|error| {
+            eprintln!(
+                "supervisor process verification step=pin_bubblewrap_executable error={error:?}"
+            );
+            error
+        })?;
         let cgroup_path = self.read_verified_control_group().map_err(|error| {
             eprintln!(
                 "supervisor process verification step=read_verified_control_group error={error:?}"
@@ -2301,14 +2302,16 @@ impl SystemdScopePlan {
                 );
                 error
             })?;
-        let helper_pid =
-            find_pinned_process_in_cgroup(&cgroup_path, &self._bubblewrap._pinned_landlock_helper)
-                .map_err(|error| {
-                    eprintln!(
-                        "supervisor process verification step=find_pinned_helper_in_cgroup error={error:?}"
-                    );
-                    error
-                })?;
+        let helper_pid = find_pinned_process_in_cgroup(
+            &cgroup_path,
+            &self._bubblewrap._pinned_landlock_helper,
+        )
+        .map_err(|error| {
+            eprintln!(
+                "supervisor process verification step=find_pinned_helper_in_cgroup error={error:?}"
+            );
+            error
+        })?;
         if helper_pid == bubblewrap_pid {
             eprintln!("supervisor process verification step=distinct_helper_identity error=ResourceVerificationFailed");
             return Err(GateError::ResourceVerificationFailed);
