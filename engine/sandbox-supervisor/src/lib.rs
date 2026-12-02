@@ -2303,6 +2303,8 @@ impl SystemdScopePlan {
         let mut args = vec![
             OsString::from("--user"),
             OsString::from("--scope"),
+            // Explicitly preserve the supervisor READY/GO stdin/stdout pipes.
+            OsString::from("--pipe"),
             OsString::from("--quiet"),
             OsString::from(format!("--unit={unit_name}")),
             OsString::from(format!("--property=MemoryMax={}", limits.memory_max_bytes)),
@@ -3260,6 +3262,7 @@ mod tests {
         assert!(args.contains(&"--unit=nexa-app-demo-app.scope".to_string()));
         assert!(args.contains(&"--user".to_string()));
         assert!(args.contains(&"--scope".to_string()));
+        assert!(args.contains(&"--pipe".to_string()));
         assert!(args.contains(&"--property=MemoryMax=536870912".to_string()));
         assert!(args.contains(&"--property=CPUQuota=150%".to_string()));
         assert!(args.contains(&"--property=TasksMax=256".to_string()));
