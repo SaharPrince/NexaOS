@@ -1301,10 +1301,9 @@ fn parse_systemd_usec_timespan(value: &str) -> Option<u64> {
             (number, 1_000u64)
         } else if let Some(number) = component.strip_suffix("us") {
             (number, 1u64)
-        } else if let Some(number) = component.strip_suffix('s') {
-            (number, 1_000_000u64)
         } else {
-            return None;
+            let number = component.strip_suffix('s')?;
+            (number, 1_000_000u64)
         };
 
         // format_timespan emits units from largest to smallest. Reject
@@ -1337,9 +1336,7 @@ fn parse_systemd_usec_timespan(value: &str) -> Option<u64> {
             None => 0,
         };
 
-        let component_usec = whole
-            .checked_mul(unit_usec)?
-            .checked_add(fractional_usec)?;
+        let component_usec = whole.checked_mul(unit_usec)?.checked_add(fractional_usec)?;
         if component_usec == 0 {
             return None;
         }
