@@ -1257,16 +1257,27 @@ fn parse_systemd_scope_properties(
     output: &str,
 ) -> Result<std::collections::BTreeMap<String, String>, GateError> {
     let mut properties = std::collections::BTreeMap::new();
-    for line in output.lines() {
+    for (line_index, line) in output.lines().enumerate() {
         let Some((key, value)) = line.split_once('=') else {
+            eprintln!(
+                "systemd property read-back rejected malformed_line={}",
+                line_index + 1
+            );
             return Err(GateError::ResourceVerificationFailed);
         };
-        if key.is_empty()
-            || value.is_empty()
-            || properties
-                .insert(key.to_string(), value.to_string())
-                .is_some()
-        {
+        if key.is_empty() {
+            eprintln!(
+                "systemd property read-back rejected empty_key line={}",
+                line_index + 1
+            );
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        if value.is_empty() {
+            eprintln!("systemd property read-back rejected empty_value property={key}");
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        if properties.insert(key.to_string(), value.to_string()).is_some() {
+            eprintln!("systemd property read-back rejected duplicate_property={key}");
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -1296,18 +1307,34 @@ fn verify_systemd_scope_properties(
         ("CollectMode", "inactive-or-failed".to_string()),
     ];
     for (key, value) in expected {
-        if properties.get(key).map(String::as_str) != Some(value.as_str()) {
-            return Err(GateError::ResourceVerificationFailed);
+        match properties.get(key).map(String::as_str) {
+            Some(actual) if actual == value => {}
+            Some(actual) => {
+                eprintln!(
+                    "systemd property read-back mismatch property={key} expected={value} actual={actual}"
+                );
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            None => {
+                eprintln!("systemd property read-back missing_property={key}");
+                return Err(GateError::ResourceVerificationFailed);
+            }
         }
     }
-    let cgroup = properties
-        .get("ControlGroup")
-        .ok_or(GateError::ResourceVerificationFailed)?;
-    if !cgroup.starts_with('/')
-        || cgroup == "/"
-        || cgroup.split('/').any(|part| part == "..")
-        || !cgroup.ends_with(expected_unit_name)
-    {
+    let cgroup = properties.get("ControlGroup").ok_or_else(|| {
+        eprintln!("systemd property read-back missing_property=ControlGroup");
+        GateError::ResourceVerificationFailed
+    })?;
+    if !cgroup.starts_with('/') || cgroup == "/" {
+        eprintln!("systemd property read-back rejected invalid_control_group_root");
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    if cgroup.split('/').any(|part| part == "..") {
+        eprintln!("systemd property read-back rejected control_group_traversal");
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    if !cgroup.ends_with(expected_unit_name) {
+        eprintln!("systemd property read-back rejected control_group_unit_mismatch");
         return Err(GateError::ResourceVerificationFailed);
     }
     Ok(())
@@ -2005,6 +2032,7 @@ fn install_descriptor_handoff(
 fn run_command_bounded(
     command: &mut std::process::Command,
     timeout: std::time::Duration,
+    capture_stderr: bool,
 ) -> Result<std::process::Output, GateError> {
     use std::process::Stdio;
     use std::time::Instant;
@@ -2015,7 +2043,11 @@ fn run_command_bounded(
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(if capture_stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
     let mut child = command
         .spawn()
         .map_err(|_| GateError::ResourceVerificationFailed)?;
@@ -2249,17 +2281,36 @@ impl SystemdScopePlan {
             "--property=CollectMode",
             &self.unit_name,
         ]);
-        let output = run_command_bounded(&mut command, std::time::Duration::from_secs(5))?;
+        let output =
+            run_command_bounded(&mut command, std::time::Duration::from_secs(5), true)
+                .map_err(|error| {
+                    eprintln!("systemd property read-back command failed error={error:?}");
+                    error
+                })?;
         if !output.status.success() {
+            let stderr: String = String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .filter(|character| !character.is_control())
+                .take(160)
+                .collect();
+            eprintln!(
+                "systemd property read-back command exit_status={} stderr={stderr}",
+                output.status.code().unwrap_or(-1)
+            );
             return Err(GateError::ResourceVerificationFailed);
         }
-        let properties =
-            String::from_utf8(output.stdout).map_err(|_| GateError::ResourceVerificationFailed)?;
+        let properties = String::from_utf8(output.stdout).map_err(|_| {
+            eprintln!("systemd property read-back returned non_utf8_stdout");
+            GateError::ResourceVerificationFailed
+        })?;
         verify_systemd_scope_properties(&properties, self.limits, &self.unit_name)?;
         let properties = parse_systemd_scope_properties(&properties)?;
         Ok(properties
             .get("ControlGroup")
-            .ok_or(GateError::ResourceVerificationFailed)?
+            .ok_or_else(|| {
+                eprintln!("systemd property read-back missing_property=ControlGroup");
+                GateError::ResourceVerificationFailed
+            })?
             .clone())
     }
 
