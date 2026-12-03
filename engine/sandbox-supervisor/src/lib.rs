@@ -2507,7 +2507,7 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
-fn stop_scope_bounded(unit_name: &str) {
+fn stop_scope_bounded(unit_name: &str) -> Result<(), GateError> {
     let mut kill = std::process::Command::new("/usr/bin/systemctl");
     kill.args([
         "--user",
@@ -2516,11 +2516,30 @@ fn stop_scope_bounded(unit_name: &str) {
         "--kill-whom=all",
         unit_name,
     ]);
-    let _ = run_command_bounded(&mut kill, std::time::Duration::from_secs(3), false);
+    let output = run_command_bounded(&mut kill, std::time::Duration::from_secs(3), false)?;
+    if !output.status.success() {
+        eprintln!("supervisor cleanup step=kill_scope status={}", output.status);
+        return Err(GateError::ResourceVerificationFailed);
+    }
 
     let mut stop = std::process::Command::new("/usr/bin/systemctl");
     stop.args(["--user", "--no-block", "stop", unit_name]);
-    let _ = run_command_bounded(&mut stop, std::time::Duration::from_secs(3), false);
+    let output = run_command_bounded(&mut stop, std::time::Duration::from_secs(3), false)?;
+    if !output.status.success() {
+        eprintln!("supervisor cleanup step=stop_scope status={}", output.status);
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(())
+}
+
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn stop_scope_and_verify_empty(scope: &SystemdScopePlan) -> Result<(), GateError> {
+    // Capture the scope's verified cgroup while systemd still exposes its
+    // effective resource properties. A successful kill/stop request alone is
+    // not proof that every process in the scope has exited.
+    let cgroup_path = scope.read_verified_control_group()?;
+    stop_scope_bounded(&scope.unit_name)?;
+    wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5))
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
@@ -2980,9 +2999,19 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             Ok(())
         }
         Err(error) => {
-            stop_scope_bounded(&unit_name);
+            let cleanup_result = stop_scope_and_verify_empty(&scope);
+            if let Err(cleanup_error) = cleanup_result {
+                eprintln!(
+                    "supervisor smoke phase=verify_error_cleanup original_error={error:?} cleanup_error={cleanup_error:?}"
+                );
+            }
             let _ = child.kill();
             let _ = wait_child_bounded(&mut child, Duration::from_secs(3));
+            if cleanup_result.is_err() {
+                // Keep the cleanup guard armed: its Drop implementation makes
+                // a final asynchronous whole-scope termination request.
+                return Err(GateError::ResourceVerificationFailed);
+            }
             Err(error)
         }
     }
