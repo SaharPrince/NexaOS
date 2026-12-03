@@ -390,8 +390,8 @@ print("NEXAOS_BWRAP_DESCRIPTOR_ROOT_DEV_OK")
                 "/proc",
                 "--proc",
                 "/proc",
-                "--dir",
-                "/dev",
+                # --dev creates its destination; pre-creating /dev can
+                # leave the inherited host devtmpfs visible in this FD-root path.
                 "--dev",
                 "/dev",
                 "--tmpfs",
