@@ -2999,15 +2999,18 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             Ok(())
         }
         Err(error) => {
-            let cleanup_result = stop_scope_and_verify_empty(&scope);
-            if let Err(cleanup_error) = cleanup_result {
-                eprintln!(
-                    "supervisor smoke phase=verify_error_cleanup original_error={error:?} cleanup_error={cleanup_error:?}"
-                );
-            }
+            let cleanup_failed = match stop_scope_and_verify_empty(&scope) {
+                Ok(()) => false,
+                Err(cleanup_error) => {
+                    eprintln!(
+                        "supervisor smoke phase=verify_error_cleanup original_error={error:?} cleanup_error={cleanup_error:?}"
+                    );
+                    true
+                }
+            };
             let _ = child.kill();
             let _ = wait_child_bounded(&mut child, Duration::from_secs(3));
-            if cleanup_result.is_err() {
+            if cleanup_failed {
                 // Keep the cleanup guard armed: its Drop implementation makes
                 // a final asynchronous whole-scope termination request.
                 return Err(GateError::ResourceVerificationFailed);
