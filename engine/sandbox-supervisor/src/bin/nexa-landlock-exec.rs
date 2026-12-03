@@ -39,6 +39,21 @@ where
     Ok(())
 }
 
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn inject_qemu_descriptor_leak() -> Result<(), String> {
+    use std::os::fd::IntoRawFd;
+
+    // Deliberately leave one extra descriptor open. The helper's mandatory
+    // close_range step must remove it before the supervisor inspects /proc.
+    let descriptor = std::fs::File::open("/dev/null")
+        .map_err(|error| format!("open leak fixture: {error}"))?
+        .into_raw_fd();
+    if descriptor <= 2 {
+        return Err("leak fixture did not receive a non-standard descriptor".to_string());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     use std::ffi::OsStr;
@@ -46,6 +61,10 @@ fn main() -> ExitCode {
 
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--self-test") {
+        if let Err(error) = nexa_sandbox_supervisor::close_unapproved_descriptors() {
+            eprintln!("NexaOS refused helper start: descriptor cleanup failed: {error:?}");
+            return ExitCode::FAILURE;
+        }
         return match self_test() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -55,6 +74,15 @@ fn main() -> ExitCode {
         };
     }
     if args.len() == 1 && args[0] == OsStr::new("--supervisor-self-test") {
+        #[cfg(feature = "qemu-smoke")]
+        if let Err(error) = inject_qemu_descriptor_leak() {
+            eprintln!("NexaOS QEMU descriptor-leak fixture failed: {error}");
+            return ExitCode::FAILURE;
+        }
+        if let Err(error) = nexa_sandbox_supervisor::close_unapproved_descriptors() {
+            eprintln!("NexaOS refused helper start: descriptor cleanup failed: {error:?}");
+            return ExitCode::FAILURE;
+        }
         return match supervisor_self_test() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -71,6 +99,11 @@ fn main() -> ExitCode {
         || args[1] != OsStr::new(nexa_sandbox_supervisor::SANDBOX_EXECUTABLE_PATH)
     {
         eprintln!("usage: nexa-landlock-exec /usr/bin/wine <fixed sandbox executable>");
+        return ExitCode::FAILURE;
+    }
+
+    if let Err(error) = nexa_sandbox_supervisor::close_unapproved_descriptors() {
+        eprintln!("NexaOS refused launch: descriptor cleanup failed: {error:?}");
         return ExitCode::FAILURE;
     }
 

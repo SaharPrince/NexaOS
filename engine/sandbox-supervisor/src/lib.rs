@@ -11,6 +11,30 @@ use std::path::{Path, PathBuf};
 /// Fixed in-sandbox location for the pinned application executable.
 pub const SANDBOX_EXECUTABLE_PATH: &str = "/tmp/nexa-app/program.exe";
 
+/// Close every inherited descriptor above stdin/stdout/stderr.
+/// There is deliberately no /proc fallback: if close_range is unavailable,
+/// the helper must refuse to reach READY or exec the runtime.
+#[cfg(target_os = "linux")]
+pub fn close_unapproved_descriptors() -> Result<(), GateError> {
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_close_range as libc::c_long,
+            3u32,
+            u32::MAX,
+            0u32,
+        )
+    };
+    if result != 0 {
+        return Err(GateError::DescriptorHandoffFailed);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn close_unapproved_descriptors() -> Result<(), GateError> {
+    Err(GateError::BackendUnavailable)
+}
+
 /// Apply the mandatory Landlock filesystem policy from a dedicated, single-threaded
 /// launcher helper immediately before exec. This must not run in the supervisor.
 #[cfg(target_os = "linux")]
@@ -95,7 +119,7 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
 /// defense-in-depth denylist, not a strict syscall allowlist.
 #[cfg(target_os = "linux")]
 pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
-    use libseccomp::{ScmpAction, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall};
+    use libseccomp::{ScmpAction, ScmpArch, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall};
 
     let task_count = std::fs::read_dir("/proc/self/task")
         .map_err(|_| GateError::SeccompEnforcementFailed)?
@@ -146,8 +170,22 @@ pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
         "fanotify_init",
     ];
 
+    // The helper and packaged Wine host binaries currently support only the
+    // kernel's native Linux syscall ABI. PE32 support is a separate Wine/PE
+    // compatibility question and does not authorize a 32-bit Linux compat ABI.
+    // A future compat ABI must be added before any rules and receive the full
+    // deny policy plus dedicated integration tests.
     let mut filter = ScmpFilterContext::new(ScmpAction::Allow)
         .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    filter
+        .set_act_badarch(ScmpAction::KillProcess)
+        .map_err(|_| GateError::SeccompEnforcementFailed)?;
+    if !filter
+        .is_arch_present(ScmpArch::Native)
+        .map_err(|_| GateError::SeccompEnforcementFailed)?
+    {
+        return Err(GateError::SeccompEnforcementFailed);
+    }
     filter
         .set_ctl_nnp(true)
         .map_err(|_| GateError::SeccompEnforcementFailed)?;
@@ -1638,6 +1676,43 @@ fn parse_proc_status_fields(
 }
 
 #[cfg(target_os = "linux")]
+fn verify_helper_descriptor_numbers(descriptors: &[u32]) -> Result<(), GateError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for descriptor in descriptors {
+        if *descriptor > 2 || !seen.insert(*descriptor) {
+            eprintln!("helper security verification failed check=descriptor_hygiene");
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    // stdin and stdout are the one-shot READY/GO protocol channels. stderr
+    // may be present (or closed) depending on the launcher's logging policy.
+    if !seen.contains(&0) || !seen.contains(&1) {
+        eprintln!("helper security verification failed check=descriptor_hygiene missing_protocol_stream");
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_helper_descriptor_hygiene(pid: u32) -> Result<(), GateError> {
+    let directory = std::fs::read_dir(format!("/proc/{pid}/fd")).map_err(|_| {
+        eprintln!("helper security verification failed check=descriptor_directory_read");
+        GateError::ResourceVerificationFailed
+    })?;
+    let mut descriptors = Vec::new();
+    for entry in directory {
+        let entry = entry.map_err(|_| GateError::ResourceVerificationFailed)?;
+        let name = entry.file_name();
+        let descriptor = name
+            .to_str()
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or(GateError::ResourceVerificationFailed)?;
+        descriptors.push(descriptor);
+    }
+    verify_helper_descriptor_numbers(&descriptors)
+}
+
+#[cfg(target_os = "linux")]
 fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
     let fields = parse_proc_status_fields(status).inspect_err(|_| {
         eprintln!("helper security verification failed check=proc_status_parse");
@@ -2170,6 +2245,9 @@ fn verify_helper_process_security(
         GateError::ResourceVerificationFailed
     })?;
     verify_helper_proc_status(&status)?;
+    // The helper must have closed every inherited pinned runtime/app FD before
+    // READY. Check the live table independently rather than trusting its claim.
+    verify_helper_descriptor_hygiene(pid)?;
     verify_helper_namespace_isolation(pid)?;
     let mountinfo = std::fs::read_to_string(format!("/proc/{pid}/mountinfo")).map_err(|error| {
         eprintln!("helper security verification failed check=mountinfo_read");
@@ -4306,6 +4384,18 @@ mod helper_process_verification_tests {
         assert_eq!(mount_access_summary(&[]), "unspecified");
         let production_options = std::collections::BTreeSet::from(["rw".to_owned()]);
         assert_eq!(mount_access_summary(&production_options), "rw");
+    }
+
+    #[test]
+    fn helper_descriptor_hygiene_allows_only_protocol_standard_streams() {
+        assert_eq!(verify_helper_descriptor_numbers(&[0, 1, 2]), Ok(()));
+        assert_eq!(verify_helper_descriptor_numbers(&[0, 1]), Ok(()));
+        for descriptors in [&[0, 1, 3][..], &[0, 1, 65_536][..], &[0, 1, 1][..], &[1, 2][..]] {
+            assert_eq!(
+                verify_helper_descriptor_numbers(descriptors),
+                Err(GateError::ResourceVerificationFailed)
+            );
+        }
     }
 
     #[test]

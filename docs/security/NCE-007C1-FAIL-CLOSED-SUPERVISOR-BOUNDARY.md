@@ -116,7 +116,7 @@ The transient scope now receives a deterministic per-app unit name (`nexa-app-<v
 
 The Linux planner uses the maintained `rustix` `openat2` API with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV` for the application executable, per-app state directory, and host Bubblewrap executable. Runtime-internal executables are opened relative to the pinned runtime-root descriptor with `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV`. It retains six descriptors: application executable, state directory, Landlock helper, Wine, runtime root, and host Bubblewrap. The systemd scope command executes Bubblewrap through `/proc/self/fd/<pinned-bwrap-fd>`, avoiding a second host pathname lookup after planning.
 
-The verifier first identifies the direct Bubblewrap child created by systemd-run by matching its executable device/inode to the pinned Bubblewrap descriptor. It then scans the scope cgroup for the exact pinned Landlock-helper inode, requires the helper to descend from Bubblewrap, and retains PIDFDs for both processes to guard against PID reuse during the later handshake. The helper checks require distinct user, mount, PID, IPC, network, and UTS namespaces; `NoNewPrivs: 1`; seccomp filter mode with at least one filter; a single thread; and a strict mount allowlist. The allowlist includes the profile mounts, Bubblewrap's standard `/dev` device binds and `/dev/pts`, plus only the optional read-only procfs protections Bubblewrap creates. Before command preparation, the supervisor validates the private user runtime directory and bus socket. It clears the inherited environment and passes only `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, a fixed `PATH`, and `LANG`; stdin/stdout are reserved for the READY/GO pipes and stderr is closed. These verifier routines remain private and are fixture-tested; they are not yet wired to a live helper process.
+The verifier first identifies the direct Bubblewrap child created by systemd-run by matching its executable device/inode to the pinned Bubblewrap descriptor. It then scans the scope cgroup for the exact pinned Landlock-helper inode, requires the helper to descend from Bubblewrap, and retains PIDFDs for both processes to guard against PID reuse during the later handshake. The helper checks require distinct user, mount, PID, IPC, network, and UTS namespaces; `NoNewPrivs: 1`; seccomp filter mode with at least one filter; a single thread; and a strict mount allowlist. The allowlist includes the profile mounts, Bubblewrap's standard `/dev` device binds and `/dev/pts`, plus only the optional read-only procfs protections Bubblewrap creates. Before command preparation, the supervisor validates the private user runtime directory and bus socket. It clears the inherited environment and passes only `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, a fixed `PATH`, and `LANG`; stdin/stdout are reserved for the READY/GO pipes and stderr is closed. The feature-gated QEMU driver now wires these checks into the live harmless READY/GO lifecycle. Before emitting READY, the helper closes every descriptor numbered 3 or higher with close_range; there is no /proc or older-kernel fallback. The supervisor independently enumerates /proc/<pid>/fd while the single-threaded helper is blocked at READY and rejects any descriptor above 2 or any unreadable/ambiguous table. The QEMU fixture deliberately opens an extra /dev/null descriptor before cleanup, proving that the helper removes an unexpected descriptor before GO. These checks do not enable the production backend.
 
 The root directories still require trusted installer ownership and safe update semantics. Descriptor pinning protects the selected inode after successful resolution; it does not by itself prove that a writable or attacker-controlled root directory was trustworthy at the moment it was opened.
 
@@ -131,6 +131,12 @@ The planner rejects setuid and setgid mode bits on the Bubblewrap executable, th
 ### Seccomp hardening baseline
 
 The helper uses the maintained Rust `libseccomp` bindings and requires filter installation to succeed. The current compatibility-conscious profile has a default `Allow` action and explicitly denies selected high-risk interfaces, including ptrace/process-memory access, BPF, perf events, userfaultfd, io_uring, mount/namespace changes, kernel-module loading, key-management syscalls, and fanotify initialization. It also applies conditional seccomp rules to `clone` so any `CLONE_NEW*` namespace flag is denied, while normal thread/process creation without namespace flags remains available. `clone3` is returned as `ENOSYS` because its flags are held behind a pointer that seccomp cannot dereference; compatible runtimes can then fall back to the filtered `clone` interface. The helper verifies that the kernel reports seccomp filter mode after installation. CI invokes harmless probes and requires `name_to_handle_at` to fail with `EPERM` and `clone3` to fail with `ENOSYS`.
+
+
+
+#### Linux host syscall ABI support
+
+The current helper and seccomp policy support only the native Linux syscall ABI of the running NexaOS host. The filter explicitly sets the bad-architecture action to KillProcess and verifies that the native architecture is present; it does not register compatibility ABIs. No 32-bit Linux compatibility syscall ABI is currently supported or implied by the ability to run a 32-bit Windows PE. PE bitness and the Unix-side Wine host ABI are separate. A future 32-bit Unix-side Wine loader or other compatibility ABI requires adding that architecture before any seccomp rules, applying the complete deny policy to it, and adding architecture-specific CI/QEMU probes before it can be supported. Unsupported syscall ABIs terminate the helper process rather than bypassing the native filter.
 
 This is a denylist, not a default-deny syscall allowlist. It is useful defense-in-depth but must not be described as a complete syscall sandbox. Some titles or publisher-supported anti-cheat components may rely on interfaces this profile blocks; those titles remain unsupported until a reviewed, explicit per-app policy is designed and compatibility-tested. NexaOS will not bypass or tamper with anti-cheat protections.
 
@@ -202,10 +208,7 @@ extra data fails closed. The private supervisor code now has a bounded READY-tok
 reader, a verifier that locates and checks the pinned helper in its systemd
 scope, PIDFD handles retained for the helper and Bubblewrap processes, and a
 release primitive that writes GO only after a caller-supplied verification
-callback succeeds. The current code does not yet spawn the scope and connect
-these pieces into one complete lifecycle, nor has the complete helper mount
-profile been validated in QEMU. The backend remains unavailable; no application
-launching is enabled.
+callback succeeds. The feature-gated QEMU smoke driver now spawns the harmless systemd/Bubblewrap scope, connects READY/GO, checks helper and Bubblewrap identity, ancestry, namespaces, mount layout, descriptor hygiene, NoNewPrivs/seccomp state, and effective cgroup controls, then waits for the scope to empty. The test fixture injects an extra descriptor and requires it to be closed before READY. This is not a production application launch. The backend remains unavailable; no Wine or Windows application launching is enabled.
 
 IOWeight remains a systemd scheduling preference, not a bandwidth cap.
 Systemd property readback must match the requested value. The effective
@@ -235,8 +238,9 @@ created. Any failure closes the release pipe and requests whole-scope
 termination; normal completion also waits for the cgroup to become empty.
 The runner is built and staged only when `NEXAOS_SESSION_SMOKE=1`.
 
-This is the first live test of the actual Rust supervisor READY/GO orchestration,
-not authorization for application launches. The Linux backend remains
+The QEMU test also proves descriptor cleanup and independent descriptor-table
+verification at the READY boundary. This is a live test of the actual Rust
+supervisor READY/GO orchestration, not authorization for application launches. The Linux backend remains
 `BackendUnavailable`; the production profile still requires and verifies its
 pinned Wine mount, while this smoke-only profile deliberately omits Wine.
 
