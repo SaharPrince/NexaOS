@@ -1816,9 +1816,7 @@ fn visible_proc_mounts<'a>(
         } else {
             let nearest_parent = visible_by_path
                 .iter()
-                .filter(|(ancestor_path, _)| {
-                    mount_path_is_ancestor(ancestor_path, mount_point)
-                })
+                .filter(|(ancestor_path, _)| mount_path_is_ancestor(ancestor_path, mount_point))
                 .max_by_key(|(ancestor_path, _)| ancestor_path.len())
                 .map(|(_, entry)| entry.mount_id);
 
@@ -4341,7 +4339,7 @@ mod helper_process_verification_tests {
             Err(GateError::ResourceVerificationFailed)
         );
         let extra_mount = format!(
-            "{}\n16 1 8:1 / /run rw - ext4 /dev/root rw",
+            "{}\n20 1 8:1 / /run rw - ext4 /dev/root rw",
             valid_mountinfo()
         );
         assert_eq!(
@@ -4349,7 +4347,7 @@ mod helper_process_verification_tests {
             Err(GateError::ResourceVerificationFailed)
         );
         let missing_app = valid_mountinfo().replace(
-            "2 1 8:1 /program.exe /tmp/nexa-app/program.exe ro - ext4 /dev/root ro\n",
+            "2 6 8:1 /program.exe /tmp/nexa-app/program.exe ro - ext4 /dev/root ro\n",
             "",
         );
         assert_eq!(
