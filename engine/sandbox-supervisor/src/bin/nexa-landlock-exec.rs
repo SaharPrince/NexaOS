@@ -74,7 +74,6 @@ fn main() -> ExitCode {
         };
     }
     if args.len() == 1 && args[0] == OsStr::new("--supervisor-self-test") {
-        #[cfg(feature = "qemu-smoke")]
         if let Err(error) = inject_qemu_descriptor_leak() {
             eprintln!("NexaOS QEMU descriptor-leak fixture failed: {error}");
             return ExitCode::FAILURE;
