@@ -1668,9 +1668,7 @@ fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
     ];
     for (property, passed) in checks {
         if !passed {
-            eprintln!(
-                "helper security verification failed check=proc_status property={property}"
-            );
+            eprintln!("helper security verification failed check=proc_status property={property}");
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -1827,9 +1825,7 @@ fn verify_helper_mount_layout_with_profile(
             || fs_type.is_some_and(|expected| entry.fs_type != expected)
             || entry.mount_point != *expected_path
         {
-            eprintln!(
-                "helper mount verification failed check=mount_policy path={expected_path}"
-            );
+            eprintln!("helper mount verification failed check=mount_policy path={expected_path}");
             return Err(GateError::ResourceVerificationFailed);
         }
     }
