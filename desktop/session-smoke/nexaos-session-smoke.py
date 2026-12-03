@@ -330,6 +330,126 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
             PROBE_FAILURES["bubblewrap_sandbox_mounts"] = detail
             diagnostic("Bubblewrap namespace/FD probe failed: " + detail)
             return False
+
+        # Exercise the descriptor-pinned root mount used by the Rust supervisor.
+        # The path-based probe above cannot detect regressions specific to --ro-bind-fd
+        # on the runtime root, so this second probe verifies /dev directly.
+        descriptor_dev_probe = r"""
+import sys
+
+entry = None
+for line in open("/proc/self/mountinfo", encoding="utf-8"):
+    fields = line.rstrip("\\n").split(" - ", 1)
+    if len(fields) != 2:
+        continue
+    mount_fields = fields[0].split()
+    super_fields = fields[1].split()
+    if len(mount_fields) >= 6 and len(super_fields) >= 3 and mount_fields[4] == "/dev":
+        entry = (mount_fields, super_fields)
+        break
+
+if entry is None:
+    print("NEXAOS_BWRAP_FAILURE:68:dev_mount_missing", file=sys.stderr, flush=True)
+    raise SystemExit(68)
+
+mount_fields, super_fields = entry
+mount_options = mount_fields[5].split(",")
+fs_type = super_fields[0]
+if fs_type != "tmpfs" or "rw" not in mount_options or "ro" in mount_options:
+    print(
+        "NEXAOS_BWRAP_FAILURE:69:dev_mount_mismatch:"
+        f"fs={fs_type}:access={'rw' if 'rw' in mount_options else 'ro' if 'ro' in mount_options else 'unspecified'}:"
+        f"mount={mount_fields[0]}:parent={mount_fields[1]}:source={super_fields[1]}",
+        file=sys.stderr,
+        flush=True,
+    )
+    raise SystemExit(69)
+
+print("NEXAOS_BWRAP_DESCRIPTOR_ROOT_DEV_OK")
+"""
+
+        root_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            descriptor_command = [
+                binary,
+                "--die-with-parent",
+                "--new-session",
+                "--unshare-user",
+                "--unshare-pid",
+                "--unshare-ipc",
+                "--unshare-net",
+                "--unshare-uts",
+                "--ro-bind-fd",
+                str(root_fd),
+                "/",
+                "--tmpfs",
+                "/sys",
+                "--tmpfs",
+                "/run",
+                "--dir",
+                "/proc",
+                "--proc",
+                "/proc",
+                "--dir",
+                "/dev",
+                "--dev",
+                "/dev",
+                "--tmpfs",
+                "/tmp",
+                "--tmpfs",
+                "/home",
+                "--dir",
+                "/home/nexa",
+                "--chdir",
+                "/home/nexa",
+                "--clearenv",
+                "--setenv",
+                "PATH",
+                "/usr/bin:/bin",
+                "--setenv",
+                "LANG",
+                "C.UTF-8",
+                "--",
+                python,
+                "-c",
+                descriptor_dev_probe,
+            ]
+            descriptor_result = subprocess.run(
+                descriptor_command,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                pass_fds=(root_fd,),
+                env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+            )
+        finally:
+            os.close(root_fd)
+
+        if (
+            descriptor_result.returncode != 0
+            or descriptor_result.stdout.strip() != "NEXAOS_BWRAP_DESCRIPTOR_ROOT_DEV_OK"
+        ):
+            marker = next(
+                (
+                    line.strip()
+                    for line in (descriptor_result.stderr or "").splitlines()
+                    if line.startswith("NEXAOS_BWRAP_FAILURE:")
+                ),
+                None,
+            )
+            detail = marker or f"descriptor_root_exit_status_{descriptor_result.returncode}"
+            if not marker:
+                output = safe_probe_output(
+                    descriptor_result.stderr or descriptor_result.stdout or ""
+                )
+                if output:
+                    detail += ":" + output
+            PROBE_FAILURES["bubblewrap_sandbox_mounts"] = detail
+            diagnostic("Bubblewrap descriptor-root /dev probe failed: " + detail)
+            return False
+
+        diagnostic("Bubblewrap descriptor-root /dev mount probe: passed")
         return True
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         detail = "exception:" + type(error).__name__
