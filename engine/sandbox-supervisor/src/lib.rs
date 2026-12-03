@@ -4160,7 +4160,7 @@ mod helper_process_verification_tests {
             "rw+ro"
         );
         assert_eq!(mount_access_summary(&[]), "unspecified");
-        let production_options = ["rw".to_owned()].into_iter().collect::<std::collections::BTreeSet<_>>();
+        let production_options = std::collections::BTreeSet::from(["rw".to_owned()]);
         assert_eq!(mount_access_summary(&production_options), "rw");
     }
 
