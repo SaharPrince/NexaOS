@@ -1751,7 +1751,10 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
 
 #[cfg(target_os = "linux")]
 fn mount_access_summary(options: &[String]) -> &'static str {
-    match (options.iter().any(|option| option == "rw"), options.iter().any(|option| option == "ro")) {
+    match (
+        options.iter().any(|option| option == "rw"),
+        options.iter().any(|option| option == "ro"),
+    ) {
         (true, false) => "rw",
         (false, true) => "ro",
         (true, true) => "rw+ro",
