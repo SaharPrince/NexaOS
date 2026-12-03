@@ -1151,8 +1151,9 @@ impl BubblewrapLayout {
         arg!("/proc");
         arg!("--proc");
         arg!("/proc");
-        arg!("--dir");
-        arg!("/dev");
+        // Bubblewrap --dev creates its own destination directory and mounts
+        // a fresh writable tmpfs. Do not pre-create /dev separately: that
+        // can leave the recursively bound host device mount visible.
         arg!("--dev");
         arg!("/dev");
         // Bounded private temporary storage: 256 MiB maximum, sticky 1777.
@@ -2653,8 +2654,9 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
     arg!("/proc");
     arg!("--proc");
     arg!("/proc");
-    arg!("--dir");
-    arg!("/dev");
+    // Bubblewrap --dev creates its own destination directory and mounts
+    // a fresh writable tmpfs. Do not pre-create /dev separately: that
+    // can leave the recursively bound host device mount visible.
     arg!("--dev");
     arg!("/dev");
     arg!("--perms");
@@ -3034,6 +3036,14 @@ mod tests {
             assert!(args.iter().any(|arg| arg == required), "missing {required}");
         }
         assert!(!args.iter().any(|arg| arg == "sh" || arg == "-c"));
+        assert!(
+            args.windows(2).any(|pair| pair == ["--dev", "/dev"]),
+            "Bubblewrap must create its private /dev tmpfs"
+        );
+        assert!(
+            !args.windows(2).any(|pair| pair == ["--dir", "/dev"]),
+            "do not pre-create /dev over the inherited host device mount"
+        );
         assert!(!args.iter().any(|arg| arg.contains("state/demo-app")));
         assert_eq!(
             args.iter().filter(|arg| *arg == "--ro-bind-fd").count(),
