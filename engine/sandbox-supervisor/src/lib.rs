@@ -1638,19 +1638,41 @@ fn parse_proc_status_fields(
 
 #[cfg(target_os = "linux")]
 fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
-    let fields = parse_proc_status_fields(status)?;
-    if fields.get("NoNewPrivs").map(String::as_str) != Some("1")
-        || fields.get("Seccomp").map(String::as_str) != Some("2")
-        || fields
-            .get("Threads")
-            .and_then(|value| value.parse::<u32>().ok())
-            != Some(1)
-        || fields
-            .get("Seccomp_filters")
-            .and_then(|value| value.parse::<u32>().ok())
-            .is_none_or(|count| count == 0)
-    {
-        return Err(GateError::ResourceVerificationFailed);
+    let fields = parse_proc_status_fields(status).map_err(|error| {
+        eprintln!("helper security verification failed check=proc_status_parse");
+        error
+    })?;
+    let checks = [
+        (
+            "NoNewPrivs",
+            fields.get("NoNewPrivs").map(String::as_str) == Some("1"),
+        ),
+        (
+            "Seccomp",
+            fields.get("Seccomp").map(String::as_str) == Some("2"),
+        ),
+        (
+            "Threads",
+            fields
+                .get("Threads")
+                .and_then(|value| value.parse::<u32>().ok())
+                == Some(1),
+        ),
+        (
+            "Seccomp_filters",
+            fields
+                .get("Seccomp_filters")
+                .and_then(|value| value.parse::<u32>().ok())
+                .is_some_and(|count| count > 0),
+        ),
+    ];
+    for (property, passed) in checks {
+        if !passed {
+            eprintln!(
+                "helper security verification failed check=proc_status property={property}"
+            );
+            return Err(GateError::ResourceVerificationFailed);
+        }
     }
     Ok(())
 }
@@ -1660,11 +1682,22 @@ fn verify_helper_namespace_isolation(pid: u32) -> Result<(), GateError> {
     use std::os::unix::fs::MetadataExt;
 
     for namespace in ["user", "mnt", "pid", "ipc", "net", "uts"] {
-        let helper = std::fs::metadata(format!("/proc/{pid}/ns/{namespace}"))
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
-        let host = std::fs::metadata(format!("/proc/self/ns/{namespace}"))
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        let helper = std::fs::metadata(format!("/proc/{pid}/ns/{namespace}")).map_err(|_| {
+            eprintln!(
+                "helper security verification failed check=namespace_read namespace={namespace}"
+            );
+            GateError::ResourceVerificationFailed
+        })?;
+        let host = std::fs::metadata(format!("/proc/self/ns/{namespace}")).map_err(|_| {
+            eprintln!(
+                "helper security verification failed check=host_namespace_read namespace={namespace}"
+            );
+            GateError::ResourceVerificationFailed
+        })?;
         if helper.dev() == host.dev() && helper.ino() == host.ino() {
+            eprintln!(
+                "helper security verification failed check=namespace_isolation namespace={namespace}"
+            );
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -1749,14 +1782,19 @@ fn verify_helper_mount_layout_with_profile(
         ("/proc/irq", "ro", Some("proc"), false),
         ("/proc/bus", "ro", Some("proc"), false),
     ];
-    let entries = parse_proc_mountinfo(mountinfo)?;
+    let entries = parse_proc_mountinfo(mountinfo).map_err(|error| {
+        eprintln!("helper mount verification failed check=parse_mountinfo");
+        error
+    })?;
     let mut observed_paths = std::collections::BTreeSet::new();
 
     for entry in &entries {
         if !observed_paths.insert(entry.mount_point.as_str()) {
+            eprintln!("helper mount verification failed check=duplicate_mountpoint");
             return Err(GateError::ResourceVerificationFailed);
         }
         if !require_wine_mount && entry.mount_point == "/usr/bin/wine" {
+            eprintln!("helper mount verification failed check=unexpected_wine_mount");
             return Err(GateError::ResourceVerificationFailed);
         }
         // The smoke-only runtime uses the host root as a read-only fixture.
@@ -1767,14 +1805,21 @@ fn verify_helper_mount_layout_with_profile(
                 || !entry.options.contains("rw")
                 || entry.options.contains("ro")
             {
+                eprintln!(
+                    "helper mount verification failed check=smoke_mask_mount path={}",
+                    entry.mount_point
+                );
                 return Err(GateError::ResourceVerificationFailed);
             }
             continue;
         }
-        let (expected_path, access, fs_type, _) = EXPECTED
+        let Some((expected_path, access, fs_type, _)) = EXPECTED
             .iter()
             .find(|(path, _, _, _)| *path == entry.mount_point)
-            .ok_or(GateError::ResourceVerificationFailed)?;
+        else {
+            eprintln!("helper mount verification failed check=unexpected_mountpoint");
+            return Err(GateError::ResourceVerificationFailed);
+        };
         if !entry.options.contains(*access)
             || entry
                 .options
@@ -1782,6 +1827,9 @@ fn verify_helper_mount_layout_with_profile(
             || fs_type.is_some_and(|expected| entry.fs_type != expected)
             || entry.mount_point != *expected_path
         {
+            eprintln!(
+                "helper mount verification failed check=mount_policy path={expected_path}"
+            );
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -1789,6 +1837,7 @@ fn verify_helper_mount_layout_with_profile(
     for (path, _, _, required) in EXPECTED {
         let required = required && (require_wine_mount || path != "/usr/bin/wine");
         if required && !observed_paths.contains(path) {
+            eprintln!("helper mount verification failed check=required_mount_missing path={path}");
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -1960,18 +2009,30 @@ fn verify_helper_process_security(
     pinned_helper: &std::fs::File,
     require_wine_mount: bool,
 ) -> Result<std::os::fd::OwnedFd, GateError> {
-    let pidfd = pin_process_executable(pid, pinned_helper)?;
+    let pidfd = pin_process_executable(pid, pinned_helper).map_err(|error| {
+        eprintln!("helper security verification failed check=executable_identity");
+        error
+    })?;
 
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).map_err(|error| {
+        eprintln!("helper security verification failed check=proc_status_read");
+        let _ = error;
+        GateError::ResourceVerificationFailed
+    })?;
     verify_helper_proc_status(&status)?;
     verify_helper_namespace_isolation(pid)?;
-    let mountinfo = std::fs::read_to_string(format!("/proc/{pid}/mountinfo"))
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let mountinfo = std::fs::read_to_string(format!("/proc/{pid}/mountinfo")).map_err(|error| {
+        eprintln!("helper security verification failed check=mountinfo_read");
+        let _ = error;
+        GateError::ResourceVerificationFailed
+    })?;
     verify_helper_mount_layout_with_profile(&mountinfo, require_wine_mount)?;
     // The pinned helper emits READY only after its hard-requirement Landlock
     // policy and seccomp filter both succeed.
-    ensure_pidfd_alive(&pidfd)?;
+    ensure_pidfd_alive(&pidfd).map_err(|error| {
+        eprintln!("helper security verification failed check=pidfd_alive");
+        error
+    })?;
     Ok(pidfd)
 }
 
