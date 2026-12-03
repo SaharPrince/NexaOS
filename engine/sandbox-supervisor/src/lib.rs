@@ -1638,9 +1638,8 @@ fn parse_proc_status_fields(
 
 #[cfg(target_os = "linux")]
 fn verify_helper_proc_status(status: &str) -> Result<(), GateError> {
-    let fields = parse_proc_status_fields(status).map_err(|error| {
+    let fields = parse_proc_status_fields(status).inspect_err(|_| {
         eprintln!("helper security verification failed check=proc_status_parse");
-        error
     })?;
     let checks = [
         (
@@ -1780,9 +1779,8 @@ fn verify_helper_mount_layout_with_profile(
         ("/proc/irq", "ro", Some("proc"), false),
         ("/proc/bus", "ro", Some("proc"), false),
     ];
-    let entries = parse_proc_mountinfo(mountinfo).map_err(|error| {
+    let entries = parse_proc_mountinfo(mountinfo).inspect_err(|_| {
         eprintln!("helper mount verification failed check=parse_mountinfo");
-        error
     })?;
     let mut observed_paths = std::collections::BTreeSet::new();
 
@@ -2005,9 +2003,8 @@ fn verify_helper_process_security(
     pinned_helper: &std::fs::File,
     require_wine_mount: bool,
 ) -> Result<std::os::fd::OwnedFd, GateError> {
-    let pidfd = pin_process_executable(pid, pinned_helper).map_err(|error| {
+    let pidfd = pin_process_executable(pid, pinned_helper).inspect_err(|_| {
         eprintln!("helper security verification failed check=executable_identity");
-        error
     })?;
 
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).map_err(|error| {
@@ -2025,9 +2022,8 @@ fn verify_helper_process_security(
     verify_helper_mount_layout_with_profile(&mountinfo, require_wine_mount)?;
     // The pinned helper emits READY only after its hard-requirement Landlock
     // policy and seccomp filter both succeed.
-    ensure_pidfd_alive(&pidfd).map_err(|error| {
+    ensure_pidfd_alive(&pidfd).inspect_err(|_| {
         eprintln!("helper security verification failed check=pidfd_alive");
-        error
     })?;
     Ok(pidfd)
 }
