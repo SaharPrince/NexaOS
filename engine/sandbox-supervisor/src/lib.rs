@@ -1705,6 +1705,8 @@ fn verify_helper_namespace_isolation(pid: u32) -> Result<(), GateError> {
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProcMountInfoEntry {
+    mount_id: u64,
+    parent_id: u64,
     mount_point: String,
     options: std::collections::BTreeSet<String>,
     fs_type: String,
@@ -1726,7 +1728,7 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
         let mount_id = fields[0]
             .parse::<u64>()
             .map_err(|_| GateError::ResourceVerificationFailed)?;
-        let _parent_id = fields[1]
+        let parent_id = fields[1]
             .parse::<u64>()
             .map_err(|_| GateError::ResourceVerificationFailed)?;
         if mount_id == 0 || !mount_ids.insert(mount_id) || !fields[4].starts_with("/") {
@@ -1739,6 +1741,8 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
             .collect();
         let fs_type = fields[separator + 1].to_owned();
         entries.push(ProcMountInfoEntry {
+            mount_id,
+            parent_id,
             mount_point: fields[4].to_owned(),
             options,
             fs_type,
@@ -1748,6 +1752,128 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
         return Err(GateError::ResourceVerificationFailed);
     }
     Ok(entries)
+}
+
+#[cfg(target_os = "linux")]
+fn mount_path_is_ancestor(ancestor: &str, path: &str) -> bool {
+    if ancestor == "/" {
+        path != "/"
+    } else {
+        path.strip_prefix(ancestor)
+            .is_some_and(|suffix| suffix.starts_with("/"))
+    }
+}
+
+/// Return only mount records that are visible through the process root.
+///
+/// Linux mountinfo includes mounts hidden by a later mount at the same path.
+/// The newer mount's parent_id points to the mount it covers, so taking the
+/// first matching path can incorrectly validate an obsolete host mount. For
+/// each mountpoint, follow that same-path parent chain to its unique top layer,
+/// then retain it only when the chain is attached to the visible nearest
+/// ancestor mount. This also excludes descendants that remain underneath a
+/// hidden parent mount (for example an inherited /dev/shm below an old /dev).
+#[cfg(target_os = "linux")]
+fn visible_proc_mounts<'a>(
+    entries: &'a [ProcMountInfoEntry],
+) -> Result<Vec<&'a ProcMountInfoEntry>, GateError> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut by_id = BTreeMap::new();
+    let mut by_path: BTreeMap<&str, Vec<&ProcMountInfoEntry>> = BTreeMap::new();
+    for entry in entries {
+        if by_id.insert(entry.mount_id, entry).is_some() {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        by_path
+            .entry(entry.mount_point.as_str())
+            .or_default()
+            .push(entry);
+    }
+
+    // Process parents before descendants so each child can be checked against
+    // the effective mount that actually covers its nearest mounted ancestor.
+    let mut groups: Vec<_> = by_path.into_iter().collect();
+    groups.sort_by(|left, right| {
+        left.0
+            .len()
+            .cmp(&right.0.len())
+            .then_with(|| left.0.cmp(right.0))
+    });
+
+    let mut visible_by_path: BTreeMap<&str, &'a ProcMountInfoEntry> = BTreeMap::new();
+    for (mount_point, group) in groups {
+        let group_ids: BTreeSet<u64> = group.iter().map(|entry| entry.mount_id).collect();
+        let parent_ids_in_group: BTreeSet<u64> = group
+            .iter()
+            .map(|entry| entry.parent_id)
+            .filter(|parent_id| group_ids.contains(parent_id))
+            .collect();
+        let topmost: Vec<_> = group
+            .iter()
+            .copied()
+            .filter(|entry| !parent_ids_in_group.contains(&entry.mount_id))
+            .collect();
+        if topmost.len() != 1 {
+            eprintln!(
+                "helper mount verification failed check=mount_stack_topology path={mount_point}"
+            );
+            return Err(GateError::ResourceVerificationFailed);
+        }
+
+        // A stack at one pathname is a single parent chain: newest -> older
+        // -> underlying mount. Reject branching, disconnected, or cyclic data.
+        let mut current = topmost[0];
+        let mut visited = BTreeSet::new();
+        loop {
+            if !visited.insert(current.mount_id) {
+                eprintln!(
+                    "helper mount verification failed check=mount_stack_cycle path={mount_point}"
+                );
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            if !group_ids.contains(&current.parent_id) {
+                break;
+            }
+            current = by_id
+                .get(&current.parent_id)
+                .copied()
+                .ok_or(GateError::ResourceVerificationFailed)?;
+        }
+        if visited.len() != group.len() {
+            eprintln!(
+                "helper mount verification failed check=mount_stack_disconnected path={mount_point}"
+            );
+            return Err(GateError::ResourceVerificationFailed);
+        }
+
+        // The bottom layer of a stack must be attached to the topmost visible
+        // mount at its nearest mounted ancestor. A mismatch means this entire
+        // subtree is hidden beneath an obsolete ancestor mount and is not
+        // reachable through the process root.
+        let attached_to_visible_parent = if mount_point == "/" {
+            true
+        } else {
+            let nearest_parent = visible_by_path
+                .iter()
+                .filter(|(ancestor_path, _)| {
+                    mount_path_is_ancestor(ancestor_path, mount_point)
+                })
+                .max_by_key(|(ancestor_path, _)| ancestor_path.len())
+                .map(|(_, entry)| entry.mount_id);
+            nearest_parent == Some(current.parent_id)
+        };
+
+        if attached_to_visible_parent {
+            visible_by_path.insert(mount_point, topmost[0]);
+        }
+    }
+
+    if !visible_by_path.contains_key("/") {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+
+    Ok(visible_by_path.into_values().collect())
 }
 
 #[cfg(target_os = "linux")]
@@ -1798,13 +1924,15 @@ fn verify_helper_mount_layout_with_profile(
     let entries = parse_proc_mountinfo(mountinfo).inspect_err(|_| {
         eprintln!("helper mount verification failed check=parse_mountinfo");
     })?;
-    let mut observed_paths = std::collections::BTreeSet::new();
+    let visible_entries = visible_proc_mounts(&entries).inspect_err(|_| {
+        eprintln!("helper mount verification failed check=visible_mount_tree");
+    })?;
+    let observed_paths: std::collections::BTreeSet<&str> = visible_entries
+        .iter()
+        .map(|entry| entry.mount_point.as_str())
+        .collect();
 
-    for entry in &entries {
-        if !observed_paths.insert(entry.mount_point.as_str()) {
-            eprintln!("helper mount verification failed check=duplicate_mountpoint");
-            return Err(GateError::ResourceVerificationFailed);
-        }
+    for entry in &visible_entries {
         if !require_wine_mount && entry.mount_point == "/usr/bin/wine" {
             eprintln!("helper mount verification failed check=unexpected_wine_mount");
             return Err(GateError::ResourceVerificationFailed);
@@ -4142,15 +4270,15 @@ mod helper_process_verification_tests {
     fn valid_mountinfo() -> String {
         [
             "1 0 8:1 / / ro - ext4 /dev/root ro",
-            "2 1 8:1 /program.exe /tmp/nexa-app/program.exe ro - ext4 /dev/root ro",
+            "2 6 8:1 /program.exe /tmp/nexa-app/program.exe ro - ext4 /dev/root ro",
             "3 1 8:1 /helper /usr/lib/nexaos/nexa-landlock-exec ro - ext4 /dev/root ro",
             "4 1 8:1 /wine /usr/bin/wine ro - ext4 /dev/root ro",
             "16 1 0:44 / /home rw - tmpfs tmpfs rw",
-            "5 1 8:1 /state /home/nexa rw - ext4 /dev/root rw",
+            "5 16 8:1 /state /home/nexa rw - ext4 /dev/root rw",
             "6 1 0:40 / /tmp rw - tmpfs tmpfs rw",
             "7 1 0:41 / /proc rw - proc proc rw",
             "8 1 0:42 / /dev rw - tmpfs tmpfs rw",
-            "9 1 0:43 / /dev/pts rw - devpts devpts rw",
+            "9 8 0:43 / /dev/pts rw - devpts devpts rw",
             "10 8 0:5 /null /dev/null rw - devtmpfs devtmpfs rw",
             "11 8 0:5 /zero /dev/zero rw - devtmpfs devtmpfs rw",
             "12 8 0:5 /full /dev/full rw - devtmpfs devtmpfs rw",
@@ -4221,10 +4349,61 @@ mod helper_process_verification_tests {
             Err(GateError::ResourceVerificationFailed)
         );
         let optional_proc_mounts = format!(
-            "{}\n17 1 0:41 /sys /proc/sys ro - proc proc rw\n18 1 0:41 /irq /proc/irq ro - proc proc rw\n19 8 0:5 /console /dev/console rw - devtmpfs devtmpfs rw",
+            "{}\n17 7 0:41 /sys /proc/sys ro - proc proc rw\n18 7 0:41 /irq /proc/irq ro - proc proc rw\n19 8 0:5 /console /dev/console rw - devtmpfs devtmpfs rw",
             valid_mountinfo()
         );
         assert_eq!(verify_helper_mount_layout(&optional_proc_mounts), Ok(()));
+    }
+
+    #[test]
+    fn helper_mount_layout_selects_visible_mounts_from_stacked_mountinfo() {
+        let stacked = valid_mountinfo()
+            .replace(
+                "8 1 0:42 / /dev rw - tmpfs tmpfs rw",
+                concat!(
+                    "8 1 0:42 / /dev ro - devtmpfs udev ro\\n",
+                    "20 8 0:52 / /dev rw - tmpfs tmpfs rw"
+                ),
+            )
+            .replace(
+                "9 8 0:43 / /dev/pts rw - devpts devpts rw",
+                concat!(
+                    "9 8 0:43 / /dev/pts rw - devpts devpts rw\\n",
+                    "21 20 0:53 / /dev/pts rw - devpts devpts rw"
+                ),
+            )
+            .replace("10 8 0:5", "10 20 0:5")
+            .replace("11 8 0:5", "11 20 0:5")
+            .replace("12 8 0:5", "12 20 0:5")
+            .replace("13 8 0:5", "13 20 0:5")
+            .replace("14 8 0:5", "14 20 0:5")
+            .replace("15 8 0:5", "15 20 0:5")
+            .replace(
+                "16 1 0:44 / /home rw - tmpfs tmpfs rw",
+                concat!(
+                    "16 1 0:44 / /home rw - tmpfs tmpfs rw\\n",
+                    "22 8 0:54 / /dev/shm rw - tmpfs tmpfs rw"
+                ),
+            );
+        assert_eq!(verify_helper_mount_layout(&stacked), Ok(()));
+
+        let exposed_host_dev = stacked.replace(
+            "20 8 0:52 / /dev rw - tmpfs tmpfs rw",
+            "20 8 0:52 / /dev ro - devtmpfs udev ro",
+        );
+        assert_eq!(
+            verify_helper_mount_layout(&exposed_host_dev),
+            Err(GateError::ResourceVerificationFailed)
+        );
+
+        let ambiguous_stack = format!(
+            "{}\\n20 1 0:52 / /dev rw - tmpfs tmpfs rw",
+            valid_mountinfo()
+        );
+        assert_eq!(
+            verify_helper_mount_layout(&ambiguous_stack),
+            Err(GateError::ResourceVerificationFailed)
+        );
     }
 
     #[test]
