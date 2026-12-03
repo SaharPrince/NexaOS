@@ -1750,6 +1750,16 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
 }
 
 #[cfg(target_os = "linux")]
+fn mount_access_summary(options: &[String]) -> &'static str {
+    match (options.iter().any(|option| option == "rw"), options.iter().any(|option| option == "ro")) {
+        (true, false) => "rw",
+        (false, true) => "ro",
+        (true, true) => "rw+ro",
+        (false, false) => "unspecified",
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn verify_helper_mount_layout_with_profile(
     mountinfo: &str,
     require_wine_mount: bool,
@@ -1823,7 +1833,14 @@ fn verify_helper_mount_layout_with_profile(
             || fs_type.is_some_and(|expected| entry.fs_type != expected)
             || entry.mount_point != *expected_path
         {
-            eprintln!("helper mount verification failed check=mount_policy path={expected_path}");
+            eprintln!(
+                "helper mount verification failed check=mount_policy path={} expected={}/{} actual={}/{}",
+                expected_path,
+                access,
+                fs_type.unwrap_or("any"),
+                mount_access_summary(&entry.options),
+                entry.fs_type
+            );
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -4127,6 +4144,17 @@ mod helper_process_verification_tests {
             "15 8 0:5 /tty /dev/tty rw - devtmpfs devtmpfs rw",
         ]
         .join("\n")
+    }
+
+    #[test]
+    fn mount_access_summary_reports_read_write_and_conflicting_flags() {
+        assert_eq!(mount_access_summary(&["rw".to_owned()]), "rw");
+        assert_eq!(mount_access_summary(&["ro".to_owned()]), "ro");
+        assert_eq!(
+            mount_access_summary(&["rw".to_owned(), "ro".to_owned()]),
+            "rw+ro"
+        );
+        assert_eq!(mount_access_summary(&[]), "unspecified");
     }
 
     #[test]
