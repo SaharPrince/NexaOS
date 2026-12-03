@@ -3016,6 +3016,9 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             };
             let _ = child.kill();
             let _ = wait_child_bounded(&mut child, Duration::from_secs(3));
+            if !cleanup_failed {
+                cleanup.disarm();
+            }
             if cleanup_failed {
                 // Keep the cleanup guard armed: its Drop implementation makes
                 // a final asynchronous whole-scope termination request.
