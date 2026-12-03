@@ -39,7 +39,7 @@ where
     Ok(())
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn inject_qemu_descriptor_leak() -> Result<(), String> {
     use std::os::fd::IntoRawFd;
 
