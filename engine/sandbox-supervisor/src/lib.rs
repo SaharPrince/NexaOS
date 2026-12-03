@@ -1766,13 +1766,12 @@ fn mount_path_is_ancestor(ancestor: &str, path: &str) -> bool {
 
 /// Return only mount records that are visible through the process root.
 ///
-/// Linux mountinfo includes mounts hidden by a later mount at the same path.
-/// The newer mount's parent_id points to the mount it covers, so taking the
-/// first matching path can incorrectly validate an obsolete host mount. For
-/// each mountpoint, follow that same-path parent chain to its unique top layer,
-/// then retain it only when the chain is attached to the visible nearest
-/// ancestor mount. This also excludes descendants that remain underneath a
-/// hidden parent mount (for example an inherited /dev/shm below an old /dev).
+/// Linux mountinfo includes mount layers that are hidden beneath a later mount.
+/// A newly stacked mount points to the layer it covers through parent_id. For
+/// nested mountpoints, however, a mount below an obsolete parent layer is not
+/// visible even if it is the only record at its own pathname. Resolve each
+/// pathname from its visible parent: select the unique base layer attached to
+/// that parent, then follow same-path child layers to the visible top layer.
 #[cfg(target_os = "linux")]
 fn visible_proc_mounts<'a>(
     entries: &'a [ProcMountInfoEntry],
@@ -1791,8 +1790,8 @@ fn visible_proc_mounts<'a>(
             .push(entry);
     }
 
-    // Process parents before descendants so each child can be checked against
-    // the effective mount that actually covers its nearest mounted ancestor.
+    // Process ancestors before descendants so every mountpoint is resolved
+    // against the mount that actually covers its nearest mounted parent.
     let mut groups: Vec<_> = by_path.into_iter().collect();
     groups.sort_by(|left, right| {
         left.0
@@ -1804,55 +1803,16 @@ fn visible_proc_mounts<'a>(
     let mut visible_by_path: BTreeMap<&str, &'a ProcMountInfoEntry> = BTreeMap::new();
     for (mount_point, group) in groups {
         let group_ids: BTreeSet<u64> = group.iter().map(|entry| entry.mount_id).collect();
-        let parent_ids_in_group: BTreeSet<u64> = group
-            .iter()
-            .map(|entry| entry.parent_id)
-            .filter(|parent_id| group_ids.contains(parent_id))
-            .collect();
-        let topmost: Vec<_> = group
-            .iter()
-            .copied()
-            .filter(|entry| !parent_ids_in_group.contains(&entry.mount_id))
-            .collect();
-        if topmost.len() != 1 {
-            eprintln!(
-                "helper mount verification failed check=mount_stack_topology path={mount_point}"
-            );
-            return Err(GateError::ResourceVerificationFailed);
-        }
 
-        // A stack at one pathname is a single parent chain: newest -> older
-        // -> underlying mount. Reject branching, disconnected, or cyclic data.
-        let mut current = topmost[0];
-        let mut visited = BTreeSet::new();
-        loop {
-            if !visited.insert(current.mount_id) {
-                eprintln!(
-                    "helper mount verification failed check=mount_stack_cycle path={mount_point}"
-                );
-                return Err(GateError::ResourceVerificationFailed);
-            }
-            if !group_ids.contains(&current.parent_id) {
-                break;
-            }
-            current = by_id
-                .get(&current.parent_id)
+        let base_layers: Vec<_> = if mount_point == "/" {
+            // The process root's parent can be outside its visible root and
+            // therefore absent from mountinfo. A root stack has one base layer
+            // whose parent is not another layer at "/".
+            group
+                .iter()
                 .copied()
-                .ok_or(GateError::ResourceVerificationFailed)?;
-        }
-        if visited.len() != group.len() {
-            eprintln!(
-                "helper mount verification failed check=mount_stack_disconnected path={mount_point}"
-            );
-            return Err(GateError::ResourceVerificationFailed);
-        }
-
-        // The bottom layer of a stack must be attached to the topmost visible
-        // mount at its nearest mounted ancestor. A mismatch means this entire
-        // subtree is hidden beneath an obsolete ancestor mount and is not
-        // reachable through the process root.
-        let attached_to_visible_parent = if mount_point == "/" {
-            true
+                .filter(|entry| !group_ids.contains(&entry.parent_id))
+                .collect()
         } else {
             let nearest_parent = visible_by_path
                 .iter()
@@ -1861,12 +1821,60 @@ fn visible_proc_mounts<'a>(
                 })
                 .max_by_key(|(ancestor_path, _)| ancestor_path.len())
                 .map(|(_, entry)| entry.mount_id);
-            nearest_parent == Some(current.parent_id)
+
+            let Some(nearest_parent) = nearest_parent else {
+                // No visible ancestor means this path is underneath a hidden
+                // mount tree and cannot be reached from the process root.
+                continue;
+            };
+            group
+                .iter()
+                .copied()
+                .filter(|entry| entry.parent_id == nearest_parent)
+                .collect()
         };
 
-        if attached_to_visible_parent {
-            visible_by_path.insert(mount_point, topmost[0]);
+        if base_layers.is_empty() {
+            // This record belongs to a hidden ancestor mount, not the visible
+            // tree. Required visible paths are checked after this traversal.
+            continue;
         }
+        if base_layers.len() != 1 {
+            eprintln!(
+                "helper mount verification failed check=mount_stack_ambiguous path={mount_point}"
+            );
+            return Err(GateError::ResourceVerificationFailed);
+        }
+
+        // Starting at the visible base, follow mounts stacked at this exact
+        // pathname. Reject ambiguous branches instead of choosing by file order.
+        let mut current = base_layers[0];
+        let mut visited = BTreeSet::new();
+        loop {
+            if !visited.insert(current.mount_id) {
+                eprintln!(
+                    "helper mount verification failed check=mount_stack_cycle path={mount_point}"
+                );
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            let next_layers: Vec<_> = group
+                .iter()
+                .copied()
+                .filter(|entry| entry.parent_id == current.mount_id)
+                .collect();
+            if next_layers.is_empty() {
+                break;
+            }
+            if next_layers.len() != 1 {
+                eprintln!(
+                    "helper mount verification failed check=mount_stack_branch path={mount_point}"
+                );
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            current = next_layers[0];
+        }
+
+        visible_by_path.insert(mount_point, current);
     }
 
     if !visible_by_path.contains_key("/") {
@@ -4361,14 +4369,14 @@ mod helper_process_verification_tests {
             .replace(
                 "8 1 0:42 / /dev rw - tmpfs tmpfs rw",
                 concat!(
-                    "8 1 0:42 / /dev ro - devtmpfs udev ro\\n",
+                    "8 1 0:42 / /dev ro - devtmpfs udev ro\n",
                     "20 8 0:52 / /dev rw - tmpfs tmpfs rw"
                 ),
             )
             .replace(
                 "9 8 0:43 / /dev/pts rw - devpts devpts rw",
                 concat!(
-                    "9 8 0:43 / /dev/pts rw - devpts devpts rw\\n",
+                    "9 8 0:43 / /dev/pts rw - devpts devpts rw\n",
                     "21 20 0:53 / /dev/pts rw - devpts devpts rw"
                 ),
             )
@@ -4381,7 +4389,7 @@ mod helper_process_verification_tests {
             .replace(
                 "16 1 0:44 / /home rw - tmpfs tmpfs rw",
                 concat!(
-                    "16 1 0:44 / /home rw - tmpfs tmpfs rw\\n",
+                    "16 1 0:44 / /home rw - tmpfs tmpfs rw\n",
                     "22 8 0:54 / /dev/shm rw - tmpfs tmpfs rw"
                 ),
             );
@@ -4397,7 +4405,7 @@ mod helper_process_verification_tests {
         );
 
         let ambiguous_stack = format!(
-            "{}\\n20 1 0:52 / /dev rw - tmpfs tmpfs rw",
+            "{}\n20 1 0:52 / /dev rw - tmpfs tmpfs rw",
             valid_mountinfo()
         );
         assert_eq!(
