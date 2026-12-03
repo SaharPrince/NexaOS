@@ -2518,7 +2518,10 @@ fn stop_scope_bounded(unit_name: &str) -> Result<(), GateError> {
     ]);
     let output = run_command_bounded(&mut kill, std::time::Duration::from_secs(3), false)?;
     if !output.status.success() {
-        eprintln!("supervisor cleanup step=kill_scope status={}", output.status);
+        eprintln!(
+            "supervisor cleanup step=kill_scope status={}",
+            output.status
+        );
         return Err(GateError::ResourceVerificationFailed);
     }
 
@@ -2526,7 +2529,10 @@ fn stop_scope_bounded(unit_name: &str) -> Result<(), GateError> {
     stop.args(["--user", "--no-block", "stop", unit_name]);
     let output = run_command_bounded(&mut stop, std::time::Duration::from_secs(3), false)?;
     if !output.status.success() {
-        eprintln!("supervisor cleanup step=stop_scope status={}", output.status);
+        eprintln!(
+            "supervisor cleanup step=stop_scope status={}",
+            output.status
+        );
         return Err(GateError::ResourceVerificationFailed);
     }
     Ok(())
