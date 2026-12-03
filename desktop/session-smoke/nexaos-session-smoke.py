@@ -337,29 +337,97 @@ print("NEXAOS_BWRAP_FD_NAMESPACE_OK")
         descriptor_dev_probe = r"""
 import sys
 
-entry = None
+mounts = []
 for line in open("/proc/self/mountinfo", encoding="utf-8"):
     fields = line.rstrip("\\n").split(" - ", 1)
     if len(fields) != 2:
         continue
     mount_fields = fields[0].split()
     super_fields = fields[1].split()
-    if len(mount_fields) >= 6 and len(super_fields) >= 3 and mount_fields[4] == "/dev":
-        entry = (mount_fields, super_fields)
-        break
+    if len(mount_fields) < 6 or len(super_fields) < 3:
+        continue
+    try:
+        mount_id = int(mount_fields[0])
+        parent_id = int(mount_fields[1])
+    except ValueError:
+        continue
+    mounts.append({
+        "id": mount_id,
+        "parent": parent_id,
+        "path": mount_fields[4],
+        "options": mount_fields[5].split(","),
+        "fs": super_fields[0],
+        "source": super_fields[1],
+    })
 
-if entry is None:
+dev_mounts = [mount for mount in mounts if mount["path"] == "/dev"]
+root_mounts = [mount for mount in mounts if mount["path"] == "/"]
+if not dev_mounts:
     print("NEXAOS_BWRAP_FAILURE:68:dev_mount_missing", file=sys.stderr, flush=True)
     raise SystemExit(68)
 
-mount_fields, super_fields = entry
-mount_options = mount_fields[5].split(",")
-fs_type = super_fields[0]
+# mountinfo includes layers hidden beneath a later mount at the same path.
+# The visible top layer is the one whose ID is not used as another same-path
+# mount's parent ID. Follow the stack to its base before checking the mount.
+dev_ids = {mount["id"] for mount in dev_mounts}
+dev_parent_ids = {
+    mount["parent"] for mount in dev_mounts if mount["parent"] in dev_ids
+}
+topmost_dev = [
+    mount for mount in dev_mounts if mount["id"] not in dev_parent_ids
+]
+root_ids = {mount["id"] for mount in root_mounts}
+root_parent_ids = {
+    mount["parent"] for mount in root_mounts if mount["parent"] in root_ids
+}
+topmost_root = [
+    mount for mount in root_mounts if mount["id"] not in root_parent_ids
+]
+if len(topmost_dev) != 1 or len(topmost_root) != 1:
+    print(
+        "NEXAOS_BWRAP_FAILURE:70:mount_stack_ambiguous:"
+        f"dev={len(topmost_dev)}:root={len(topmost_root)}",
+        file=sys.stderr,
+        flush=True,
+    )
+    raise SystemExit(70)
+
+dev_entry = topmost_dev[0]
+cursor = dev_entry
+visited = set()
+while cursor["parent"] in dev_ids:
+    if cursor["id"] in visited:
+        print("NEXAOS_BWRAP_FAILURE:71:dev_mount_stack_cycle", file=sys.stderr, flush=True)
+        raise SystemExit(71)
+    visited.add(cursor["id"])
+    cursor = next(
+        (mount for mount in dev_mounts if mount["id"] == cursor["parent"]),
+        None,
+    )
+    if cursor is None:
+        print("NEXAOS_BWRAP_FAILURE:72:dev_mount_stack_broken", file=sys.stderr, flush=True)
+        raise SystemExit(72)
+
+if cursor["parent"] != topmost_root[0]["id"]:
+    print(
+        "NEXAOS_BWRAP_FAILURE:73:dev_mount_not_attached_to_visible_root:"
+        f"parent={cursor['parent']}:root={topmost_root[0]['id']}",
+        file=sys.stderr,
+        flush=True,
+    )
+    raise SystemExit(73)
+
+mount_options = dev_entry["options"]
+fs_type = dev_entry["fs"]
 if fs_type != "tmpfs" or "rw" not in mount_options or "ro" in mount_options:
+    stack = ",".join(
+        f"{mount['id']}:{mount['parent']}:{mount['fs']}:{mount['source']}"
+        for mount in sorted(dev_mounts, key=lambda item: item["id"])
+    )
     print(
         "NEXAOS_BWRAP_FAILURE:69:dev_mount_mismatch:"
         f"fs={fs_type}:access={'rw' if 'rw' in mount_options else 'ro' if 'ro' in mount_options else 'unspecified'}:"
-        f"mount={mount_fields[0]}:parent={mount_fields[1]}:source={super_fields[1]}",
+        f"mount={dev_entry['id']}:parent={dev_entry['parent']}:source={dev_entry['source']}:stack={stack}",
         file=sys.stderr,
         flush=True,
     )
