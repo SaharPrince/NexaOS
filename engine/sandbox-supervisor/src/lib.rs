@@ -1750,11 +1750,13 @@ fn parse_proc_mountinfo(input: &str) -> Result<Vec<ProcMountInfoEntry>, GateErro
 }
 
 #[cfg(target_os = "linux")]
-fn mount_access_summary(options: &[String]) -> &'static str {
-    match (
-        options.iter().any(|option| option == "rw"),
-        options.iter().any(|option| option == "ro"),
-    ) {
+fn mount_access_summary<'a>(options: impl IntoIterator<Item = &'a String>) -> &'static str {
+    let (mut has_rw, mut has_ro) = (false, false);
+    for option in options {
+        has_rw |= option == "rw";
+        has_ro |= option == "ro";
+    }
+    match (has_rw, has_ro) {
         (true, false) => "rw",
         (false, true) => "ro",
         (true, true) => "rw+ro",
@@ -4158,6 +4160,8 @@ mod helper_process_verification_tests {
             "rw+ro"
         );
         assert_eq!(mount_access_summary(&[]), "unspecified");
+        let production_options = ["rw".to_owned()].into_iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(mount_access_summary(&production_options), "rw");
     }
 
     #[test]
