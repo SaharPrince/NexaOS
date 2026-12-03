@@ -2507,7 +2507,11 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
-fn stop_scope_bounded(unit_name: &str) -> Result<(), GateError> {
+fn stop_scope_bounded(unit_name: &str) {
+    // Always attempt both operations. A failed kill request must not prevent
+    // systemd from receiving the stop request; the caller's verified cgroup
+    // emptiness check, not either command's exit status, decides whether
+    // teardown actually completed.
     let mut kill = std::process::Command::new("/usr/bin/systemctl");
     kill.args([
         "--user",
@@ -2516,26 +2520,25 @@ fn stop_scope_bounded(unit_name: &str) -> Result<(), GateError> {
         "--kill-whom=all",
         unit_name,
     ]);
-    let output = run_command_bounded(&mut kill, std::time::Duration::from_secs(3), false)?;
-    if !output.status.success() {
-        eprintln!(
+    match run_command_bounded(&mut kill, std::time::Duration::from_secs(3), false) {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => eprintln!(
             "supervisor cleanup step=kill_scope status={}",
             output.status
-        );
-        return Err(GateError::ResourceVerificationFailed);
+        ),
+        Err(error) => eprintln!("supervisor cleanup step=kill_scope error={error:?}"),
     }
 
     let mut stop = std::process::Command::new("/usr/bin/systemctl");
     stop.args(["--user", "--no-block", "stop", unit_name]);
-    let output = run_command_bounded(&mut stop, std::time::Duration::from_secs(3), false)?;
-    if !output.status.success() {
-        eprintln!(
+    match run_command_bounded(&mut stop, std::time::Duration::from_secs(3), false) {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => eprintln!(
             "supervisor cleanup step=stop_scope status={}",
             output.status
-        );
-        return Err(GateError::ResourceVerificationFailed);
+        ),
+        Err(error) => eprintln!("supervisor cleanup step=stop_scope error={error:?}"),
     }
-    Ok(())
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
@@ -2544,7 +2547,7 @@ fn stop_scope_and_verify_empty(scope: &SystemdScopePlan) -> Result<(), GateError
     // effective resource properties. A successful kill/stop request alone is
     // not proof that every process in the scope has exited.
     let cgroup_path = scope.read_verified_control_group()?;
-    stop_scope_bounded(&scope.unit_name)?;
+    stop_scope_bounded(&scope.unit_name);
     wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5))
 }
 
