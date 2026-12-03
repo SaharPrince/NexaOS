@@ -16,14 +16,8 @@ pub const SANDBOX_EXECUTABLE_PATH: &str = "/tmp/nexa-app/program.exe";
 /// the helper must refuse to reach READY or exec the runtime.
 #[cfg(target_os = "linux")]
 pub fn close_unapproved_descriptors() -> Result<(), GateError> {
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_close_range as libc::c_long,
-            3u32,
-            u32::MAX,
-            0u32,
-        )
-    };
+    let result =
+        unsafe { libc::syscall(libc::SYS_close_range as libc::c_long, 3u32, u32::MAX, 0u32) };
     if result != 0 {
         return Err(GateError::DescriptorHandoffFailed);
     }
@@ -119,7 +113,9 @@ pub fn enforce_landlock_filesystem_policy() -> Result<(), GateError> {
 /// defense-in-depth denylist, not a strict syscall allowlist.
 #[cfg(target_os = "linux")]
 pub fn enforce_seccomp_syscall_policy() -> Result<(), GateError> {
-    use libseccomp::{ScmpAction, ScmpArch, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall};
+    use libseccomp::{
+        ScmpAction, ScmpArch, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall,
+    };
 
     let task_count = std::fs::read_dir("/proc/self/task")
         .map_err(|_| GateError::SeccompEnforcementFailed)?
@@ -1687,7 +1683,9 @@ fn verify_helper_descriptor_numbers(descriptors: &[u32]) -> Result<(), GateError
     // stdin and stdout are the one-shot READY/GO protocol channels. stderr
     // may be present (or closed) depending on the launcher's logging policy.
     if !seen.contains(&0) || !seen.contains(&1) {
-        eprintln!("helper security verification failed check=descriptor_hygiene missing_protocol_stream");
+        eprintln!(
+            "helper security verification failed check=descriptor_hygiene missing_protocol_stream"
+        );
         return Err(GateError::ResourceVerificationFailed);
     }
     Ok(())
@@ -4390,7 +4388,12 @@ mod helper_process_verification_tests {
     fn helper_descriptor_hygiene_allows_only_protocol_standard_streams() {
         assert_eq!(verify_helper_descriptor_numbers(&[0, 1, 2]), Ok(()));
         assert_eq!(verify_helper_descriptor_numbers(&[0, 1]), Ok(()));
-        for descriptors in [&[0, 1, 3][..], &[0, 1, 65_536][..], &[0, 1, 1][..], &[1, 2][..]] {
+        for descriptors in [
+            &[0, 1, 3][..],
+            &[0, 1, 65_536][..],
+            &[0, 1, 1][..],
+            &[1, 2][..],
+        ] {
             assert_eq!(
                 verify_helper_descriptor_numbers(descriptors),
                 Err(GateError::ResourceVerificationFailed)
