@@ -3340,10 +3340,7 @@ mod scope_cleanup_tests {
 
     #[test]
     fn cgroup_process_list_rejects_zero_duplicate_and_malformed_pids() {
-        assert_eq!(
-            parse_cgroup_process_ids("1234\n5678\n").unwrap().len(),
-            2
-        );
+        assert_eq!(parse_cgroup_process_ids("1234\n5678\n").unwrap().len(), 2);
         assert_eq!(
             parse_cgroup_process_ids("1234\n1234\n"),
             Err(GateError::ResourceVerificationFailed)
