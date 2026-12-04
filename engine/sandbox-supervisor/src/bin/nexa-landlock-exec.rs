@@ -83,7 +83,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         return match supervisor_self_test() {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(status) => status,
             Err(error) => {
                 eprintln!("NexaOS supervisor self-test refused release: {error}");
                 ExitCode::FAILURE
@@ -261,7 +261,7 @@ fn self_test() -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-fn supervisor_self_test() -> Result<(), String> {
+fn supervisor_self_test() -> Result<ExitCode, String> {
     let paths = prepare_policy_probe()?;
     nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
         .map_err(|error| format!("apply required Landlock policy: {error:?}"))?;
@@ -277,8 +277,22 @@ fn supervisor_self_test() -> Result<(), String> {
     drop(input);
     release?;
     verify_policy_probe(&paths)?;
+
+    // QEMU lifecycle fixture: leave one harmless descendant in the same
+    // systemd cgroup after the application process exits. The supervisor must
+    // detect it, terminate the whole scope, and still preserve this exit code.
+    // Dropping Child intentionally does not terminate the spawned process.
+    let descendant = std::process::Command::new("/usr/bin/sleep")
+        .arg("30")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("spawn lifecycle descendant fixture: {error}"))?;
+    drop(descendant);
+
     // No stdout after READY: the supervisor owns the one-shot protocol stream.
-    Ok(())
+    Ok(ExitCode::from(23))
 }
 
 #[cfg(all(test, target_os = "linux"))]
