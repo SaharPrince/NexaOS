@@ -2291,9 +2291,7 @@ fn cgroup_wait_requires_scope_termination(
     match result {
         Ok(()) => Ok(false),
         Err(CgroupWaitError::TimedOut) => Ok(true),
-        Err(CgroupWaitError::VerificationFailed) => {
-            Err(GateError::ResourceVerificationFailed)
-        }
+        Err(CgroupWaitError::VerificationFailed) => Err(GateError::ResourceVerificationFailed),
     }
 }
 
