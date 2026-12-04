@@ -2941,9 +2941,9 @@ fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
         "--property=SendSIGKILL=yes",
         "--property=CollectMode=inactive-or-failed",
         "--",
-        "/usr/bin/sleep",
-        "30",
     ]);
+    let fixture = std::env::current_exe().map_err(|_| GateError::ResourceVerificationFailed)?;
+    command.arg(fixture).arg("--scope-fixture");
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -3341,19 +3341,19 @@ mod scope_cleanup_tests {
     #[test]
     fn cgroup_process_list_rejects_zero_duplicate_and_malformed_pids() {
         assert_eq!(
-            parse_cgroup_process_ids("1234\\n5678\\n").unwrap().len(),
+            parse_cgroup_process_ids("1234\n5678\n").unwrap().len(),
             2
         );
         assert_eq!(
-            parse_cgroup_process_ids("1234\\n1234\\n"),
+            parse_cgroup_process_ids("1234\n1234\n"),
             Err(GateError::ResourceVerificationFailed)
         );
         assert_eq!(
-            parse_cgroup_process_ids("0\\n"),
+            parse_cgroup_process_ids("0\n"),
             Err(GateError::ResourceVerificationFailed)
         );
         assert_eq!(
-            parse_cgroup_process_ids("not-a-pid\\n"),
+            parse_cgroup_process_ids("not-a-pid\n"),
             Err(GateError::ResourceVerificationFailed)
         );
     }
