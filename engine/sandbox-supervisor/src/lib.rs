@@ -2204,6 +2204,7 @@ impl VerifiedHelperProcess {
             }
         });
         if deadline.is_some_and(|deadline| deadline <= std::time::Instant::now()) {
+            eprintln!("supervisor lifecycle wait_for_exit rejected expired deadline");
             return Err(GateError::ResourceVerificationFailed);
         }
         let mut descriptor = libc::pollfd {
@@ -2216,6 +2217,7 @@ impl VerifiedHelperProcess {
                 Some(deadline) => {
                     let remaining = deadline.saturating_duration_since(std::time::Instant::now());
                     if remaining.is_zero() {
+                        eprintln!("supervisor lifecycle wait_for_exit timed out");
                         return Err(GateError::ResourceVerificationFailed);
                     }
                     remaining.as_millis().clamp(1, i32::MAX as u128) as i32
@@ -2228,6 +2230,7 @@ impl VerifiedHelperProcess {
                 return Ok(());
             }
             if result == 0 {
+                eprintln!("supervisor lifecycle wait_for_exit poll timed out");
                 return Err(GateError::ResourceVerificationFailed);
             }
             if result < 0
@@ -2235,6 +2238,11 @@ impl VerifiedHelperProcess {
             {
                 continue;
             }
+            eprintln!(
+                "supervisor lifecycle wait_for_exit poll failed result={result} revents={:#x} error={}",
+                descriptor.revents,
+                std::io::Error::last_os_error()
+            );
             return Err(GateError::ResourceVerificationFailed);
         }
     }
@@ -2289,7 +2297,10 @@ fn supervise_scope_exit(
     verified: &VerifiedHelperProcess,
     application_exit_timeout: Option<std::time::Duration>,
 ) -> Result<std::process::ExitStatus, GateError> {
-    verified.wait_for_exit(application_exit_timeout)?;
+    verified.wait_for_exit(application_exit_timeout).map_err(|error| {
+        eprintln!("supervisor lifecycle failed waiting for application PIDFD: {error:?}");
+        error
+    })?;
 
     match wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(2)) {
         Ok(()) => {}
@@ -2505,11 +2516,13 @@ fn run_command_bounded(
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             Ok(None) => {
+                eprintln!("supervisor lifecycle systemd-run client exceeded bounded wait");
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(GateError::ResourceVerificationFailed);
             }
-            Err(_) => {
+            Err(error) => {
+                eprintln!("supervisor lifecycle failed waiting for systemd-run client: {error}");
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(GateError::ResourceVerificationFailed);
