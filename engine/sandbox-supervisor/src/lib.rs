@@ -2284,6 +2284,19 @@ impl VerifiedHelperProcess {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn cgroup_wait_requires_scope_termination(
+    result: Result<(), CgroupWaitError>,
+) -> Result<bool, GateError> {
+    match result {
+        Ok(()) => Ok(false),
+        Err(CgroupWaitError::TimedOut) => Ok(true),
+        Err(CgroupWaitError::VerificationFailed) => {
+            Err(GateError::ResourceVerificationFailed)
+        }
+    }
+}
+
 /// Wait for the application process to exit, then verify that its complete
 /// systemd cgroup is empty. A lingering descendant triggers whole-scope
 /// termination and a second bounded emptiness check. The returned status is
@@ -2304,18 +2317,15 @@ fn supervise_scope_exit(
             error
         })?;
 
-    match wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(2)) {
-        Ok(()) => {}
-        Err(CgroupWaitError::TimedOut) => {
-            // Only a verified, still-populated cgroup authorizes whole-scope
-            // termination. Unreadable or malformed state fails closed.
-            stop_scope_bounded(&scope.unit_name);
-            wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(5))
-                .map_err(|_| GateError::ResourceVerificationFailed)?;
-        }
-        Err(CgroupWaitError::VerificationFailed) => {
-            return Err(GateError::ResourceVerificationFailed);
-        }
+    if cgroup_wait_requires_scope_termination(wait_for_cgroup_empty(
+        &verified.cgroup_path,
+        std::time::Duration::from_secs(2),
+    ))? {
+        // Only a verified, still-populated cgroup authorizes whole-scope
+        // termination. Unreadable or malformed state fails closed.
+        stop_scope_bounded(&scope.unit_name);
+        wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(5))
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
     }
 
     // Once the cgroup is empty, systemd-run must finish promptly and return
@@ -3538,6 +3548,32 @@ mod scope_cleanup_tests {
         let mut verified_guard = ScopeCleanupGuard::new("nexa-test-verified.scope".to_owned());
         assert_eq!(verified_guard.verify_and_disarm(|| Ok(())), Ok(()));
         assert!(!verified_guard.armed);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod cgroup_wait_decision_tests {
+    use super::*;
+
+    #[test]
+    fn empty_cgroup_does_not_request_scope_termination() {
+        assert_eq!(cgroup_wait_requires_scope_termination(Ok(())), Ok(false));
+    }
+
+    #[test]
+    fn verified_populated_timeout_requests_scope_termination() {
+        assert_eq!(
+            cgroup_wait_requires_scope_termination(Err(CgroupWaitError::TimedOut)),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn unverifiable_cgroup_state_fails_closed_without_scope_termination() {
+        assert_eq!(
+            cgroup_wait_requires_scope_termination(Err(CgroupWaitError::VerificationFailed)),
+            Err(GateError::ResourceVerificationFailed)
+        );
     }
 }
 
