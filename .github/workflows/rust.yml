@@ -43,8 +43,31 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install native libseccomp development library
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libseccomp-dev
       - name: Run workspace tests
         run: cargo test --workspace --locked
+
+      - name: Test QEMU-only supervisor cleanup failure paths
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p nexa-sandbox-supervisor --features qemu-smoke
+      - name: Verify fail-closed Landlock filesystem policy
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          if [[ -e /home/nexa ]]; then
+            echo "Refusing to overwrite an existing /home/nexa test path" >&2
+            exit 1
+          fi
+          cleanup() {
+            sudo rm -rf /home/nexa /var/tmp/nexa-landlock-deny-* /dev/shm/nexa-landlock-deny-*
+          }
+          trap cleanup EXIT
+          sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0700 /home/nexa
+          cargo run --locked -p nexa-sandbox-supervisor --bin nexa-landlock-exec -- --self-test
       - name: Check CLI help
         run: cargo run --locked -p nexa-inspect -- --help
       - name: Run lightweight image benchmark smoke test
@@ -284,6 +307,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
+      - name: Install native libseccomp development library
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libseccomp-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Lint all targets
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

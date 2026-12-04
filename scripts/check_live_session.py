@@ -20,6 +20,12 @@ REQUIRED_CHECKS = (
     "task_manager_sampling",
     "qt_mouse_activation",
     "file_browser_dialog",
+    "bubblewrap_binary",
+    "bubblewrap_security_options",
+    "bubblewrap_sandbox_mounts",
+    "landlock_seccomp_helper_self_test",
+    "systemd_scope_fd_handoff",
+    "supervisor_helper_lifecycle",
 )
 MAX_REPORT_BYTES = 8192
 

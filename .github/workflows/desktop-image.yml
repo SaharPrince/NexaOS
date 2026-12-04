@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - "nce-*"
       - nce-005c/low-end-resource-baseline
     paths:
       - "desktop/live-build/config/**"
@@ -13,6 +14,7 @@ on:
       - "scripts/qemu_send_boot_key.py"
       - "scripts/tests/**"
       - "engine/desktop-shell/**"
+      - "engine/sandbox-supervisor/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build-live-image.sh"
@@ -20,6 +22,7 @@ on:
       - ".github/workflows/desktop-image.yml"
   pull_request:
     paths:
+      - "engine/sandbox-supervisor/**"
       - "desktop/live-build/**"
       - "desktop/nexaos-welcome/**"
       - "desktop/session-smoke/**"
@@ -83,6 +86,8 @@ jobs:
           grep -Fxq 'gvfs-fuse' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'papirus-icon-theme' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'qt6-svg-plugins' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'bubblewrap' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'libseccomp2' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           awk 'NF && $1 !~ /^#/ { if (NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
 
       - name: Install Debian live-build and host tools
@@ -98,7 +103,8 @@ jobs:
             xvfb \
             x11-apps \
             imagemagick \
-            python3-pyqt6
+            python3-pyqt6 \
+            libseccomp-dev
           echo "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main" | sudo tee /etc/apt/sources.list.d/debian-trixie-live-build.list
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y live-build=1:20250505+deb13u1

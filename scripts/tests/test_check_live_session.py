@@ -28,6 +28,54 @@ class SessionReportValidationTests(unittest.TestCase):
             validate_report(report),
         )
 
+    def test_rejects_missing_bubblewrap_runtime_check(self):
+        report = self.passing_report()
+        del report["checks"]["bubblewrap_binary"]
+        self.assertIn(
+            "required check failed: bubblewrap_binary",
+            validate_report(report),
+        )
+
+    def test_rejects_missing_bubblewrap_security_capabilities(self):
+        report = self.passing_report()
+        del report["checks"]["bubblewrap_security_options"]
+        self.assertIn(
+            "required check failed: bubblewrap_security_options",
+            validate_report(report),
+        )
+
+    def test_rejects_missing_landlock_seccomp_helper_self_test(self):
+        report = self.passing_report()
+        del report["checks"]["landlock_seccomp_helper_self_test"]
+        self.assertIn(
+            "required check failed: landlock_seccomp_helper_self_test",
+            validate_report(report),
+        )
+
+    def test_rejects_missing_systemd_scope_fd_and_cgroup_check(self):
+        report = self.passing_report()
+        del report["checks"]["systemd_scope_fd_handoff"]
+        self.assertIn(
+            "required check failed: systemd_scope_fd_handoff",
+            validate_report(report),
+        )
+
+    def test_rejects_missing_supervisor_helper_lifecycle_check(self):
+        report = self.passing_report()
+        del report["checks"]["supervisor_helper_lifecycle"]
+        self.assertIn(
+            "required check failed: supervisor_helper_lifecycle",
+            validate_report(report),
+        )
+
+    def test_rejects_missing_bubblewrap_namespace_and_mount_check(self):
+        report = self.passing_report()
+        del report["checks"]["bubblewrap_sandbox_mounts"]
+        self.assertIn(
+            "required check failed: bubblewrap_sandbox_mounts",
+            validate_report(report),
+        )
+
     def test_rejects_unknown_schema(self):
         report = self.passing_report()
         report["schema_version"] = 2
