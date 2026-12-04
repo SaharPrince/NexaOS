@@ -2575,12 +2575,9 @@ fn stop_scope_bounded(unit_name: &str) {
         |unit_name| {
             let mut command = std::process::Command::new("/usr/bin/systemctl");
             command.args(["--user", "--no-block", "stop", unit_name]);
-            let output = run_command_bounded(
-                &mut command,
-                std::time::Duration::from_secs(3),
-                false,
-            )
-            .map_err(|error| format!("{error:?}"))?;
+            let output =
+                run_command_bounded(&mut command, std::time::Duration::from_secs(3), false)
+                    .map_err(|error| format!("{error:?}"))?;
             if output.status.success() {
                 Ok(())
             } else {
