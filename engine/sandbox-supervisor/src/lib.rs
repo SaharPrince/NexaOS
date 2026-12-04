@@ -3280,16 +3280,12 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             },
         )?;
 
-        let status = supervise_scope_exit(
-            &mut child,
-            &scope,
-            &verified,
-            Some(Duration::from_secs(15)),
-        )
-        .map_err(|error| {
-            eprintln!("supervisor smoke phase=supervise_scope_exit error={error:?}");
-            error
-        })?;
+        let status =
+            supervise_scope_exit(&mut child, &scope, &verified, Some(Duration::from_secs(15)))
+                .map_err(|error| {
+                    eprintln!("supervisor smoke phase=supervise_scope_exit error={error:?}");
+                    error
+                })?;
         if !status.success() {
             eprintln!("supervisor smoke phase=systemd_run_exit status={status}");
             return Err(GateError::ResourceVerificationFailed);
