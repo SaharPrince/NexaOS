@@ -2489,11 +2489,6 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(_) => return Err(GateError::ResourceVerificationFailed),
         };
-        let populated = events
-            .lines()
-            .find_map(|line| line.strip_prefix("populated "))
-            .and_then(|value| value.parse::<u8>().ok())
-            .ok_or(GateError::ResourceVerificationFailed)?;
         let processes = std::fs::read_to_string(directory.join("cgroup.procs"))
             .map_err(|_| GateError::ResourceVerificationFailed)?;
         if cgroup_is_empty(&events, &processes)? {
@@ -2514,11 +2509,13 @@ fn cgroup_is_empty(events: &str, processes: &str) -> Result<bool, GateError> {
             if populated.is_some() {
                 return Err(GateError::ResourceVerificationFailed);
             }
-            populated = Some(
-                value
-                    .parse::<u8>()
-                    .map_err(|_| GateError::ResourceVerificationFailed)?,
-            );
+            let value = value
+                .parse::<u8>()
+                .map_err(|_| GateError::ResourceVerificationFailed)?;
+            if value > 1 {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            populated = Some(value);
         }
     }
     let populated = populated.ok_or(GateError::ResourceVerificationFailed)?;
@@ -3143,11 +3140,45 @@ mod scope_cleanup_tests {
     }
 
     #[test]
+    fn kill_request_is_still_attempted_when_stop_request_fails() {
+        let mut kill_calls = 0;
+        let mut stop_calls = 0;
+        let (kill_result, stop_result) = run_scope_stop_requests(
+            "nexa-test.scope",
+            |_| {
+                kill_calls += 1;
+                Ok(())
+            },
+            |_| {
+                stop_calls += 1;
+                Err("injected stop failure".to_owned())
+            },
+        );
+
+        assert_eq!(kill_calls, 1);
+        assert_eq!(stop_calls, 1);
+        assert_eq!(kill_result, Ok(()));
+        assert_eq!(stop_result, Err("injected stop failure".to_owned()));
+    }
+
+    #[test]
     fn cgroup_verification_rejects_populated_or_malformed_state() {
         assert_eq!(cgroup_is_empty("populated 0\nfrozen 0\n", ""), Ok(true));
         assert_eq!(
             cgroup_is_empty("populated 1\nfrozen 0\n", "1234\n"),
             Ok(false)
+        );
+        assert_eq!(
+            cgroup_is_empty("populated 0\nfrozen 0\n", "1234\n"),
+            Ok(false)
+        );
+        assert_eq!(
+            cgroup_is_empty("populated 1\nfrozen 0\n", ""),
+            Ok(false)
+        );
+        assert_eq!(
+            cgroup_is_empty("populated 2\nfrozen 0\n", ""),
+            Err(GateError::ResourceVerificationFailed)
         );
         assert_eq!(
             cgroup_is_empty("frozen 0\n", ""),
