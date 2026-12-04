@@ -2890,6 +2890,122 @@ impl Drop for SmokeStateDirectory {
     }
 }
 
+/// Exercise teardown against a genuinely populated, disposable user scope.
+/// This runs only the fixed /usr/bin/sleep fixture in the QEMU smoke session.
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
+    use std::time::{Duration, Instant};
+
+    let unit_name = format!("nexa-cleanup-smoke-{pid}.scope");
+    let mut command = std::process::Command::new("/usr/bin/systemd-run");
+    command.args([
+        "--user",
+        "--scope",
+        "--quiet",
+        &format!("--unit={unit_name}"),
+        "--property=MemoryMax=67108864",
+        "--property=CPUQuota=100%",
+        "--property=TasksMax=16",
+        "--property=IOWeight=500",
+        "--property=MemoryAccounting=yes",
+        "--property=CPUAccounting=yes",
+        "--property=TasksAccounting=yes",
+        "--property=KillMode=control-group",
+        "--property=SendSIGKILL=yes",
+        "--property=CollectMode=inactive-or-failed",
+        "--",
+        "/usr/bin/sleep",
+        "30",
+    ]);
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit());
+    let mut child = command.spawn().map_err(|error| {
+        eprintln!("supervisor cleanup smoke phase=spawn_scope error={error}");
+        GateError::ResourceVerificationFailed
+    })?;
+    let mut cleanup = ScopeCleanupGuard::new(unit_name.clone());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let cgroup_path = loop {
+        if let Some(status) = child.try_wait().map_err(|_| GateError::ResourceVerificationFailed)? {
+            eprintln!("supervisor cleanup smoke phase=scope_exited_early status={status}");
+            return Err(GateError::ResourceVerificationFailed);
+        }
+
+        let mut show = std::process::Command::new("/usr/bin/systemctl");
+        show.args([
+            "--user",
+            "show",
+            "--no-pager",
+            "--property=ActiveState",
+            "--property=SubState",
+            "--property=ControlGroup",
+            &unit_name,
+        ]);
+        if let Ok(output) = run_command_bounded(&mut show, Duration::from_secs(2), false) {
+            if output.status.success() {
+                let properties = String::from_utf8(output.stdout)
+                    .map_err(|_| GateError::ResourceVerificationFailed)?;
+                let properties = parse_systemd_scope_properties(&properties)?;
+                if properties.get("ActiveState").map(String::as_str) == Some("active")
+                    && properties.get("SubState").map(String::as_str) == Some("running")
+                {
+                    let path = properties
+                        .get("ControlGroup")
+                        .ok_or(GateError::ResourceVerificationFailed)?;
+                    if !path.starts_with("/")
+                        || path == "/"
+                        || !path.ends_with(&unit_name)
+                        || path.split('/').any(|part| part == "..")
+                    {
+                        return Err(GateError::ResourceVerificationFailed);
+                    }
+                    break path.clone();
+                }
+            }
+        }
+
+        if Instant::now() >= deadline {
+            eprintln!("supervisor cleanup smoke phase=wait_scope_active timeout=true");
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let relative = Path::new(&cgroup_path)
+        .strip_prefix("/")
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(GateError::ResourceVerificationFailed);
+    }
+    let cgroup_dir = Path::new("/sys/fs/cgroup").join(relative);
+    let events = std::fs::read_to_string(cgroup_dir.join("cgroup.events"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    let processes = std::fs::read_to_string(cgroup_dir.join("cgroup.procs"))
+        .map_err(|_| GateError::ResourceVerificationFailed)?;
+    if !events.lines().any(|line| line == "populated 1") || processes.trim().is_empty() {
+        eprintln!("supervisor cleanup smoke phase=confirm_populated_scope failed=true");
+        return Err(GateError::ResourceVerificationFailed);
+    }
+
+    cleanup.verify_and_disarm(|| {
+        // Exercise the same whole-scope kill + stop path used by the supervisor.
+        stop_scope_bounded(&unit_name);
+        wait_for_cgroup_empty(&cgroup_path, Duration::from_secs(5))
+    })?;
+    // systemd-run may report a signal-derived non-zero status after its scope
+    // main process is deliberately terminated. The invariant is bounded exit.
+    let _ = wait_child_bounded(&mut child, Duration::from_secs(5))?;
+    eprintln!("supervisor cleanup smoke result=populated_scope_emptied");
+    Ok(())
+}
+
 /// Execute only the fixed helper self-test through the real supervisor
 /// protocol. The mounted /usr/bin/true fixture is never executed and no PE,
 /// Wine process, caller-selected command, or public launch permit is involved.
@@ -3065,6 +3181,7 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
         Ok(()) => {
             cleanup.disarm();
             drop(scope);
+            run_populated_scope_cleanup_smoke(pid)?;
             drop(state_guard);
             Ok(())
         }
