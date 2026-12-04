@@ -3259,16 +3259,16 @@ mod scope_cleanup_tests {
     #[test]
     fn only_a_single_empty_control_group_is_treated_as_transient() {
         assert!(has_transient_empty_control_group(
-            "ActiveState=activating\\nControlGroup=\\n"
+            "ActiveState=activating\nControlGroup=\n"
         ));
         assert!(!has_transient_empty_control_group(
-            "ActiveState=activating\\n"
+            "ActiveState=activating\n"
         ));
         assert!(!has_transient_empty_control_group(
-            "ControlGroup=\\nControlGroup=\\n"
+            "ControlGroup=\nControlGroup=\n"
         ));
         assert!(!has_transient_empty_control_group(
-            "ControlGroup=/user.slice/nexa-cleanup-smoke.scope\\n"
+            "ControlGroup=/user.slice/nexa-cleanup-smoke.scope\n"
         ));
     }
 
