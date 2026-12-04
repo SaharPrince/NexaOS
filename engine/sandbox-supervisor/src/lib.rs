@@ -2321,14 +2321,18 @@ fn supervise_scope_exit(
     ))? {
         // Only a verified, still-populated cgroup authorizes whole-scope
         // termination. Unreadable or malformed state fails closed.
+        eprintln!("supervisor lifecycle result=application_exited_descendants_remain");
         stop_scope_bounded(&scope.unit_name);
         wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(5))
             .map_err(|_| GateError::ResourceVerificationFailed)?;
+        eprintln!("supervisor lifecycle result=scope_empty_after_termination");
     }
 
     // Once the cgroup is empty, systemd-run must finish promptly and return
     // the command status. A stuck client is not allowed to outlive the gate.
-    wait_child_bounded(child, std::time::Duration::from_secs(5))
+    let status = wait_child_bounded(child, std::time::Duration::from_secs(5))?;
+    eprintln!("supervisor lifecycle result=application_exit_status_preserved status={status}");
+    Ok(status)
 }
 #[cfg(target_os = "linux")]
 fn verify_helper_process_security(
@@ -3344,10 +3348,13 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
                     eprintln!("supervisor smoke phase=supervise_scope_exit error={error:?}");
                     error
                 })?;
-        if !status.success() {
-            eprintln!("supervisor smoke phase=systemd_run_exit status={status}");
+        if status.code() != Some(23) {
+            eprintln!(
+                "supervisor smoke phase=systemd_run_exit expected_code=23 actual_status={status}"
+            );
             return Err(GateError::ResourceVerificationFailed);
         }
+        eprintln!("supervisor smoke result=descendant_cleanup_and_exit_status_verified");
         Ok(())
     })();
 
