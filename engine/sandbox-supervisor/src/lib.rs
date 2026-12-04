@@ -2190,6 +2190,41 @@ impl VerifiedHelperProcess {
         ensure_pidfd_alive(&self.bubblewrap_pidfd)
     }
 
+    /// Wait until the PIDFD-pinned helper process exits. The same PIDFD remains
+    /// attached when the helper execs Wine, so this observes the application
+    /// process without trusting a reusable numeric PID.
+    fn wait_for_exit(&self, timeout: Option<std::time::Duration>) -> Result<(), GateError> {
+        use std::os::fd::AsRawFd;
+
+        let timeout_ms = match timeout {
+            Some(duration) => {
+                if duration.is_zero() {
+                    return Err(GateError::ResourceVerificationFailed);
+                }
+                duration.as_millis().min(i32::MAX as u128) as i32
+            }
+            None => -1,
+        };
+        let mut descriptor = libc::pollfd {
+            fd: self.helper_pidfd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            let result = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+            if result > 0 && descriptor.revents & libc::POLLIN != 0 {
+                return Ok(());
+            }
+            if result == 0 {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            if result < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+
     /// Recheck both pinned executable inodes and the live scope immediately
     /// before GO. PIDFDs prevent PID reuse, but do not prevent execve replacing
     /// the executable image of the same process.
@@ -2225,6 +2260,30 @@ impl VerifiedHelperProcess {
         drop(rechecked_pidfd);
         self.ensure_alive()
     }
+}
+
+/// Wait for the application process to exit, then verify that its complete
+/// systemd cgroup is empty. A lingering descendant triggers whole-scope
+/// termination and a second bounded emptiness check. /// The returned status is the status propagated by systemd-run for the
+/// Bubblewrap command; no fabricated status is accepted.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)] // Reserved for the production backend; QEMU exercises the same path.
+fn supervise_scope_exit(
+    child: &mut std::process::Child,
+    scope: &SystemdScopePlan,
+    verified: &VerifiedHelperProcess,
+    application_exit_timeout: Option<std::time::Duration>,
+) -> Result<std::process::ExitStatus, GateError> {
+    verified.wait_for_exit(application_exit_timeout)?;
+
+    if wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(2)).is_err() {
+        stop_scope_bounded(&scope.unit_name);
+        wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(5))?;
+    }
+
+    // Once the cgroup is empty, systemd-run must finish promptly and return
+    // the command status. A stuck client is not allowed to outlive the gate.
+    wait_child_bounded(child, std::time::Duration::from_secs(5))
 }
 
 #[cfg(target_os = "linux")]
@@ -2436,7 +2495,7 @@ fn run_command_bounded(
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn wait_child_bounded(
     child: &mut std::process::Child,
     timeout: std::time::Duration,
@@ -2467,7 +2526,7 @@ fn wait_child_bounded(
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Result<(), GateError> {
     use std::time::{Duration, Instant};
 
@@ -2501,7 +2560,7 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn parse_cgroup_process_ids(processes: &str) -> Result<std::collections::BTreeSet<u32>, GateError> {
     let mut process_ids = std::collections::BTreeSet::new();
     for line in processes.lines() {
@@ -2516,7 +2575,7 @@ fn parse_cgroup_process_ids(processes: &str) -> Result<std::collections::BTreeSe
     Ok(process_ids)
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn cgroup_is_empty(events: &str, processes: &str) -> Result<bool, GateError> {
     let mut populated = None;
     for line in events.lines() {
@@ -2538,7 +2597,7 @@ fn cgroup_is_empty(events: &str, processes: &str) -> Result<bool, GateError> {
     Ok(populated == 0 && process_ids.is_empty())
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn run_scope_stop_requests<K, S>(
     unit_name: &str,
     kill: K,
@@ -2554,7 +2613,7 @@ where
     (kill_result, stop_result)
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn stop_then_verify_empty(
     stop: impl FnOnce(),
     verify_empty: impl FnOnce() -> Result<(), GateError>,
@@ -2563,7 +2622,7 @@ fn stop_then_verify_empty(
     verify_empty()
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn stop_scope_bounded(unit_name: &str) {
     let (kill_result, stop_result) = run_scope_stop_requests(
         unit_name,
@@ -2607,7 +2666,7 @@ fn stop_scope_bounded(unit_name: &str) {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+#[cfg(target_os = "linux")]
 fn stop_scope_and_verify_empty(scope: &SystemdScopePlan) -> Result<(), GateError> {
     // Capture the scope's verified cgroup while systemd still exposes its
     // effective resource properties. A successful kill/stop request alone is
@@ -3206,18 +3265,20 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             },
         )?;
 
-        let status = wait_child_bounded(&mut child, Duration::from_secs(15)).map_err(|error| {
-            eprintln!("supervisor smoke phase=wait_systemd_run error={error:?}");
+        let status = supervise_scope_exit(
+            &mut child,
+            &scope,
+            &verified,
+            Some(Duration::from_secs(15)),
+        )
+        .map_err(|error| {
+            eprintln!("supervisor smoke phase=supervise_scope_exit error={error:?}");
             error
         })?;
         if !status.success() {
             eprintln!("supervisor smoke phase=systemd_run_exit status={status}");
             return Err(GateError::ResourceVerificationFailed);
         }
-        wait_for_cgroup_empty(&verified.cgroup_path, Duration::from_secs(5)).map_err(|error| {
-            eprintln!("supervisor smoke phase=wait_cgroup_empty error={error:?}");
-            error
-        })?;
         Ok(())
     })();
 
