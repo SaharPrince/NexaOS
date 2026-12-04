@@ -2196,21 +2196,33 @@ impl VerifiedHelperProcess {
     fn wait_for_exit(&self, timeout: Option<std::time::Duration>) -> Result<(), GateError> {
         use std::os::fd::AsRawFd;
 
-        let timeout_ms = match timeout {
-            Some(duration) => {
-                if duration.is_zero() {
-                    return Err(GateError::ResourceVerificationFailed);
-                }
-                duration.as_millis().min(i32::MAX as u128) as i32
+        let deadline = timeout.map(|duration| {
+            if duration.is_zero() {
+                std::time::Instant::now()
+            } else {
+                std::time::Instant::now() + duration
             }
-            None => -1,
-        };
+        });
+        if deadline.is_some_and(|deadline| deadline <= std::time::Instant::now()) {
+            return Err(GateError::ResourceVerificationFailed);
+        }
         let mut descriptor = libc::pollfd {
             fd: self.helper_pidfd.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
         loop {
+            let timeout_ms = match deadline {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        return Err(GateError::ResourceVerificationFailed);
+                    }
+                    remaining.as_millis().clamp(1, i32::MAX as u128) as i32
+                }
+                None => -1,
+            };
+            descriptor.revents = 0;
             let result = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
             if result > 0 && descriptor.revents & libc::POLLIN != 0 {
                 return Ok(());
@@ -2218,7 +2230,9 @@ impl VerifiedHelperProcess {
             if result == 0 {
                 return Err(GateError::ResourceVerificationFailed);
             }
-            if result < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            if result < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {
                 continue;
             }
             return Err(GateError::ResourceVerificationFailed);
@@ -2264,8 +2278,9 @@ impl VerifiedHelperProcess {
 
 /// Wait for the application process to exit, then verify that its complete
 /// systemd cgroup is empty. A lingering descendant triggers whole-scope
-/// termination and a second bounded emptiness check. /// The returned status is the status propagated by systemd-run for the
-/// Bubblewrap command; no fabricated status is accepted.
+/// termination and a second bounded emptiness check. The returned status is
+/// the status propagated by systemd-run for the Bubblewrap command; no
+/// fabricated status is accepted.
 #[cfg(target_os = "linux")]
 #[allow(dead_code)] // Reserved for the production backend; QEMU exercises the same path.
 fn supervise_scope_exit(
