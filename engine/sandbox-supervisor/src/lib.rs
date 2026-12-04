@@ -2583,9 +2583,7 @@ fn wait_for_cgroup_empty(
         };
         let processes = std::fs::read_to_string(directory.join("cgroup.procs"))
             .map_err(|_| CgroupWaitError::VerificationFailed)?;
-        if cgroup_is_empty(&events, &processes)
-            .map_err(|_| CgroupWaitError::VerificationFailed)?
-        {
+        if cgroup_is_empty(&events, &processes).map_err(|_| CgroupWaitError::VerificationFailed)? {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -2708,8 +2706,10 @@ fn stop_scope_and_verify_empty(scope: &SystemdScopePlan) -> Result<(), GateError
     let cgroup_path = scope.read_verified_control_group()?;
     stop_then_verify_empty(
         || stop_scope_bounded(&scope.unit_name),
-        || wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5))
-            .map_err(|_| GateError::ResourceVerificationFailed),
+        || {
+            wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5))
+                .map_err(|_| GateError::ResourceVerificationFailed)
+        },
     )
 }
 
