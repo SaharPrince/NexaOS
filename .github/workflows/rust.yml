@@ -50,6 +50,10 @@ jobs:
           sudo apt-get install --no-install-recommends -y libseccomp-dev
       - name: Run workspace tests
         run: cargo test --workspace --locked
+
+      - name: Test QEMU-only supervisor cleanup failure paths
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p nexa-sandbox-supervisor --features qemu-smoke
       - name: Verify fail-closed Landlock filesystem policy
         if: matrix.os == 'ubuntu-latest'
         shell: bash
