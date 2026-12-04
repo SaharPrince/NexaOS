@@ -2918,7 +2918,7 @@ fn has_transient_empty_control_group(output: &str) -> bool {
 }
 
 /// Exercise teardown against a genuinely populated, disposable user scope.
-/// This runs only the fixed /usr/bin/sleep fixture in the QEMU smoke session.
+/// This runs only the fixed smoke binary's parent/child sleep fixture in QEMU.
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
     use std::time::{Duration, Instant};
