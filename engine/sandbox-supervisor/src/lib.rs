@@ -2502,6 +2502,21 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn parse_cgroup_process_ids(processes: &str) -> Result<std::collections::BTreeSet<u32>, GateError> {
+    let mut process_ids = std::collections::BTreeSet::new();
+    for line in processes.lines() {
+        let pid = line
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| GateError::ResourceVerificationFailed)?;
+        if pid == 0 || !process_ids.insert(pid) {
+            return Err(GateError::ResourceVerificationFailed);
+        }
+    }
+    Ok(process_ids)
+}
+
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 fn cgroup_is_empty(events: &str, processes: &str) -> Result<bool, GateError> {
     let mut populated = None;
     for line in events.lines() {
@@ -2519,7 +2534,8 @@ fn cgroup_is_empty(events: &str, processes: &str) -> Result<bool, GateError> {
         }
     }
     let populated = populated.ok_or(GateError::ResourceVerificationFailed)?;
-    Ok(populated == 0 && processes.trim().is_empty())
+    let process_ids = parse_cgroup_process_ids(processes)?;
+    Ok(populated == 0 && process_ids.is_empty())
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
@@ -3013,8 +3029,12 @@ fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
         .map_err(|_| GateError::ResourceVerificationFailed)?;
     let processes = std::fs::read_to_string(cgroup_dir.join("cgroup.procs"))
         .map_err(|_| GateError::ResourceVerificationFailed)?;
-    if !events.lines().any(|line| line == "populated 1") || processes.trim().is_empty() {
-        eprintln!("supervisor cleanup smoke phase=confirm_populated_scope failed=true");
+    let process_ids = parse_cgroup_process_ids(&processes)?;
+    if !events.lines().any(|line| line == "populated 1") || process_ids.len() < 2 {
+        eprintln!(
+            "supervisor cleanup smoke phase=confirm_populated_scope failed=true process_count={}",
+            process_ids.len()
+        );
         return Err(GateError::ResourceVerificationFailed);
     }
 
@@ -3316,6 +3336,26 @@ mod scope_cleanup_tests {
         assert_eq!(stop_calls, 1);
         assert_eq!(kill_result, Ok(()));
         assert_eq!(stop_result, Err("injected stop failure".to_owned()));
+    }
+
+    #[test]
+    fn cgroup_process_list_rejects_zero_duplicate_and_malformed_pids() {
+        assert_eq!(
+            parse_cgroup_process_ids("1234\\n5678\\n").unwrap().len(),
+            2
+        );
+        assert_eq!(
+            parse_cgroup_process_ids("1234\\n1234\\n"),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        assert_eq!(
+            parse_cgroup_process_ids("0\\n"),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        assert_eq!(
+            parse_cgroup_process_ids("not-a-pid\\n"),
+            Err(GateError::ResourceVerificationFailed)
+        );
     }
 
     #[test]
