@@ -2301,20 +2301,13 @@ fn cgroup_wait_requires_scope_termination(
 /// the status propagated by systemd-run for the Bubblewrap command; no
 /// fabricated status is accepted.
 #[cfg(target_os = "linux")]
-#[derive(Debug)]
-struct ScopeExitReport {
-    status: std::process::ExitStatus,
-    descendants_terminated: bool,
-}
-
-#[cfg(target_os = "linux")]
 #[allow(dead_code)] // Reserved for the production backend; QEMU exercises the same path.
 fn supervise_scope_exit(
     child: &mut std::process::Child,
     scope: &SystemdScopePlan,
     verified: &VerifiedHelperProcess,
     application_exit_timeout: Option<std::time::Duration>,
-) -> Result<ScopeExitReport, GateError> {
+) -> Result<(std::process::ExitStatus, bool), GateError> {
     verified
         .wait_for_exit(application_exit_timeout)
         .map_err(|error| {
@@ -2340,10 +2333,7 @@ fn supervise_scope_exit(
     // the command status. A stuck client is not allowed to outlive the gate.
     let status = wait_child_bounded(child, std::time::Duration::from_secs(5))?;
     eprintln!("supervisor lifecycle result=application_exit_status_preserved status={status}");
-    Ok(ScopeExitReport {
-        status,
-        descendants_terminated,
-    })
+    Ok((status, descendants_terminated))
 }
 #[cfg(target_os = "linux")]
 fn verify_helper_process_security(
@@ -3359,16 +3349,16 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
                     eprintln!("supervisor smoke phase=supervise_scope_exit error={error:?}");
                     error
                 })?;
-        if !report.descendants_terminated {
+        let (status, descendants_terminated) = report;
+        if !descendants_terminated {
             eprintln!(
                 "supervisor smoke phase=supervise_scope_exit expected_lingering_descendant=true"
             );
             return Err(GateError::ResourceVerificationFailed);
         }
-        if report.status.code() != Some(23) {
+        if status.code() != Some(23) {
             eprintln!(
-                "supervisor smoke phase=systemd_run_exit expected_code=23 actual_status={}",
-                report.status
+                "supervisor smoke phase=systemd_run_exit expected_code=23 actual_status={status}"
             );
             return Err(GateError::ResourceVerificationFailed);
         }
