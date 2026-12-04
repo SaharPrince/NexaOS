@@ -2628,7 +2628,7 @@ where
     (kill_result, stop_result)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 fn stop_then_verify_empty(
     stop: impl FnOnce(),
     verify_empty: impl FnOnce() -> Result<(), GateError>,
@@ -2681,7 +2681,7 @@ fn stop_scope_bounded(unit_name: &str) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
 fn stop_scope_and_verify_empty(scope: &SystemdScopePlan) -> Result<(), GateError> {
     // Capture the scope's verified cgroup while systemd still exposes its
     // effective resource properties. A successful kill/stop request alone is
