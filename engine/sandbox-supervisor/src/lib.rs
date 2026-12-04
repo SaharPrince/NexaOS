@@ -2929,7 +2929,10 @@ fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let cgroup_path = loop {
-        if let Some(status) = child.try_wait().map_err(|_| GateError::ResourceVerificationFailed)? {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|_| GateError::ResourceVerificationFailed)?
+        {
             eprintln!("supervisor cleanup smoke phase=scope_exited_early status={status}");
             return Err(GateError::ResourceVerificationFailed);
         }
