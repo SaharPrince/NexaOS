@@ -3172,10 +3172,7 @@ mod scope_cleanup_tests {
             cgroup_is_empty("populated 0\nfrozen 0\n", "1234\n"),
             Ok(false)
         );
-        assert_eq!(
-            cgroup_is_empty("populated 1\nfrozen 0\n", ""),
-            Ok(false)
-        );
+        assert_eq!(cgroup_is_empty("populated 1\nfrozen 0\n", ""), Ok(false));
         assert_eq!(
             cgroup_is_empty("populated 2\nfrozen 0\n", ""),
             Err(GateError::ResourceVerificationFailed)
