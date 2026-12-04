@@ -2890,6 +2890,17 @@ impl Drop for SmokeStateDirectory {
     }
 }
 
+/// Return true only while systemd has published exactly one, still-empty
+/// ControlGroup property for a transient scope that is not ready yet.
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn has_transient_empty_control_group(output: &str) -> bool {
+    let values: Vec<_> = output
+        .lines()
+        .filter_map(|line| line.strip_prefix("ControlGroup="))
+        .collect();
+    values.len() == 1 && values[0].is_empty()
+}
+
 /// Exercise teardown against a genuinely populated, disposable user scope.
 /// This runs only the fixed /usr/bin/sleep fixture in the QEMU smoke session.
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
@@ -2957,11 +2968,7 @@ fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
                 // ControlGroup as "not ready yet" and keep polling within the
                 // existing deadline. Duplicate or malformed properties, and
                 // every other empty value, still fail closed in the parser.
-                let control_group_values: Vec<_> = properties
-                    .lines()
-                    .filter_map(|line| line.strip_prefix("ControlGroup="))
-                    .collect();
-                if control_group_values.len() == 1 && control_group_values[0].is_empty() {
+                if has_transient_empty_control_group(&properties) {
                     // Wait for systemd to publish the scope's cgroup path.
                 } else {
                     let properties = parse_systemd_scope_properties(&properties)?;
@@ -3248,6 +3255,22 @@ fn open_smoke_executable(path: &Path) -> Result<std::fs::File, GateError> {
 #[cfg(all(test, target_os = "linux", feature = "qemu-smoke"))]
 mod scope_cleanup_tests {
     use super::*;
+
+    #[test]
+    fn only_a_single_empty_control_group_is_treated_as_transient() {
+        assert!(has_transient_empty_control_group(
+            "ActiveState=activating\\nControlGroup=\\n"
+        ));
+        assert!(!has_transient_empty_control_group(
+            "ActiveState=activating\\n"
+        ));
+        assert!(!has_transient_empty_control_group(
+            "ControlGroup=\\nControlGroup=\\n"
+        ));
+        assert!(!has_transient_empty_control_group(
+            "ControlGroup=/user.slice/nexa-cleanup-smoke.scope\\n"
+        ));
+    }
 
     #[test]
     fn stop_request_is_attempted_even_when_kill_request_fails() {
