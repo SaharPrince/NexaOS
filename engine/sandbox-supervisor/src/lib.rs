@@ -2563,14 +2563,16 @@ fn wait_for_cgroup_empty(
 ) -> Result<(), CgroupWaitError> {
     use std::time::{Duration, Instant};
 
-    let relative = Path::new(cgroup_path)
-        .strip_prefix("/")
-        .map_err(|_| CgroupWaitError::VerificationFailed)?;
+    let relative = Path::new(cgroup_path).strip_prefix("/").map_err(|error| {
+        eprintln!("cgroup wait rejected path without root prefix: {error}");
+        CgroupWaitError::VerificationFailed
+    })?;
     if relative.as_os_str().is_empty()
         || relative
             .components()
             .any(|part| !matches!(part, std::path::Component::Normal(_)))
     {
+        eprintln!("cgroup wait rejected unsafe relative path");
         return Err(CgroupWaitError::VerificationFailed);
     }
     let directory = Path::new("/sys/fs/cgroup").join(relative);
@@ -2579,14 +2581,26 @@ fn wait_for_cgroup_empty(
         let events = match std::fs::read_to_string(directory.join("cgroup.events")) {
             Ok(events) => events,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(CgroupWaitError::VerificationFailed),
+            Err(error) => {
+                eprintln!("cgroup wait failed reading cgroup.events: {error}");
+                return Err(CgroupWaitError::VerificationFailed);
+            }
         };
-        let processes = std::fs::read_to_string(directory.join("cgroup.procs"))
-            .map_err(|_| CgroupWaitError::VerificationFailed)?;
-        if cgroup_is_empty(&events, &processes).map_err(|_| CgroupWaitError::VerificationFailed)? {
+        let processes = match std::fs::read_to_string(directory.join("cgroup.procs")) {
+            Ok(processes) => processes,
+            Err(error) => {
+                eprintln!("cgroup wait failed reading cgroup.procs: {error}");
+                return Err(CgroupWaitError::VerificationFailed);
+            }
+        };
+        if cgroup_is_empty(&events, &processes).map_err(|error| {
+            eprintln!("cgroup wait rejected state snapshot: {error:?}");
+            CgroupWaitError::VerificationFailed
+        })? {
             return Ok(());
         }
         if Instant::now() >= deadline {
+            eprintln!("cgroup wait timed out while cgroup remained populated");
             return Err(CgroupWaitError::TimedOut);
         }
         std::thread::sleep(Duration::from_millis(10));
