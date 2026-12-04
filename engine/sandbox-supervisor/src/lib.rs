@@ -2563,12 +2563,9 @@ fn stop_scope_bounded(unit_name: &str) {
                 "--kill-whom=all",
                 unit_name,
             ]);
-            let output = run_command_bounded(
-                &mut command,
-                std::time::Duration::from_secs(3),
-                false,
-            )
-            .map_err(|error| format!("{error:?}"))?;
+            let output =
+                run_command_bounded(&mut command, std::time::Duration::from_secs(3), false)
+                    .map_err(|error| format!("{error:?}"))?;
             if output.status.success() {
                 Ok(())
             } else {
@@ -3078,8 +3075,7 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             Ok(())
         }
         Err(error) => {
-            let cleanup_result =
-                cleanup.verify_and_disarm(|| stop_scope_and_verify_empty(&scope));
+            let cleanup_result = cleanup.verify_and_disarm(|| stop_scope_and_verify_empty(&scope));
             let cleanup_failed = match cleanup_result {
                 Ok(()) => false,
                 Err(cleanup_error) => {
@@ -3151,10 +3147,7 @@ mod scope_cleanup_tests {
 
     #[test]
     fn cgroup_verification_rejects_populated_or_malformed_state() {
-        assert_eq!(
-            cgroup_is_empty("populated 0\nfrozen 0\n", ""),
-            Ok(true)
-        );
+        assert_eq!(cgroup_is_empty("populated 0\nfrozen 0\n", ""), Ok(true));
         assert_eq!(
             cgroup_is_empty("populated 1\nfrozen 0\n", "1234\n"),
             Ok(false)
@@ -3195,9 +3188,7 @@ mod scope_cleanup_tests {
     #[test]
     fn cleanup_guard_disarms_only_after_successful_verification() {
         let mut failed_guard = ScopeCleanupGuard::new("nexa-test-failed.scope".to_owned());
-        let failed = failed_guard.verify_and_disarm(|| {
-            Err(GateError::ResourceVerificationFailed)
-        });
+        let failed = failed_guard.verify_and_disarm(|| Err(GateError::ResourceVerificationFailed));
         assert_eq!(failed, Err(GateError::ResourceVerificationFailed));
         assert!(failed_guard.armed);
         // Avoid invoking the real systemctl fallback in this unit test.
