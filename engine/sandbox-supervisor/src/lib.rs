@@ -2496,7 +2496,7 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
             .ok_or(GateError::ResourceVerificationFailed)?;
         let processes = std::fs::read_to_string(directory.join("cgroup.procs"))
             .map_err(|_| GateError::ResourceVerificationFailed)?;
-        if populated == 0 && processes.trim().is_empty() {
+        if cgroup_is_empty(&events, &processes)? {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -2507,37 +2507,96 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
-fn stop_scope_bounded(unit_name: &str) {
-    // Always attempt both operations. A failed kill request must not prevent
-    // systemd from receiving the stop request; the caller's verified cgroup
-    // emptiness check, not either command's exit status, decides whether
-    // teardown actually completed.
-    let mut kill = std::process::Command::new("/usr/bin/systemctl");
-    kill.args([
-        "--user",
-        "kill",
-        "--signal=SIGKILL",
-        "--kill-whom=all",
-        unit_name,
-    ]);
-    match run_command_bounded(&mut kill, std::time::Duration::from_secs(3), false) {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => eprintln!(
-            "supervisor cleanup step=kill_scope status={}",
-            output.status
-        ),
-        Err(error) => eprintln!("supervisor cleanup step=kill_scope error={error:?}"),
+fn cgroup_is_empty(events: &str, processes: &str) -> Result<bool, GateError> {
+    let mut populated = None;
+    for line in events.lines() {
+        if let Some(value) = line.strip_prefix("populated ") {
+            if populated.is_some() {
+                return Err(GateError::ResourceVerificationFailed);
+            }
+            populated = Some(
+                value
+                    .parse::<u8>()
+                    .map_err(|_| GateError::ResourceVerificationFailed)?,
+            );
+        }
     }
+    let populated = populated.ok_or(GateError::ResourceVerificationFailed)?;
+    Ok(populated == 0 && processes.trim().is_empty())
+}
 
-    let mut stop = std::process::Command::new("/usr/bin/systemctl");
-    stop.args(["--user", "--no-block", "stop", unit_name]);
-    match run_command_bounded(&mut stop, std::time::Duration::from_secs(3), false) {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => eprintln!(
-            "supervisor cleanup step=stop_scope status={}",
-            output.status
-        ),
-        Err(error) => eprintln!("supervisor cleanup step=stop_scope error={error:?}"),
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn run_scope_stop_requests<K, S>(
+    unit_name: &str,
+    kill: K,
+    stop: S,
+) -> (Result<(), String>, Result<(), String>)
+where
+    K: FnOnce(&str) -> Result<(), String>,
+    S: FnOnce(&str) -> Result<(), String>,
+{
+    // Evaluate both independently: one failure must never suppress the other.
+    let kill_result = kill(unit_name);
+    let stop_result = stop(unit_name);
+    (kill_result, stop_result)
+}
+
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn stop_then_verify_empty(
+    stop: impl FnOnce(),
+    verify_empty: impl FnOnce() -> Result<(), GateError>,
+) -> Result<(), GateError> {
+    stop();
+    verify_empty()
+}
+
+#[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
+fn stop_scope_bounded(unit_name: &str) {
+    let (kill_result, stop_result) = run_scope_stop_requests(
+        unit_name,
+        |unit_name| {
+            let mut command = std::process::Command::new("/usr/bin/systemctl");
+            command.args([
+                "--user",
+                "kill",
+                "--signal=SIGKILL",
+                "--kill-whom=all",
+                unit_name,
+            ]);
+            let output = run_command_bounded(
+                &mut command,
+                std::time::Duration::from_secs(3),
+                false,
+            )
+            .map_err(|error| format!("{error:?}"))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!("status={}", output.status))
+            }
+        },
+        |unit_name| {
+            let mut command = std::process::Command::new("/usr/bin/systemctl");
+            command.args(["--user", "--no-block", "stop", unit_name]);
+            let output = run_command_bounded(
+                &mut command,
+                std::time::Duration::from_secs(3),
+                false,
+            )
+            .map_err(|error| format!("{error:?}"))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!("status={}", output.status))
+            }
+        },
+    );
+
+    if let Err(error) = kill_result {
+        eprintln!("supervisor cleanup step=kill_scope error={error}");
+    }
+    if let Err(error) = stop_result {
+        eprintln!("supervisor cleanup step=stop_scope error={error}");
     }
 }
 
@@ -2547,8 +2606,10 @@ fn stop_scope_and_verify_empty(scope: &SystemdScopePlan) -> Result<(), GateError
     // effective resource properties. A successful kill/stop request alone is
     // not proof that every process in the scope has exited.
     let cgroup_path = scope.read_verified_control_group()?;
-    stop_scope_bounded(&scope.unit_name);
-    wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5))
+    stop_then_verify_empty(
+        || stop_scope_bounded(&scope.unit_name),
+        || wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5)),
+    )
 }
 
 #[cfg(all(target_os = "linux", feature = "qemu-smoke"))]
@@ -2568,6 +2629,15 @@ impl ScopeCleanupGuard {
 
     fn disarm(&mut self) {
         self.armed = false;
+    }
+
+    fn verify_and_disarm(
+        &mut self,
+        verify: impl FnOnce() -> Result<(), GateError>,
+    ) -> Result<(), GateError> {
+        verify()?;
+        self.disarm();
+        Ok(())
     }
 }
 
@@ -3008,7 +3078,9 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             Ok(())
         }
         Err(error) => {
-            let cleanup_failed = match stop_scope_and_verify_empty(&scope) {
+            let cleanup_result =
+                cleanup.verify_and_disarm(|| stop_scope_and_verify_empty(&scope));
+            let cleanup_failed = match cleanup_result {
                 Ok(()) => false,
                 Err(cleanup_error) => {
                     eprintln!(
@@ -3019,9 +3091,6 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             };
             let _ = child.kill();
             let _ = wait_child_bounded(&mut child, Duration::from_secs(3));
-            if !cleanup_failed {
-                cleanup.disarm();
-            }
             if cleanup_failed {
                 // Keep the cleanup guard armed: its Drop implementation makes
                 // a final asynchronous whole-scope termination request.
@@ -3050,6 +3119,94 @@ fn open_smoke_executable(path: &Path) -> Result<std::fs::File, GateError> {
         return Err(GateError::InvalidSandboxLayout);
     }
     Ok(file)
+}
+
+#[cfg(all(test, target_os = "linux", feature = "qemu-smoke"))]
+mod scope_cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn stop_request_is_attempted_even_when_kill_request_fails() {
+        let mut kill_calls = 0;
+        let mut stop_calls = 0;
+        let (kill_result, stop_result) = run_scope_stop_requests(
+            "nexa-test.scope",
+            |unit| {
+                assert_eq!(unit, "nexa-test.scope");
+                kill_calls += 1;
+                Err("injected kill failure".to_owned())
+            },
+            |unit| {
+                assert_eq!(unit, "nexa-test.scope");
+                stop_calls += 1;
+                Ok(())
+            },
+        );
+
+        assert_eq!(kill_calls, 1);
+        assert_eq!(stop_calls, 1);
+        assert_eq!(kill_result, Err("injected kill failure".to_owned()));
+        assert_eq!(stop_result, Ok(()));
+    }
+
+    #[test]
+    fn cgroup_verification_rejects_populated_or_malformed_state() {
+        assert_eq!(
+            cgroup_is_empty("populated 0\nfrozen 0\n", ""),
+            Ok(true)
+        );
+        assert_eq!(
+            cgroup_is_empty("populated 1\nfrozen 0\n", "1234\n"),
+            Ok(false)
+        );
+        assert_eq!(
+            cgroup_is_empty("frozen 0\n", ""),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        assert_eq!(
+            cgroup_is_empty("populated invalid\n", ""),
+            Err(GateError::ResourceVerificationFailed)
+        );
+        assert_eq!(
+            cgroup_is_empty("populated 0\npopulated 0\n", ""),
+            Err(GateError::ResourceVerificationFailed)
+        );
+    }
+
+    #[test]
+    fn cgroup_check_runs_after_stop_requests_even_if_they_report_failure() {
+        let mut stop_attempted = false;
+        let mut verification_attempted = false;
+        let result = stop_then_verify_empty(
+            || {
+                stop_attempted = true;
+            },
+            || {
+                verification_attempted = true;
+                Err(GateError::ResourceVerificationFailed)
+            },
+        );
+
+        assert!(stop_attempted);
+        assert!(verification_attempted);
+        assert_eq!(result, Err(GateError::ResourceVerificationFailed));
+    }
+
+    #[test]
+    fn cleanup_guard_disarms_only_after_successful_verification() {
+        let mut failed_guard = ScopeCleanupGuard::new("nexa-test-failed.scope".to_owned());
+        let failed = failed_guard.verify_and_disarm(|| {
+            Err(GateError::ResourceVerificationFailed)
+        });
+        assert_eq!(failed, Err(GateError::ResourceVerificationFailed));
+        assert!(failed_guard.armed);
+        // Avoid invoking the real systemctl fallback in this unit test.
+        std::mem::forget(failed_guard);
+
+        let mut verified_guard = ScopeCleanupGuard::new("nexa-test-verified.scope".to_owned());
+        assert_eq!(verified_guard.verify_and_disarm(|| Ok(())), Ok(()));
+        assert!(!verified_guard.armed);
+    }
 }
 
 #[cfg(test)]
