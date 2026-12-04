@@ -263,6 +263,22 @@ fn self_test() -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn supervisor_self_test() -> Result<ExitCode, String> {
     let paths = prepare_policy_probe()?;
+
+    // Create the harmless QEMU-only descendant before applying Landlock.
+    // The helper's filesystem policy intentionally does not grant execute
+    // access to arbitrary host binaries such as /usr/bin/sleep. Spawning it
+    // after confinement therefore correctly fails with EACCES. Starting it
+    // first keeps the fixture in the same systemd cgroup while the helper
+    // itself is subsequently confined and verified by the supervisor.
+    let descendant = std::process::Command::new("/usr/bin/sleep")
+        .arg("30")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("spawn lifecycle descendant fixture: {error}"))?;
+    drop(descendant);
+
     nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
         .map_err(|error| format!("apply required Landlock policy: {error:?}"))?;
     nexa_sandbox_supervisor::enforce_seccomp_syscall_policy()
@@ -278,20 +294,9 @@ fn supervisor_self_test() -> Result<ExitCode, String> {
     release?;
     verify_policy_probe(&paths)?;
 
-    // QEMU lifecycle fixture: leave one harmless descendant in the same
-    // systemd cgroup after the application process exits. The supervisor must
-    // detect it, terminate the whole scope, and still preserve this exit code.
-    // Dropping Child intentionally does not terminate the spawned process.
-    let descendant = std::process::Command::new("/usr/bin/sleep")
-        .arg("30")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|error| format!("spawn lifecycle descendant fixture: {error}"))?;
-    drop(descendant);
-
-    // No stdout after READY: the supervisor owns the one-shot protocol stream.
+    // The helper now exits with a known non-zero status while the harmless
+    // descendant remains in its systemd cgroup. The supervisor must detect
+    // and terminate the whole scope while preserving this exit status.
     Ok(ExitCode::from(23))
 }
 
