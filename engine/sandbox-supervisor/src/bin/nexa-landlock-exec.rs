@@ -277,6 +277,32 @@ fn supervisor_self_test() -> Result<ExitCode, String> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|error| format!("spawn lifecycle descendant fixture: {error}"))?;
+
+    // Do not infer cgroup inheritance merely from fork semantics: verify the
+    // live fixture's kernel-reported cgroup before allowing the helper to exit.
+    let unified_cgroup = |contents: &str| -> Result<&str, String> {
+        let mut entries = contents.lines().filter_map(|line| {
+            line.strip_prefix("0::")
+        });
+        let path = entries
+            .next()
+            .ok_or_else(|| "unified cgroup entry is missing".to_string())?;
+        if entries.next().is_some() || !path.starts_with("/") {
+            return Err("unified cgroup entry is duplicated or malformed".to_string());
+        }
+        Ok(path)
+    };
+    let helper_cgroup = std::fs::read_to_string("/proc/self/cgroup")
+        .map_err(|error| format!("read helper cgroup membership: {error}"))?;
+    let descendant_cgroup = std::fs::read_to_string(format!("/proc/{}/cgroup", descendant.id()))
+        .map_err(|error| format!("read descendant cgroup membership: {error}"))?;
+    if unified_cgroup(&helper_cgroup)? != unified_cgroup(&descendant_cgroup)? {
+        return Err("lifecycle descendant is outside the helper cgroup".to_string());
+    }
+    eprintln!(
+        "supervisor fixture result=descendant_cgroup_membership_verified pid={}",
+        descendant.id()
+    );
     drop(descendant);
 
     nexa_sandbox_supervisor::enforce_landlock_filesystem_policy()
