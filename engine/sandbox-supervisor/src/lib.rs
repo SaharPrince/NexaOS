@@ -2301,13 +2301,20 @@ fn cgroup_wait_requires_scope_termination(
 /// the status propagated by systemd-run for the Bubblewrap command; no
 /// fabricated status is accepted.
 #[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct ScopeExitReport {
+    status: std::process::ExitStatus,
+    descendants_terminated: bool,
+}
+
+#[cfg(target_os = "linux")]
 #[allow(dead_code)] // Reserved for the production backend; QEMU exercises the same path.
 fn supervise_scope_exit(
     child: &mut std::process::Child,
     scope: &SystemdScopePlan,
     verified: &VerifiedHelperProcess,
     application_exit_timeout: Option<std::time::Duration>,
-) -> Result<std::process::ExitStatus, GateError> {
+) -> Result<ScopeExitReport, GateError> {
     verified
         .wait_for_exit(application_exit_timeout)
         .map_err(|error| {
@@ -2315,10 +2322,11 @@ fn supervise_scope_exit(
             error
         })?;
 
-    if cgroup_wait_requires_scope_termination(wait_for_cgroup_empty(
+    let descendants_terminated = cgroup_wait_requires_scope_termination(wait_for_cgroup_empty(
         &verified.cgroup_path,
         std::time::Duration::from_secs(2),
-    ))? {
+    ))?;
+    if descendants_terminated {
         // Only a verified, still-populated cgroup authorizes whole-scope
         // termination. Unreadable or malformed state fails closed.
         eprintln!("supervisor lifecycle result=application_exited_descendants_remain");
@@ -2332,7 +2340,10 @@ fn supervise_scope_exit(
     // the command status. A stuck client is not allowed to outlive the gate.
     let status = wait_child_bounded(child, std::time::Duration::from_secs(5))?;
     eprintln!("supervisor lifecycle result=application_exit_status_preserved status={status}");
-    Ok(status)
+    Ok(ScopeExitReport {
+        status,
+        descendants_terminated,
+    })
 }
 #[cfg(target_os = "linux")]
 fn verify_helper_process_security(
@@ -3342,15 +3353,22 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             },
         )?;
 
-        let status =
+        let report =
             supervise_scope_exit(&mut child, &scope, &verified, Some(Duration::from_secs(15)))
                 .map_err(|error| {
                     eprintln!("supervisor smoke phase=supervise_scope_exit error={error:?}");
                     error
                 })?;
-        if status.code() != Some(23) {
+        if !report.descendants_terminated {
             eprintln!(
-                "supervisor smoke phase=systemd_run_exit expected_code=23 actual_status={status}"
+                "supervisor smoke phase=supervise_scope_exit expected_lingering_descendant=true"
+            );
+            return Err(GateError::ResourceVerificationFailed);
+        }
+        if report.status.code() != Some(23) {
+            eprintln!(
+                "supervisor smoke phase=systemd_run_exit expected_code=23 actual_status={}",
+                report.status
             );
             return Err(GateError::ResourceVerificationFailed);
         }
