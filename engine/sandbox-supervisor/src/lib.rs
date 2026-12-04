@@ -2951,21 +2951,35 @@ fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
             if output.status.success() {
                 let properties = String::from_utf8(output.stdout)
                     .map_err(|_| GateError::ResourceVerificationFailed)?;
-                let properties = parse_systemd_scope_properties(&properties)?;
-                if properties.get("ActiveState").map(String::as_str) == Some("active")
-                    && properties.get("SubState").map(String::as_str) == Some("running")
-                {
-                    let path = properties
-                        .get("ControlGroup")
-                        .ok_or(GateError::ResourceVerificationFailed)?;
-                    if !path.starts_with("/")
-                        || path == "/"
-                        || !path.ends_with(&unit_name)
-                        || path.split('/').any(|part| part == "..")
+
+                // A transient scope can be visible to systemd before its
+                // ControlGroup property is populated. Treat exactly one empty
+                // ControlGroup as "not ready yet" and keep polling within the
+                // existing deadline. Duplicate or malformed properties, and
+                // every other empty value, still fail closed in the parser.
+                let control_group_values: Vec<_> = properties
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("ControlGroup="))
+                    .collect();
+                if control_group_values.len() == 1 && control_group_values[0].is_empty() {
+                    // Wait for systemd to publish the scope's cgroup path.
+                } else {
+                    let properties = parse_systemd_scope_properties(&properties)?;
+                    if properties.get("ActiveState").map(String::as_str) == Some("active")
+                        && properties.get("SubState").map(String::as_str) == Some("running")
                     {
-                        return Err(GateError::ResourceVerificationFailed);
+                        let path = properties
+                            .get("ControlGroup")
+                            .ok_or(GateError::ResourceVerificationFailed)?;
+                        if !path.starts_with("/")
+                            || path == "/"
+                            || !path.ends_with(&unit_name)
+                            || path.split('/').any(|part| part == "..")
+                        {
+                            return Err(GateError::ResourceVerificationFailed);
+                        }
+                        break path.clone();
                     }
-                    break path.clone();
                 }
             }
         }
