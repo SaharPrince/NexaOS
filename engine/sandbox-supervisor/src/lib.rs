@@ -2297,10 +2297,12 @@ fn supervise_scope_exit(
     verified: &VerifiedHelperProcess,
     application_exit_timeout: Option<std::time::Duration>,
 ) -> Result<std::process::ExitStatus, GateError> {
-    verified.wait_for_exit(application_exit_timeout).map_err(|error| {
-        eprintln!("supervisor lifecycle failed waiting for application PIDFD: {error:?}");
-        error
-    })?;
+    verified
+        .wait_for_exit(application_exit_timeout)
+        .map_err(|error| {
+            eprintln!("supervisor lifecycle failed waiting for application PIDFD: {error:?}");
+            error
+        })?;
 
     match wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(2)) {
         Ok(()) => {}
