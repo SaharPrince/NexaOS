@@ -2291,16 +2291,24 @@ fn supervise_scope_exit(
 ) -> Result<std::process::ExitStatus, GateError> {
     verified.wait_for_exit(application_exit_timeout)?;
 
-    if wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(2)).is_err() {
-        stop_scope_bounded(&scope.unit_name);
-        wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(5))?;
+    match wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(2)) {
+        Ok(()) => {}
+        Err(CgroupWaitError::TimedOut) => {
+            // Only a verified, still-populated cgroup authorizes whole-scope
+            // termination. Unreadable or malformed state fails closed.
+            stop_scope_bounded(&scope.unit_name);
+            wait_for_cgroup_empty(&verified.cgroup_path, std::time::Duration::from_secs(5))
+                .map_err(|_| GateError::ResourceVerificationFailed)?;
+        }
+        Err(CgroupWaitError::VerificationFailed) => {
+            return Err(GateError::ResourceVerificationFailed);
+        }
     }
 
     // Once the cgroup is empty, systemd-run must finish promptly and return
     // the command status. A stuck client is not allowed to outlive the gate.
     wait_child_bounded(child, std::time::Duration::from_secs(5))
 }
-
 #[cfg(target_os = "linux")]
 fn verify_helper_process_security(
     pid: u32,
@@ -2542,18 +2550,28 @@ fn wait_child_bounded(
 }
 
 #[cfg(target_os = "linux")]
-fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Result<(), GateError> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CgroupWaitError {
+    TimedOut,
+    VerificationFailed,
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_cgroup_empty(
+    cgroup_path: &str,
+    timeout: std::time::Duration,
+) -> Result<(), CgroupWaitError> {
     use std::time::{Duration, Instant};
 
     let relative = Path::new(cgroup_path)
         .strip_prefix("/")
-        .map_err(|_| GateError::ResourceVerificationFailed)?;
+        .map_err(|_| CgroupWaitError::VerificationFailed)?;
     if relative.as_os_str().is_empty()
         || relative
             .components()
             .any(|part| !matches!(part, std::path::Component::Normal(_)))
     {
-        return Err(GateError::ResourceVerificationFailed);
+        return Err(CgroupWaitError::VerificationFailed);
     }
     let directory = Path::new("/sys/fs/cgroup").join(relative);
     let deadline = Instant::now() + timeout;
@@ -2561,20 +2579,21 @@ fn wait_for_cgroup_empty(cgroup_path: &str, timeout: std::time::Duration) -> Res
         let events = match std::fs::read_to_string(directory.join("cgroup.events")) {
             Ok(events) => events,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(GateError::ResourceVerificationFailed),
+            Err(_) => return Err(CgroupWaitError::VerificationFailed),
         };
         let processes = std::fs::read_to_string(directory.join("cgroup.procs"))
-            .map_err(|_| GateError::ResourceVerificationFailed)?;
-        if cgroup_is_empty(&events, &processes)? {
+            .map_err(|_| CgroupWaitError::VerificationFailed)?;
+        if cgroup_is_empty(&events, &processes)
+            .map_err(|_| CgroupWaitError::VerificationFailed)?
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err(GateError::ResourceVerificationFailed);
+            return Err(CgroupWaitError::TimedOut);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
 }
-
 #[cfg(target_os = "linux")]
 fn parse_cgroup_process_ids(processes: &str) -> Result<std::collections::BTreeSet<u32>, GateError> {
     let mut process_ids = std::collections::BTreeSet::new();
@@ -2689,7 +2708,8 @@ fn stop_scope_and_verify_empty(scope: &SystemdScopePlan) -> Result<(), GateError
     let cgroup_path = scope.read_verified_control_group()?;
     stop_then_verify_empty(
         || stop_scope_bounded(&scope.unit_name),
-        || wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5)),
+        || wait_for_cgroup_empty(&cgroup_path, std::time::Duration::from_secs(5))
+            .map_err(|_| GateError::ResourceVerificationFailed),
     )
 }
 
@@ -3116,6 +3136,7 @@ fn run_populated_scope_cleanup_smoke(pid: u32) -> Result<(), GateError> {
         // Exercise the same whole-scope kill + stop path used by the supervisor.
         stop_scope_bounded(&unit_name);
         wait_for_cgroup_empty(&cgroup_path, Duration::from_secs(5))
+            .map_err(|_| GateError::ResourceVerificationFailed)
     })?;
     // systemd-run may report a signal-derived non-zero status after its scope
     // main process is deliberately terminated. The invariant is bounded exit.
