@@ -16,6 +16,9 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build-live-image.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/test-wine-compatibility.sh"
       - "scripts/smoke-boot-live-image.sh"
       - ".github/workflows/desktop-image.yml"
   workflow_dispatch:
@@ -47,11 +50,17 @@ jobs:
           bash -n scripts/smoke-boot-live-image.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
-          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
+          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/nexaos-welcome/nexaos_compatibility_lab.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
+          bash -n scripts/build-wine-compatibility-fixtures.sh
+          bash -n scripts/run-wine-compatibility-fixtures.sh
+          bash -n scripts/test-wine-compatibility.sh
           python3 scripts/validate-desktop-config.py
           test -s desktop/nexaos-welcome/nexaos_file_browser.py
           test -s desktop/nexaos-welcome/nexaos_task_manager.py
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
+          test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
+          test -s scripts/build-wine-compatibility-fixtures.sh
+          test -s scripts/run-wine-compatibility-fixtures.sh
           test -s desktop/session-smoke/nexaos-session-smoke.py
           test -s desktop/session-smoke/nexaos-session-smoke.desktop
           test -s desktop/session-smoke/nexaos-session-smoke-launcher.sh
@@ -86,6 +95,7 @@ jobs:
             qemu-system-gui \
             xvfb \
             x11-apps \
+            mingw-w64 \
             imagemagick \
             python3-pyqt6
           echo "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main" | sudo tee /etc/apt/sources.list.d/debian-trixie-live-build.list

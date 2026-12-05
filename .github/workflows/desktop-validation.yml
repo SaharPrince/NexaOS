@@ -14,6 +14,9 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build-live-image.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/test-wine-compatibility.sh"
       - "scripts/smoke-boot-live-image.sh"
       - ".github/workflows/desktop-validation.yml"
       - ".github/workflows/desktop-image.yml"
@@ -49,6 +52,8 @@ jobs:
           bash -n scripts/build-live-image.sh
           bash -n scripts/smoke-boot-live-image.sh
           bash -n scripts/test-wine-compatibility.sh
+          bash -n scripts/build-wine-compatibility-fixtures.sh
+          bash -n scripts/run-wine-compatibility-fixtures.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
           python3 -m py_compile \
@@ -56,17 +61,24 @@ jobs:
             desktop/nexaos-welcome/nexaos_file_browser.py \
             desktop/nexaos-welcome/nexaos_task_manager.py \
             desktop/nexaos-welcome/nexaos_compatibility.py \
+            desktop/nexaos-welcome/nexaos_compatibility_lab.py \
             desktop/nexaos-welcome/nexaos_prefix_manager.py \
             desktop/session-smoke/nexaos-session-smoke.py \
             scripts/check_live_session.py \
             scripts/qemu_send_boot_key.py
           python3 scripts/validate-desktop-config.py
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
+          test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_compatibility_lab.py
+          test -s scripts/build-wine-compatibility-fixtures.sh
+          test -s scripts/run-wine-compatibility-fixtures.sh
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
           test -s engine/windows-compat/tests/fixtures/win32_gui_smoke.c
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'xvfb' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'xauth' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'steam-installer' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           awk 'NF && $1 !~ /^#/ { if ($1 == "!" || NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
 

@@ -7,11 +7,15 @@ on:
     paths:
       - "engine/windows-compat/**"
       - "scripts/test-wine-compatibility.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
       - ".github/workflows/windows-compatibility.yml"
   pull_request:
     paths:
       - "engine/windows-compat/**"
       - "scripts/test-wine-compatibility.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
       - ".github/workflows/windows-compatibility.yml"
   workflow_dispatch:
 
@@ -47,7 +51,11 @@ jobs:
             wine32:i386 \
             mingw-w64 \
             xvfb \
+            xauth \
             xfonts-base
+
+      - name: Build the fixed NexaOS-owned fixture payload
+        run: bash "$GITHUB_WORKSPACE/scripts/build-wine-compatibility-fixtures.sh" /usr/share/nexaos/compat-tests
 
       - name: Run project-owned Windows PE smoke programs as an unprivileged CI user
         run: |

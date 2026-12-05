@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """NexaOS Welcome: a lightweight LXQt-facing desktop hub.
 
-This application provides a home-confined file browser and opens installed
-desktop settings through fixed executable paths. It never constructs shell
-commands and never executes Windows files. The .exe chooser is preview-only.
+This application provides a home-confined file browser, desktop settings,
+Wine management, and a test lab limited to NexaOS-owned Windows fixtures.
+It never provides a general-purpose Windows executable picker.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
 from nexaos_compatibility import CompatibilityDialog
+from nexaos_compatibility_lab import CompatibilityTestLabDialog
 from nexaos_prefix_manager import WinePrefixDialog
 from nexaos_file_browser import (
     FileBrowserDialog,
@@ -29,7 +30,6 @@ from nexaos_file_browser import (
 
 from PyQt6.QtWidgets import (
     QApplication,
-    QFileDialog,
     QFrame,
     QGridLayout,
     QLabel,
@@ -105,9 +105,10 @@ class NexaWelcome(QMainWindow):
             "System Settings", "Open the LXQt settings center.",
             lambda: self._open_program("lxqt-config"),
         )
-        self.preview_button = self._tile(
-            "Windows App Preview", "Inspect a selected .exe filename without running it.",
-            self._choose_executable,
+        self.compatibility_lab_button = self._tile(
+            "Compatibility Test Lab",
+            "Run NexaOS-owned Win32 API, GUI, GDI, and Shell tests.",
+            self._open_compatibility_lab,
         )
         self.compatibility_button = self._tile(
             "Windows Compatibility", "Check Wine, Steam, and installed Proton versions.",
@@ -124,13 +125,13 @@ class NexaWelcome(QMainWindow):
 
         for index, tile in enumerate((
             self.file_button, self.appearance_button, self.display_button,
-            self.input_button, self.settings_button, self.preview_button,
+            self.input_button, self.settings_button, self.compatibility_lab_button,
             self.task_manager_button, self.compatibility_button, self.prefix_button,
         )):
             grid.addWidget(tile, index // 2, index % 2)
 
         footer = QLabel(
-            "NexaOS preview • Windows application execution is not enabled"
+            "NexaOS preview • Compatibility tests run only NexaOS-owned fixtures"
         )
         footer.setObjectName("footer")
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -210,30 +211,9 @@ class NexaWelcome(QMainWindow):
         dialog = WinePrefixDialog(self)
         dialog.exec()
 
-    def _choose_executable(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Choose a Windows application", str(Path.home()),
-            "Windows executable (*.exe);;All files (*)",
-        )
-        if path:
-            self.show_executable_preview(path)
-
-    @staticmethod
-    def executable_preview_text(path: str) -> str:
-        # The path is display-only. It is never passed to a process or shell.
-        name = safe_display_name(os.path.basename(path))
-        return (
-            f"Selected: {name}\n\n"
-            "This NexaOS preview can identify the selected file only. "
-            "Windows application execution is not available yet. "
-            "No process was started and the selected file was not executed."
-        )
-
-    def show_executable_preview(self, path: str) -> None:
-        QMessageBox.information(
-            self, "Windows application preview",
-            self.executable_preview_text(path),
-        )
+    def _open_compatibility_lab(self) -> None:
+        dialog = CompatibilityTestLabDialog(self)
+        dialog.exec()
 
 
 def main() -> int:
@@ -248,16 +228,10 @@ def main() -> int:
     if args.self_test:
         assert window.windowTitle() == "NexaOS Welcome"
         assert window.file_button is not None
-        assert window.preview_button is not None
+        assert window.compatibility_lab_button is not None
         assert window.task_manager_button is not None
         assert window.compatibility_button is not None
         assert window.prefix_button is not None
-        preview = window.executable_preview_text("/tmp/example\n.exe")
-        assert "example" in preview
-        assert "\uFFFD.exe" in preview
-        assert "execution is not available yet" in preview
-        assert "No process was started" in preview
-        assert "not executed" in preview
         manager = NexaTaskManager()
         assert manager.timer.interval() == 1200
         assert not manager.timer.isActive()

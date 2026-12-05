@@ -25,8 +25,9 @@ Steam library.
 NexaOS Welcome includes a Windows Compatibility view. It detects the installed
 Wine and Steam launchers and looks for Proton installations in Steam's standard
 per-user locations, including `compatibilitytools.d`. It can open only the
-package-managed Steam client. Detection does not execute Proton or any
-user-selected Windows executable.
+package-managed Steam client. The separate Compatibility Test Lab runs only
+the fixed NexaOS-owned fixture suite and does not accept arbitrary executable
+paths.
 
 The Wine Prefix Manager creates, lists, configures, repairs, resets, and removes
 NexaOS-managed 32-bit and 64-bit prefixes under a private per-user data directory.
@@ -35,17 +36,23 @@ prefix, including the settings exposed by the installed Wine build for Windows
 version, graphics, drives, audio, and DLL/library behavior. The manager launches
 only the system Wine configuration utility, not user-provided Windows applications.
 
-The existing .exe preview remains non-executing. Compatibility packaging and
-testing can progress before the full NexaOS application-isolation milestone,
-but normal desktop launch of arbitrary Windows programs remains disabled until
-a minimum reviewed execution boundary is available. This is not a plan to
-discover security defects on the host after running unknown installers.
+The Compatibility Test Lab has no file picker and runs only the ten
+project-owned, image-installed fixture binaries through the fixed runner.
+Compatibility packaging and testing can progress independently of general
+application launch; normal desktop launch of arbitrary Windows programs
+remains disabled. No unknown installers are used as compatibility probes.
 
 ## Repeatable Wine validation
 
-`scripts/test-wine-compatibility.sh` compiles project-owned 32-bit and 64-bit
-Windows PE test programs with MinGW-w64 and runs them in separate temporary
-Wine prefixes. The suite currently checks:
+`scripts/build-wine-compatibility-fixtures.sh` compiles project-owned 32-bit
+and 64-bit Windows PE test programs with MinGW-w64 on the image-builder or CI
+host. The live image contains only the ten resulting fixture binaries, not the
+compiler toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed
+fixture list from `/usr/share/nexaos/compat-tests` in separate temporary Wine
+prefixes on a private Xvfb display. The CI workflow stages the fixtures in that
+same fixed location before invoking the runner as an unprivileged user; the
+desktop lab invokes the same runner from the installed image. The suite
+currently checks:
 
 - Basic executable startup and clean process exit.
 - Win32 temporary-file create, write, seek, read, compare, and delete.
@@ -63,8 +70,10 @@ Wine prefixes. The suite currently checks:
   and target-path verification.
 
 The GitHub Actions job runs these applications inside a disposable Debian
-Trixie container as an unprivileged CI user. They use only temporary files and
-a dedicated test registry key, make no network requests, and do not access
+Trixie container as an unprivileged CI user. On the desktop, the lab uses
+user-owned temporary prefixes and a private virtual X server, and removes its
+temporary cache when the run finishes. The fixtures use temporary files and a
+dedicated test registry key, make no network requests, and do not access
 personal data or third-party software.
 
 This test suite measures only the tested APIs and Wine build. It does not prove

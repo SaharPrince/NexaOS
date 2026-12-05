@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import unittest
+
+from PyQt6.QtWidgets import QApplication
+
+from nexaos_compatibility_lab import CompatibilityTestLabDialog, RUNNER_PATH
+
+
+class CompatibilityTestLabDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_lab_exposes_only_the_owned_suite_and_fixed_runner(self) -> None:
+        dialog = CompatibilityTestLabDialog()
+        self.assertEqual(dialog.windowTitle(), "NexaOS Compatibility Test Lab")
+        self.assertEqual(dialog.runner_path, RUNNER_PATH)
+        self.assertEqual(dialog.run_button.text(), "Run compatibility tests")
+        self.assertTrue(dialog.run_button.isEnabled())
+        self.assertFalse(dialog.cancel_button.isEnabled())
+        self.assertFalse(hasattr(dialog, "executable_picker"))
+        self.assertIn("NexaOS-owned", dialog.status_label.text())
+        dialog.close()
+
+    def test_default_runner_is_a_fixed_system_helper(self) -> None:
+        dialog = CompatibilityTestLabDialog()
+        self.assertEqual(
+            dialog.runner_path,
+            "/usr/lib/nexaos/nexaos-compatibility-test-runner",
+        )
+        dialog.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

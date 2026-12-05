@@ -19,6 +19,8 @@ SESSION_SMOKE_DIAG_SCRIPT_STAGED=0
 SESSION_SMOKE_DIAG_SERVICE_STAGED=0
 SESSION_SMOKE_DIAG_WANTS_STAGED=0
 SESSION_SMOKE_UDEV_RULE_STAGED=0
+COMPAT_FIXTURES_DEST="$BUILD_DIR/config/includes.chroot/usr/share/nexaos/compat-tests"
+COMPAT_FIXTURES_STAGED=0
 cleanup_session_smoke() {
     if [[ "$SESSION_SMOKE_SCRIPT_STAGED" == "1" ]]; then
         rm -f -- "$SESSION_SMOKE_SCRIPT_DEST"
@@ -41,6 +43,10 @@ cleanup_session_smoke() {
     if [[ "$SESSION_SMOKE_UDEV_RULE_STAGED" == "1" ]]; then
         rm -f -- "$SESSION_SMOKE_UDEV_RULE_DEST"
     fi
+    if [[ "$COMPAT_FIXTURES_STAGED" == "1" ]]; then
+        rm -f -- "$COMPAT_FIXTURES_DEST"/*.exe
+        rmdir -- "$COMPAT_FIXTURES_DEST" 2>/dev/null || true
+    fi
 }
 trap cleanup_session_smoke EXIT
 
@@ -56,7 +62,7 @@ if [[ ! -f "$BUILD_DIR/config/package-lists/nexaos-desktop.list.chroot" ]]; then
     exit 1
 fi
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_prefix_manager.py; do
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_prefix_manager.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
@@ -76,6 +82,19 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compatibility.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compatibility.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compatibility_lab.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compatibility_lab.py"
+install -D -m 0755 \
+    "$ROOT_DIR/scripts/run-wine-compatibility-fixtures.sh" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos-compatibility-test-runner"
+if [[ -e "$COMPAT_FIXTURES_DEST" || -L "$COMPAT_FIXTURES_DEST" ]]; then
+    printf "Refusing to overwrite an existing compatibility fixture staging directory.\n" >&2
+    exit 1
+fi
+install -d -m 0755 "$COMPAT_FIXTURES_DEST"
+COMPAT_FIXTURES_STAGED=1
+bash "$ROOT_DIR/scripts/build-wine-compatibility-fixtures.sh" "$COMPAT_FIXTURES_DEST"
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_prefix_manager.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_prefix_manager.py"

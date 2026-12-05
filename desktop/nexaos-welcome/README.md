@@ -7,8 +7,8 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
-- A Windows executable file chooser that displays a preview-only notice.
-- A headless self-test mode used by CI to construct the UI and verify safe file-browser and non-execution preview behavior.
+- A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
+- A headless self-test mode used by CI to construct the UI and verify the file browser and Compatibility Test Lab entry point.
 
 ## Security boundary
 
@@ -17,9 +17,10 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - No shell is invoked and user-provided filenames are never used to construct a command.
 - The browser does not open, modify, rename, delete, copy, move, or execute existing files. Double-clicking a folder navigates; selecting a regular file only shows a status message; a .exe selection uses the preview-only Rust controller.
 - The sole write operation is creating a new child folder in the current directory. The name must be one valid path component; creation is descriptor-relative, does not follow symbolic links, and never overwrites an existing item.
-- The Windows .exe chooser is informational only. It does not open, inspect, load, or execute the selected file.
+- The Compatibility Test Lab has no file picker or caller-supplied executable path. It runs only root-installed NexaOS fixture binaries from a fixed directory.
 - No file association is registered for .exe files.
 - The Python browser calls a fixed, unprivileged Rust controller helper using bounded JSON, a structured argument array, closed inherited file descriptors, and a short timeout. The helper remains preview-only and never starts a process.
+- Lab runs use temporary Wine prefixes under the user cache, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.
 - The app does not elevate privileges or modify security policy.
 
 ## Build
@@ -70,10 +71,11 @@ and the required i386 graphics userspace packages. Steam downloads Proton after
 the user enables Steam Play. NexaOS Welcome includes a read-only compatibility
 status panel for Wine, Steam, and locally installed Proton tools.
 
-The CI suite compiles and runs project-owned 32-bit and 64-bit Windows test
-programs through Wine in a disposable Debian Trixie environment. This validates
-the Wine runtime path, not general application/game compatibility. The Welcome
-hub still does not launch arbitrary EXE files until the per-application
-execution boundary has been reviewed and enabled.
+The image build compiles project-owned 32-bit and 64-bit PE test fixtures on the
+build host and embeds only those binaries in the image; MinGW compilers are not
+installed on the desktop. The Compatibility Test Lab runs the fixed fixture set
+through Wine in temporary prefixes and a private Xvfb display. This validates
+the Wine runtime path and selected APIs, not general application or game
+compatibility. The Welcome hub still does not launch arbitrary EXE files.
 
 See [the Wine/Proton integration notes](../../docs/compatibility/WINE-PROTON-INITIAL-INTEGRATION.md).
