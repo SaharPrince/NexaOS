@@ -523,32 +523,32 @@ class WinePrefixManager:
             marker["updated_at"] = self._timestamp()
             self._write_marker(prefix_fd, marker)
             try:
-                wineboot = self._resolve_wineboot()
-                result = self._run_bounded_process(
-                    [str(wineboot), "--update"],
-                    prefix_path=root_path / name,
-                    architecture=selected.architecture,
-                    timeout=_WINEBOOT_TIMEOUT_SECONDS,
-                )
+                try:
+                    wineboot = self._resolve_wineboot()
+                    result = self._run_bounded_process(
+                        [str(wineboot), "--update"],
+                        prefix_path=root_path / name,
+                        architecture=selected.architecture,
+                        timeout=_WINEBOOT_TIMEOUT_SECONDS,
+                    )
+                except subprocess.TimeoutExpired as error:
+                    raise PrefixManagerError(
+                        "Wine prefix repair timed out. The prefix is marked failed; "
+                        "reset or remove it before trying again."
+                    ) from error
+                except OSError as error:
+                    raise PrefixManagerError(f"Could not start the system wineboot command: {error}") from error
                 if result.returncode != 0:
                     output = (result.stdout or "").strip()[-1200:]
                     detail = f"\n\n{output}" if output else ""
                     raise PrefixManagerError(
                         f"Wine could not repair this prefix (exit code {result.returncode}).{detail}"
                     )
-            except subprocess.TimeoutExpired as error:
-                raise PrefixManagerError(
-                    "Wine prefix repair timed out. The prefix is marked failed; "
-                    "reset or remove it before trying again."
-                ) from error
-            except OSError as error:
-                raise PrefixManagerError(f"Could not start the system wineboot command: {error}") from error
             except PrefixManagerError:
                 marker["state"] = "failed"
                 marker["updated_at"] = self._timestamp()
                 self._write_marker(prefix_fd, marker)
                 raise
-
             marker["state"] = "ready"
             marker["updated_at"] = self._timestamp()
             self._write_marker(prefix_fd, marker)
