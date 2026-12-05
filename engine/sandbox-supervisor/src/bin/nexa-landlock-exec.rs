@@ -280,17 +280,15 @@ fn supervisor_self_test() -> Result<ExitCode, String> {
 
     // Do not infer cgroup inheritance merely from fork semantics: verify the
     // live fixture's kernel-reported cgroup before allowing the helper to exit.
-    let unified_cgroup = |contents: &str| -> Result<&str, String> {
-        let mut entries = contents.lines().filter_map(|line| {
-            line.strip_prefix("0::")
-        });
+    let unified_cgroup = |contents: &str| -> Result<String, String> {
+        let mut entries = contents.lines().filter_map(|line| line.strip_prefix("0::"));
         let path = entries
             .next()
             .ok_or_else(|| "unified cgroup entry is missing".to_string())?;
-        if entries.next().is_some() || !path.starts_with("/") {
+        if entries.next().is_some() || !path.starts_with('/') {
             return Err("unified cgroup entry is duplicated or malformed".to_string());
         }
-        Ok(path)
+        Ok(path.to_string())
     };
     let helper_cgroup = std::fs::read_to_string("/proc/self/cgroup")
         .map_err(|error| format!("read helper cgroup membership: {error}"))?;
