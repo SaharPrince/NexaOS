@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from nexaos_prefix_manager import PrefixManagerError, WinePrefixManager
+
+
+class FakeRunner:
+    def __init__(self, returncode: int = 0) -> None:
+        self.returncode = returncode
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, command, **kwargs):
+        self.calls.append((list(command), kwargs))
+        return SimpleNamespace(returncode=self.returncode, stdout="")
+
+
+class WinePrefixManagerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="nexaos-prefix-test-")
+        self.root = Path(self.temporary.name) / "prefixes"
+        self.wineboot = Path(self.temporary.name) / "wineboot"
+        self.wineserver = Path(self.temporary.name) / "wineserver"
+        for executable in (self.wineboot, self.wineserver):
+            executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            executable.chmod(0o700)
+        self.runner = FakeRunner()
+        self.manager = WinePrefixManager(
+            root=self.root,
+            wineboot_path=self.wineboot,
+            wineserver_path=self.wineserver,
+            runner=self.runner,
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_create_initializes_only_system_wineboot_and_records_managed_prefix(self) -> None:
+        prefix = self.manager.create("Office-Test", "win64")
+        self.assertEqual(prefix.name, "Office-Test")
+        self.assertEqual(prefix.architecture, "win64")
+        self.assertEqual(prefix.state, "ready")
+        self.assertTrue(prefix.path.is_dir())
+        self.assertEqual(prefix.path.stat().st_mode & 0o777, 0o700)
+        marker = json.loads((prefix.path / ".nexaos-prefix.json").read_text(encoding="utf-8"))
+        self.assertEqual(marker["managed_by"], "NexaOS")
+        self.assertEqual(marker["state"], "ready")
+        self.assertEqual(len(self.runner.calls), 1)
+        command, options = self.runner.calls[0]
+        self.assertEqual(command, [str(self.wineboot), "--init"])
+        self.assertEqual(options["env"]["WINEPREFIX"], str(prefix.path))
+        self.assertEqual(options["env"]["WINEARCH"], "win64")
+        self.assertNotIn("DISPLAY", options["env"])
+
+    def test_lists_only_valid_managed_prefixes(self) -> None:
+        created = self.manager.create("Game-Test", "win32")
+        unmanaged = self.root / "not-managed"
+        unmanaged.mkdir()
+        (unmanaged / "user-data").write_text("keep", encoding="utf-8")
+        listed = self.manager.list_prefixes()
+        self.assertEqual([item.name for item in listed], ["Game-Test"])
+        self.assertEqual(listed[0].architecture, "win32")
+        self.assertEqual(listed[0].path, created.path)
+
+    def test_rejects_invalid_names_architectures_and_duplicates(self) -> None:
+        for name in ("", ".", "..", "../outside", "nested/name", "with space", "-start"):
+            with self.subTest(name=name), self.assertRaises(PrefixManagerError):
+                self.manager.create(name)
+        with self.assertRaises(PrefixManagerError):
+            self.manager.create("bad-arch", "arm64")
+        self.manager.create("existing")
+        with self.assertRaises(PrefixManagerError):
+            self.manager.create("existing")
+
+    def test_remove_refuses_unmanaged_directory_and_preserves_its_contents(self) -> None:
+        self.root.mkdir(mode=0o700)
+        unmanaged = self.root / "important-data"
+        unmanaged.mkdir()
+        sentinel = unmanaged / "keep.txt"
+        sentinel.write_text("preserve", encoding="utf-8")
+        with self.assertRaises(PrefixManagerError):
+            self.manager.remove("important-data")
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve")
+
+    def test_remove_deletes_managed_prefix_without_following_child_symlinks(self) -> None:
+        prefix = self.manager.create("Remove-Me")
+        external = Path(self.temporary.name) / "outside"
+        external.mkdir()
+        sentinel = external / "keep.txt"
+        sentinel.write_text("preserve", encoding="utf-8")
+        (prefix.path / "external-link").symlink_to(external, target_is_directory=True)
+        self.manager.remove("Remove-Me")
+        self.assertFalse(prefix.path.exists())
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve")
+        self.assertEqual(len(self.runner.calls), 2)
+        self.assertEqual(self.runner.calls[-1][0], [str(self.wineserver), "-k"])
+
+    def test_reset_recreates_clean_prefix_with_original_architecture(self) -> None:
+        prefix = self.manager.create("Reset-Me", "win32")
+        (prefix.path / "application-data").mkdir()
+        (prefix.path / "application-data" / "settings.dat").write_text("old", encoding="utf-8")
+        reset = self.manager.reset("Reset-Me")
+        self.assertEqual(reset.architecture, "win32")
+        self.assertEqual(reset.state, "ready")
+        self.assertFalse((reset.path / "application-data").exists())
+        self.assertEqual(len(self.runner.calls), 3)
+        self.assertEqual(self.runner.calls[1][0], [str(self.wineserver), "-k"])
+        self.assertEqual(self.runner.calls[2][0], [str(self.wineboot), "--init"])
+
+    def test_wineboot_failure_marks_prefix_failed_and_does_not_claim_success(self) -> None:
+        self.runner.returncode = 1
+        with self.assertRaises(PrefixManagerError):
+            self.manager.create("Failed")
+        listed = self.manager.list_prefixes()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0].state, "failed")
+
+    def test_rejects_symlink_as_prefix_directory(self) -> None:
+        self.root.mkdir(mode=0o700)
+        external = Path(self.temporary.name) / "external-prefix"
+        external.mkdir()
+        (external / ".nexaos-prefix.json").write_text("{}", encoding="utf-8")
+        (self.root / "linked-prefix").symlink_to(external, target_is_directory=True)
+        self.assertEqual(self.manager.list_prefixes(), ())
+        with self.assertRaises((OSError, PrefixManagerError)):
+            self.manager.remove("linked-prefix")
+        self.assertTrue(external.is_dir())
+
+    def test_rejects_symlinked_managed_root(self) -> None:
+        external = Path(self.temporary.name) / "real-root"
+        external.mkdir()
+        link = Path(self.temporary.name) / "root-link"
+        link.symlink_to(external, target_is_directory=True)
+        manager = WinePrefixManager(
+            root=link,
+            wineboot_path=self.wineboot,
+            wineserver_path=self.wineserver,
+            runner=self.runner,
+        )
+        with self.assertRaises(OSError):
+            manager.create("blocked")
+
+    def test_rejects_tampered_marker(self) -> None:
+        prefix = self.manager.create("Tampered")
+        marker = prefix.path / ".nexaos-prefix.json"
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        data["name"] = "another-prefix"
+        marker.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.manager.list_prefixes(), ())
+        with self.assertRaises(PrefixManagerError):
+            self.manager.remove("Tampered")
+
+
+if __name__ == "__main__":
+    unittest.main()

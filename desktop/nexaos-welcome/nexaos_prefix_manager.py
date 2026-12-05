@@ -1,0 +1,615 @@
+#!/usr/bin/env python3
+"""Manage NexaOS-owned Wine prefixes without launching Windows applications."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+from PyQt6.QtCore import QThread, pyqtSignal, Qt
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}\Z")
+_ARCHITECTURES = ("win64", "win32")
+_MARKER = ".nexaos-prefix.json"
+_FORMAT_VERSION = 1
+_SYSTEM_PATH = "/usr/bin:/bin"
+_MAX_MARKER_BYTES = 4096
+_WINEBOOT_TIMEOUT_SECONDS = 120
+_ROOT_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
+
+
+class PrefixManagerError(RuntimeError):
+    """A safe, user-displayable Wine prefix management error."""
+
+
+@dataclass(frozen=True)
+class WinePrefix:
+    name: str
+    architecture: str
+    state: str
+    path: Path
+    created_at: str
+
+
+class WinePrefixManager:
+    """Operate only on directories explicitly marked as NexaOS-managed.
+
+    Prefix data lives under ~/.local/share/nexaos/wine-prefixes by default.
+    All directory operations are relative to verified directory descriptors;
+    prefix names are single safe path components, and symlinks are rejected.
+    """
+
+    def __init__(
+        self,
+        root: Path | None = None,
+        wineboot_path: Path | None = None,
+        wineserver_path: Path | None = None,
+        runner: Callable = subprocess.run,
+    ) -> None:
+        self._custom_root = Path(root) if root is not None else None
+        self._wineboot_path = Path(wineboot_path) if wineboot_path is not None else None
+        self._wineserver_path = Path(wineserver_path) if wineserver_path is not None else None
+        self._runner = runner
+
+    @property
+    def root_path(self) -> Path:
+        if self._custom_root is not None:
+            return self._custom_root.parent.resolve() / self._custom_root.name
+        return Path.home().resolve() / ".local" / "share" / "nexaos" / "wine-prefixes"
+
+    @staticmethod
+    def validate_name(name: str) -> str:
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
+            raise PrefixManagerError(
+                "Use 1–48 letters, numbers, dots, underscores, or hyphens. "
+                "The name must start with a letter or number."
+            )
+        return name
+
+    @staticmethod
+    def _verify_directory(fd: int, *, private: bool) -> None:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise PrefixManagerError("A managed storage path is not a directory.")
+        if info.st_uid != os.getuid():
+            raise PrefixManagerError("A managed storage directory is not owned by this user.")
+        if info.st_mode & 0o022:
+            raise PrefixManagerError("A managed storage directory is writable by other users.")
+        if private and stat.S_IMODE(info.st_mode) != 0o700:
+            os.fchmod(fd, 0o700)
+
+    @classmethod
+    def _open_child_directory(
+        cls, parent_fd: int, name: str, *, create: bool, private: bool
+    ) -> int:
+        if create:
+            try:
+                os.mkdir(name, 0o700, dir_fd=parent_fd)
+            except FileExistsError:
+                pass
+        child_fd = os.open(name, _ROOT_FLAGS, dir_fd=parent_fd)
+        try:
+            cls._verify_directory(child_fd, private=private)
+        except Exception:
+            os.close(child_fd)
+            raise
+        return child_fd
+
+    def _open_root(self, *, create: bool) -> tuple[int, Path]:
+        """Open the managed root without following any path-component symlink."""
+        if self._custom_root is not None:
+            parent_path = self._custom_root.parent.resolve(strict=True)
+            parent_fd = os.open(parent_path, _ROOT_FLAGS)
+            try:
+                self._verify_directory(parent_fd, private=False)
+                root_fd = self._open_child_directory(
+                    parent_fd, self._custom_root.name, create=create, private=True
+                )
+            finally:
+                os.close(parent_fd)
+            return root_fd, parent_path / self._custom_root.name
+
+        home = Path.home().resolve(strict=True)
+        current_fd = os.open(home, _ROOT_FLAGS)
+        try:
+            self._verify_directory(current_fd, private=False)
+            for component, private in (
+                (".local", False),
+                ("share", False),
+                ("nexaos", True),
+                ("wine-prefixes", True),
+            ):
+                next_fd = self._open_child_directory(
+                    current_fd, component, create=create, private=private
+                )
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd, home / ".local" / "share" / "nexaos" / "wine-prefixes"
+        except Exception:
+            os.close(current_fd)
+            raise
+
+    @staticmethod
+    def _open_prefix(root_fd: int, name: str) -> int:
+        fd = os.open(name, _ROOT_FLAGS, dir_fd=root_fd)
+        try:
+            WinePrefixManager._verify_directory(fd, private=True)
+        except Exception:
+            os.close(fd)
+            raise
+        return fd
+
+    @staticmethod
+    def _read_marker(prefix_fd: int, expected_name: str) -> dict:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        marker_fd = os.open(_MARKER, flags, dir_fd=prefix_fd)
+        try:
+            info = os.fstat(marker_fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                raise PrefixManagerError("The prefix ownership marker is not a trusted regular file.")
+            if info.st_mode & 0o077 or info.st_size > _MAX_MARKER_BYTES:
+                raise PrefixManagerError("The prefix ownership marker has unsafe permissions or size.")
+            raw = os.read(marker_fd, _MAX_MARKER_BYTES + 1)
+        finally:
+            os.close(marker_fd)
+        try:
+            marker = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise PrefixManagerError("The prefix ownership marker is invalid.") from error
+        if (
+            not isinstance(marker, dict)
+            or marker.get("format") != _FORMAT_VERSION
+            or marker.get("managed_by") != "NexaOS"
+            or marker.get("name") != expected_name
+            or marker.get("architecture") not in _ARCHITECTURES
+            or marker.get("state") not in ("initializing", "ready", "failed")
+            or not isinstance(marker.get("created_at"), str)
+        ):
+            raise PrefixManagerError("This directory is not a valid NexaOS-managed Wine prefix.")
+        return marker
+
+    @staticmethod
+    def _write_marker(prefix_fd: int, marker: dict) -> None:
+        temporary = f".{_MARKER}.{uuid.uuid4().hex}.tmp"
+        data = json.dumps(marker, sort_keys=True).encode("utf-8")
+        flags = (
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        fd = os.open(temporary, flags, 0o600, dir_fd=prefix_fd)
+        try:
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.replace(
+                temporary, _MARKER, src_dir_fd=prefix_fd, dst_dir_fd=prefix_fd
+            )
+            os.fsync(prefix_fd)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=prefix_fd)
+            except FileNotFoundError:
+                pass
+
+    @staticmethod
+    def _timestamp() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    def _resolve_wineboot(self) -> Path:
+        candidate = self._wineboot_path or Path("/usr/bin/wineboot")
+        if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise PrefixManagerError(
+                "Wine is not installed correctly: the system wineboot command is unavailable."
+            )
+        return candidate
+
+    def _resolve_wineserver(self) -> Path:
+        candidate = self._wineserver_path or Path("/usr/bin/wineserver")
+        if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise PrefixManagerError(
+                "The system wineserver command is unavailable; the prefix was not changed."
+            )
+        return candidate
+
+    @staticmethod
+    def _wine_environment(prefix_path: Path, architecture: str | None = None) -> dict[str, str]:
+        environment = {
+            "HOME": str(Path.home()),
+            "PATH": _SYSTEM_PATH,
+            "WINEPREFIX": str(prefix_path),
+            "WINEDEBUG": "-all",
+        }
+        if architecture is not None:
+            environment["WINEARCH"] = architecture
+        return environment
+
+    def _initialize(self, prefix_path: Path, architecture: str) -> None:
+        wineboot = self._resolve_wineboot()
+        try:
+            result = self._runner(
+                [str(wineboot), "--init"],
+                cwd=str(Path.home()),
+                env=self._wine_environment(prefix_path, architecture),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=_WINEBOOT_TIMEOUT_SECONDS,
+                check=False,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise PrefixManagerError(
+                "Wine prefix initialization timed out. The prefix is marked failed; "
+                "reset or remove it before trying again."
+            ) from error
+        except OSError as error:
+            raise PrefixManagerError(f"Could not start the system wineboot command: {error}") from error
+        if result.returncode != 0:
+            output = (result.stdout or "").strip()[-1200:]
+            detail = f"\n\n{output}" if output else ""
+            raise PrefixManagerError(
+                f"Wine could not initialize this prefix (exit code {result.returncode}).{detail}"
+            )
+
+    def _stop_prefix_server(self, prefix_path: Path) -> None:
+        wineserver = self._resolve_wineserver()
+        try:
+            result = self._runner(
+                [str(wineserver), "-k"],
+                cwd=str(Path.home()),
+                env=self._wine_environment(prefix_path),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=20,
+                check=False,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise PrefixManagerError(
+                f"Could not safely stop Wine processes for this prefix: {error}"
+            ) from error
+        if result.returncode != 0:
+            output = (result.stdout or "").strip()[-800:]
+            detail = f"\n\n{output}" if output else ""
+            raise PrefixManagerError(
+                f"Wine refused to stop the processes for this prefix.{detail}"
+            )
+
+    def create(self, name: str, architecture: str = "win64") -> WinePrefix:
+        name = self.validate_name(name)
+        if architecture not in _ARCHITECTURES:
+            raise PrefixManagerError("Choose either a 64-bit (win64) or 32-bit (win32) prefix.")
+        self._resolve_wineboot()
+        root_fd, root_path = self._open_root(create=True)
+        prefix_fd = None
+        created_at = self._timestamp()
+        try:
+            try:
+                os.mkdir(name, 0o700, dir_fd=root_fd)
+            except FileExistsError as error:
+                raise PrefixManagerError(
+                    "A file or directory with that name already exists. Choose another name."
+                ) from error
+            prefix_fd = self._open_prefix(root_fd, name)
+            marker = {
+                "format": _FORMAT_VERSION,
+                "managed_by": "NexaOS",
+                "name": name,
+                "architecture": architecture,
+                "state": "initializing",
+                "created_at": created_at,
+                "updated_at": self._timestamp(),
+            }
+            self._write_marker(prefix_fd, marker)
+            try:
+                self._initialize(root_path / name, architecture)
+            except PrefixManagerError:
+                marker["state"] = "failed"
+                marker["updated_at"] = self._timestamp()
+                self._write_marker(prefix_fd, marker)
+                raise
+            marker["state"] = "ready"
+            marker["updated_at"] = self._timestamp()
+            self._write_marker(prefix_fd, marker)
+            return WinePrefix(name, architecture, "ready", root_path / name, created_at)
+        finally:
+            if prefix_fd is not None:
+                os.close(prefix_fd)
+            os.close(root_fd)
+
+    def list_prefixes(self) -> tuple[WinePrefix, ...]:
+        try:
+            root_fd, root_path = self._open_root(create=False)
+        except FileNotFoundError:
+            return ()
+        prefixes: list[WinePrefix] = []
+        try:
+            for name in sorted(os.listdir(root_fd), key=str.casefold):
+                if not _NAME_RE.fullmatch(name):
+                    continue
+                try:
+                    prefix_fd = self._open_prefix(root_fd, name)
+                except (OSError, PrefixManagerError):
+                    continue
+                try:
+                    try:
+                        marker = self._read_marker(prefix_fd, name)
+                    except (OSError, PrefixManagerError):
+                        continue
+                    prefixes.append(
+                        WinePrefix(
+                            name=name,
+                            architecture=marker["architecture"],
+                            state=marker["state"],
+                            path=root_path / name,
+                            created_at=marker["created_at"],
+                        )
+                    )
+                finally:
+                    os.close(prefix_fd)
+        finally:
+            os.close(root_fd)
+        return tuple(prefixes)
+
+    def _remove_directory(self, name: str) -> None:
+        root_fd, _ = self._open_root(create=False)
+        try:
+            prefix_fd = self._open_prefix(root_fd, name)
+            try:
+                self._read_marker(prefix_fd, name)
+            finally:
+                os.close(prefix_fd)
+            shutil.rmtree(name, dir_fd=root_fd)
+        except FileNotFoundError as error:
+            raise PrefixManagerError("That managed prefix no longer exists.") from error
+        finally:
+            os.close(root_fd)
+
+    def reset(self, name: str) -> WinePrefix:
+        name = self.validate_name(name)
+        selected = next((item for item in self.list_prefixes() if item.name == name), None)
+        if selected is None:
+            raise PrefixManagerError("That is not a valid NexaOS-managed Wine prefix.")
+        self._stop_prefix_server(selected.path)
+        self._remove_directory(name)
+        return self.create(name, selected.architecture)
+
+    def remove(self, name: str) -> None:
+        name = self.validate_name(name)
+        selected = next((item for item in self.list_prefixes() if item.name == name), None)
+        if selected is None:
+            raise PrefixManagerError("That is not a valid NexaOS-managed Wine prefix.")
+        self._stop_prefix_server(selected.path)
+        self._remove_directory(name)
+
+
+class _PrefixOperationWorker(QThread):
+    succeeded = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, operation: Callable[[], str]) -> None:
+        super().__init__()
+        self.operation = operation
+
+    def run(self) -> None:
+        try:
+            result = self.operation()
+        except Exception as error:
+            self.failed.emit(str(error))
+        else:
+            self.succeeded.emit(result)
+
+
+class WinePrefixDialog(QDialog):
+    """Graphical manager for NexaOS-owned prefixes; it never launches an EXE."""
+
+    def __init__(self, parent=None, manager: WinePrefixManager | None = None) -> None:
+        super().__init__(parent)
+        self.manager = manager or WinePrefixManager()
+        self._worker: _PrefixOperationWorker | None = None
+        self.setWindowTitle("Wine Prefix Manager")
+        self.setMinimumSize(720, 430)
+        layout = QVBoxLayout(self)
+
+        heading = QLabel("Wine Prefix Manager")
+        heading.setStyleSheet("font-size: 22px; font-weight: 700;")
+        layout.addWidget(heading)
+
+        explanation = QLabel(
+            "Create separate Wine configurations for different applications. "
+            "Prefixes are data/configuration boundaries, not security sandboxes. "
+            "Windows application launching remains disabled until NexaOS supervisor "
+            "isolation is integrated."
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(("Prefix", "Architecture", "Status"))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSortingEnabled(False)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        layout.addWidget(self.table)
+
+        self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        actions = QHBoxLayout()
+        self.create_button = QPushButton("Create")
+        self.reset_button = QPushButton("Reset")
+        self.remove_button = QPushButton("Remove")
+        self.refresh_button = QPushButton("Refresh")
+        self.close_button = QPushButton("Close")
+        self.create_button.clicked.connect(self.create_prefix)
+        self.reset_button.clicked.connect(self.reset_prefix)
+        self.remove_button.clicked.connect(self.remove_prefix)
+        self.refresh_button.clicked.connect(self.refresh)
+        self.close_button.clicked.connect(self.accept)
+        for button in (
+            self.create_button, self.reset_button, self.remove_button,
+            self.refresh_button, self.close_button,
+        ):
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        self.refresh()
+
+    def _selected_name(self) -> str | None:
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        item = self.table.item(row, 0)
+        return str(item.data(Qt.ItemDataRole.UserRole)) if item else None
+
+    def refresh(self) -> None:
+        prefixes = self.manager.list_prefixes()
+        self.table.setRowCount(len(prefixes))
+        for row, prefix in enumerate(prefixes):
+            name_item = QTableWidgetItem(prefix.name)
+            name_item.setData(Qt.ItemDataRole.UserRole, prefix.name)
+            self.table.setItem(row, 0, name_item)
+            self.table.setItem(row, 1, QTableWidgetItem(prefix.architecture))
+            self.table.setItem(row, 2, QTableWidgetItem(prefix.state))
+        self.status_label.setText(
+            f"{len(prefixes)} managed prefix(es) in {self.manager.root_path}"
+            if prefixes else f"No NexaOS-managed prefixes yet. Storage: {self.manager.root_path}"
+        )
+        selected = bool(prefixes) and self._worker is None
+        self.reset_button.setEnabled(selected)
+        self.remove_button.setEnabled(selected)
+
+    def _set_busy(self, busy: bool) -> None:
+        for button in (
+            self.create_button, self.reset_button, self.remove_button, self.refresh_button
+        ):
+            button.setEnabled(not busy)
+        self.status_label.setText("Working with the selected Wine prefix…") if busy else None
+
+    def _start_operation(self, operation: Callable[[], str]) -> None:
+        if self._worker is not None:
+            return
+        self._set_busy(True)
+        worker = _PrefixOperationWorker(operation)
+        worker.succeeded.connect(self._operation_succeeded)
+        worker.failed.connect(self._operation_failed)
+        worker.finished.connect(self._worker_finished)
+        self._worker = worker
+        worker.start()
+
+    def _operation_succeeded(self, message: str) -> None:
+        self.refresh()
+        QMessageBox.information(self, "Wine Prefix Manager", message)
+
+    def _operation_failed(self, message: str) -> None:
+        self.refresh()
+        QMessageBox.warning(self, "Wine Prefix Manager", message[:1800])
+
+    def _worker_finished(self) -> None:
+        worker = self._worker
+        self._worker = None
+        if worker is not None:
+            worker.deleteLater()
+        self._set_busy(False)
+        self.refresh()
+
+    def create_prefix(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "Create Wine Prefix", "Prefix name (letters, numbers, . _ -):"
+        )
+        if not accepted:
+            return
+        architecture, accepted = QInputDialog.getItem(
+            self, "Prefix Architecture", "Choose the Windows environment:",
+            ("win64 (recommended)", "win32"), 0, False,
+        )
+        if not accepted:
+            return
+        selected_architecture = "win32" if architecture == "win32" else "win64"
+        self._start_operation(
+            lambda: (
+                self.manager.create(name, selected_architecture)
+                and f"Wine prefix '{name}' was initialized successfully."
+            )
+        )
+
+    def reset_prefix(self) -> None:
+        name = self._selected_name()
+        if not name:
+            QMessageBox.information(self, "Select a prefix", "Select a managed prefix first.")
+            return
+        answer = QMessageBox.question(
+            self, "Reset Wine Prefix",
+            f"Reset '{name}'? This stops Wine processes using this prefix and permanently "
+            "removes its Windows applications, settings, and data before recreating it.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_operation(
+            lambda: (
+                self.manager.reset(name)
+                and f"Wine prefix '{name}' was reset successfully."
+            )
+        )
+
+    def remove_prefix(self) -> None:
+        name = self._selected_name()
+        if not name:
+            QMessageBox.information(self, "Select a prefix", "Select a managed prefix first.")
+            return
+        answer = QMessageBox.question(
+            self, "Remove Wine Prefix",
+            f"Permanently remove the NexaOS-managed prefix '{name}' and all its contents? "
+            "This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        def remove_selected() -> str:
+            self.manager.remove(name)
+            return f"Wine prefix '{name}' was removed."
+        self._start_operation(remove_selected)

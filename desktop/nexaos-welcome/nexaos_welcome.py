@@ -17,6 +17,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
 from nexaos_compatibility import CompatibilityDialog
+from nexaos_prefix_manager import WinePrefixDialog
 from nexaos_file_browser import (
     FileBrowserDialog,
     SafeDirectoryReader,
@@ -112,6 +113,10 @@ class NexaWelcome(QMainWindow):
             "Windows Compatibility", "Check Wine, Steam, and installed Proton versions.",
             self._open_compatibility_manager,
         )
+        self.prefix_button = self._tile(
+            "Wine Prefix Manager", "Create and manage separate Wine environments.",
+            self._open_prefix_manager,
+        )
         self.task_manager_button = self._tile(
             "Task Manager", "View processes and system usage without changing processes.",
             self._open_task_manager,
@@ -120,7 +125,7 @@ class NexaWelcome(QMainWindow):
         for index, tile in enumerate((
             self.file_button, self.appearance_button, self.display_button,
             self.input_button, self.settings_button, self.preview_button,
-            self.task_manager_button, self.compatibility_button,
+            self.task_manager_button, self.compatibility_button, self.prefix_button,
         )):
             grid.addWidget(tile, index // 2, index % 2)
 
@@ -201,6 +206,10 @@ class NexaWelcome(QMainWindow):
         dialog = CompatibilityDialog(self)
         dialog.exec()
 
+    def _open_prefix_manager(self) -> None:
+        dialog = WinePrefixDialog(self)
+        dialog.exec()
+
     def _choose_executable(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose a Windows application", str(Path.home()),
@@ -242,6 +251,7 @@ def main() -> int:
         assert window.preview_button is not None
         assert window.task_manager_button is not None
         assert window.compatibility_button is not None
+        assert window.prefix_button is not None
         preview = window.executable_preview_text("/tmp/example\n.exe")
         assert "example" in preview
         assert "\uFFFD.exe" in preview

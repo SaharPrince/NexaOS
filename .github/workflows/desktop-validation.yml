@@ -56,11 +56,13 @@ jobs:
             desktop/nexaos-welcome/nexaos_file_browser.py \
             desktop/nexaos-welcome/nexaos_task_manager.py \
             desktop/nexaos-welcome/nexaos_compatibility.py \
+            desktop/nexaos-welcome/nexaos_prefix_manager.py \
             desktop/session-smoke/nexaos-session-smoke.py \
             scripts/check_live_session.py \
             scripts/qemu_send_boot_key.py
           python3 scripts/validate-desktop-config.py
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
+          test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot

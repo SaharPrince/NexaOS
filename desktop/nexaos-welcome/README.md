@@ -51,6 +51,18 @@ The NexaOS Task Manager is an on-demand Qt application opened from NexaOS Welcom
 - Resource use must still be measured on a documented low-memory physical device before making performance claims.
 
 
+## Wine Prefix Manager
+
+NexaOS Welcome includes a Wine Prefix Manager for creating, listing, resetting,
+and removing only NexaOS-managed prefixes. Prefixes are stored in the logged-in
+user's private data directory, initialized with the system `wineboot` command,
+and identified by a validated ownership marker. Names are restricted to a
+single safe path component; directory traversal and symlinked prefix roots are
+rejected. Reset and removal stop the Wine server for that prefix before
+changing its data. These prefixes separate Wine configuration and files, but
+they are not a security sandbox. Arbitrary Windows application launching stays
+disabled until the supervisor execution boundary is integrated.
+
 ## Wine and Proton compatibility
 
 The desktop image includes Debian Wine with 32-bit support, Winetricks, Steam,
