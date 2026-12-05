@@ -105,11 +105,16 @@ def main() -> int:
         for line in PACKAGE_LIST.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
-    if any(len(entry.split()) != 1 for entry in package_entries):
+    package_commands = {entry for entry in package_entries if entry.startswith("! ")}
+    allowed_commands = {"! dpkg --add-architecture i386", "! apt-get update"}
+    if package_commands != allowed_commands:
+        raise SystemExit("compatibility package list must enable i386 and refresh APT indexes")
+    package_names = [entry for entry in package_entries if not entry.startswith("! ")]
+    if any(len(entry.split()) != 1 for entry in package_names):
         raise SystemExit("desktop package list entries must contain exactly one package name")
     seen_packages: set[str] = set()
     duplicate_packages: set[str] = set()
-    for package in package_entries:
+    for package in package_names:
         if package in seen_packages:
             duplicate_packages.add(package)
         seen_packages.add(package)
@@ -121,12 +126,16 @@ def main() -> int:
         "qt6-svg-plugins", "fonts-noto-core", "lximage-qt", "lxqt-policykit",
         "lxqt-qtplugin", "lxqt-archiver", "featherpad", "pavucontrol-qt",
         "lxqt-powermanagement", "screengrab", "pcmanfm-qt-l10n", "qps",
+        "wine", "wine32:i386", "winetricks", "cabextract", "unzip",
+        "steam-installer", "steam-devices", "libglx-mesa0:i386",
+        "libgl1-mesa-dri:i386", "mesa-vulkan-drivers", "mesa-vulkan-drivers:i386",
+        "libvulkan1", "libvulkan1:i386",
     }
     missing_packages = required_packages - seen_packages
     if missing_packages:
         raise SystemExit(f"desktop package list is missing: {sorted(missing_packages)}")
 
-    print("NexaOS desktop defaults, wallpaper, menu icon, panel plugins, NexaOS Task Manager and upstream QPS launchers, SDDM LXQt autologin, non-blocking session diagnostics, and unique feature packages are valid.")
+    print("NexaOS desktop defaults, panel, session diagnostics, Wine/Steam/Proton packages, i386 setup, and unique package entries are valid.")
     return 0
 
 

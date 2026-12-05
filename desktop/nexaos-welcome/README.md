@@ -49,3 +49,19 @@ The NexaOS Task Manager is an on-demand Qt application opened from NexaOS Welcom
 - The NexaOS Task Manager is read-only: it has no kill, suspend, priority, startup, or service controls.
 - The existing Debian QPS utility remains a separate upstream application in the preview image and appears as **QPS Process Monitor**. It retains upstream process controls and runs with the current user's privileges; the NexaOS read-only guarantee applies only to the separate NexaOS Task Manager.
 - Resource use must still be measured on a documented low-memory physical device before making performance claims.
+
+
+## Wine and Proton compatibility
+
+The desktop image includes Debian Wine with 32-bit support, Winetricks, Steam,
+and the required i386 graphics userspace packages. Steam downloads Proton after
+the user enables Steam Play. NexaOS Welcome includes a read-only compatibility
+status panel for Wine, Steam, and locally installed Proton tools.
+
+The CI suite compiles and runs project-owned 32-bit and 64-bit Windows test
+programs through Wine in a disposable Debian Trixie environment. This validates
+the Wine runtime path, not general application/game compatibility. The Welcome
+hub still does not launch arbitrary EXE files until the per-application
+execution boundary has been reviewed and enabled.
+
+See [the Wine/Proton integration notes](../../docs/compatibility/WINE-PROTON-INITIAL-INTEGRATION.md).

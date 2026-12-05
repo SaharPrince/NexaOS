@@ -46,3 +46,21 @@ pavucontrol-qt
 lxqt-powermanagement
 screengrab
 pcmanfm-qt-l10n
+
+# Windows compatibility baseline: Debian Wine supports amd64 and i386.
+# Steam's installer is in contrib; Proton is downloaded and updated by Steam.
+! dpkg --add-architecture i386
+! apt-get update
+wine
+wine32:i386
+winetricks
+cabextract
+unzip
+steam-installer
+steam-devices
+libglx-mesa0:i386
+libgl1-mesa-dri:i386
+mesa-vulkan-drivers
+mesa-vulkan-drivers:i386
+libvulkan1
+libvulkan1:i386

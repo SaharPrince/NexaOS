@@ -61,10 +61,11 @@ jobs:
           bash -n scripts/smoke-boot-live-image.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
-          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
+          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
           python3 scripts/validate-desktop-config.py
           test -s desktop/nexaos-welcome/nexaos_file_browser.py
           test -s desktop/nexaos-welcome/nexaos_task_manager.py
+          test -s desktop/nexaos-welcome/nexaos_compatibility.py
           test -s desktop/session-smoke/nexaos-session-smoke.py
           test -s desktop/session-smoke/nexaos-session-smoke.desktop
           test -s desktop/session-smoke/nexaos-session-smoke-launcher.sh
@@ -83,7 +84,11 @@ jobs:
           grep -Fxq 'gvfs-fuse' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'papirus-icon-theme' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'qt6-svg-plugins' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
-          awk 'NF && $1 !~ /^#/ { if (NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq '! dpkg --add-architecture i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq '! apt-get update' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'steam-installer' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          awk 'NF && $1 !~ /^#/ { if ($1 == "!") { if ($0 != "! dpkg --add-architecture i386" && $0 != "! apt-get update") exit 1; commands++ } else if (NF != 1) exit 1; count++ } END { if (count == 0 || commands != 2) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
 
       - name: Install Debian live-build and host tools
         run: |

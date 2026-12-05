@@ -1,0 +1,53 @@
+name: Windows compatibility smoke
+
+on:
+  push:
+    paths:
+      - "engine/windows-compat/**"
+      - "scripts/test-wine-compatibility.sh"
+      - ".github/workflows/windows-compatibility.yml"
+  pull_request:
+    paths:
+      - "engine/windows-compat/**"
+      - "scripts/test-wine-compatibility.sh"
+      - ".github/workflows/windows-compatibility.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexaos-windows-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wine-smoke:
+    name: Wine 32-bit and 64-bit execution smoke
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install isolated Wine and Windows test compilers
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            ca-certificates \
+            passwd \
+            util-linux \
+            wine \
+            wine64 \
+            wine32:i386 \
+            mingw-w64
+
+      - name: Run project-owned Windows PE smoke programs as an unprivileged CI user
+        run: |
+          useradd --create-home --uid 1001 nexaos-compat
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh"
