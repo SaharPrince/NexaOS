@@ -81,6 +81,7 @@ jobs:
           test -s engine/windows-compat/tests/fixtures/d3d11_smoke.c
           test -s engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'libgl1:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'xvfb' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'xauth' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'steam-installer' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
