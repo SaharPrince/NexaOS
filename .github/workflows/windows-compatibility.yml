@@ -43,7 +43,9 @@ jobs:
             wine \
             wine64 \
             wine32:i386 \
-            mingw-w64
+            mingw-w64 \
+            xvfb \
+            xfonts-base
 
       - name: Run project-owned Windows PE smoke programs as an unprivileged CI user
         run: |

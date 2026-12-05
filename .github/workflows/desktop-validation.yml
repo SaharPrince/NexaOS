@@ -65,6 +65,7 @@ jobs:
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
+          test -s engine/windows-compat/tests/fixtures/win32_gui_smoke.c
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'steam-installer' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           awk 'NF && $1 !~ /^#/ { if ($1 == "!" || NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot

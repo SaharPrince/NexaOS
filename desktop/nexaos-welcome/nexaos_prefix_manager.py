@@ -6,12 +6,14 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 
 from PyQt6.QtCore import QThread, pyqtSignal, Qt
@@ -70,7 +72,7 @@ class WinePrefixManager:
         root: Path | None = None,
         wineboot_path: Path | None = None,
         wineserver_path: Path | None = None,
-        runner: Callable = subprocess.run,
+        runner: Callable | None = None,
     ) -> None:
         self._custom_root = Path(root) if root is not None else None
         self._wineboot_path = Path(wineboot_path) if wineboot_path is not None else None
@@ -257,21 +259,48 @@ class WinePrefixManager:
             environment["WINEARCH"] = architecture
         return environment
 
+    def _run_bounded_process(
+        self, command: list[str], *, prefix_path: Path,
+        architecture: str | None, timeout: int,
+    ):
+        options = {
+            "cwd": str(Path.home()),
+            "env": self._wine_environment(prefix_path, architecture),
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "timeout": timeout,
+            "close_fds": True,
+            "start_new_session": True,
+        }
+        if self._runner is not None:
+            return self._runner(command, check=False, **options)
+
+        process = subprocess.Popen(command, **options)
+        try:
+            output, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # The child is the leader of a fresh session/process group. Kill the
+            # group, not just wineboot/wineserver, before returning control to UI.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                process.kill()
+            process.communicate()
+            raise
+        return SimpleNamespace(returncode=process.returncode, stdout=output or "")
+
     def _initialize(self, prefix_path: Path, architecture: str) -> None:
         wineboot = self._resolve_wineboot()
         try:
-            result = self._runner(
+            result = self._run_bounded_process(
                 [str(wineboot), "--init"],
-                cwd=str(Path.home()),
-                env=self._wine_environment(prefix_path, architecture),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
+                prefix_path=prefix_path,
+                architecture=architecture,
                 timeout=_WINEBOOT_TIMEOUT_SECONDS,
-                check=False,
-                close_fds=True,
-                start_new_session=True,
             )
         except subprocess.TimeoutExpired as error:
             raise PrefixManagerError(
@@ -290,18 +319,11 @@ class WinePrefixManager:
     def _stop_prefix_server(self, prefix_path: Path) -> None:
         wineserver = self._resolve_wineserver()
         try:
-            result = self._runner(
+            result = self._run_bounded_process(
                 [str(wineserver), "-k"],
-                cwd=str(Path.home()),
-                env=self._wine_environment(prefix_path),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
+                prefix_path=prefix_path,
+                architecture=None,
                 timeout=20,
-                check=False,
-                close_fds=True,
-                start_new_session=True,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise PrefixManagerError(

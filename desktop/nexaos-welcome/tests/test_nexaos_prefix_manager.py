@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,10 +14,13 @@ from nexaos_prefix_manager import PrefixManagerError, WinePrefixManager
 class FakeRunner:
     def __init__(self, returncode: int = 0) -> None:
         self.returncode = returncode
+        self.raise_timeout = False
         self.calls: list[tuple[list[str], dict]] = []
 
     def __call__(self, command, **kwargs):
         self.calls.append((list(command), kwargs))
+        if self.raise_timeout:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
         return SimpleNamespace(returncode=self.returncode, stdout="")
 
 
@@ -118,6 +122,15 @@ class WinePrefixManagerTests(unittest.TestCase):
             self.manager.create("Failed")
         listed = self.manager.list_prefixes()
         self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0].state, "failed")
+
+    def test_wineboot_timeout_marks_prefix_failed_for_recovery(self) -> None:
+        self.runner.raise_timeout = True
+        with self.assertRaises(PrefixManagerError):
+            self.manager.create("Timed-Out")
+        listed = self.manager.list_prefixes()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0].name, "Timed-Out")
         self.assertEqual(listed[0].state, "failed")
 
     def test_rejects_symlink_as_prefix_directory(self) -> None:
