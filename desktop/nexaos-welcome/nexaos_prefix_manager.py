@@ -257,7 +257,19 @@ class WinePrefixManager:
             )
         return candidate
 
-    def _resolve_winecfg(self) -> Path:,        candidates = (,            (self._winecfg_path,),            if self._winecfg_path is not None,            else (Path("/usr/bin/winecfg"), Path("/usr/bin/winecfg-stable")),        ),        for candidate in candidates:,            if candidate.is_absolute() and candidate.is_file() and os.access(candidate, os.X_OK):,                return candidate,        raise PrefixManagerError(,            "Wine configuration is unavailable: the system winecfg tool is not installed.",        ),
+    def _resolve_winecfg(self) -> Path:
+        candidates = (
+            (self._winecfg_path,)
+            if self._winecfg_path is not None
+            else (Path("/usr/bin/winecfg"), Path("/usr/bin/winecfg-stable"))
+        )
+        for candidate in candidates:
+            if candidate.is_absolute() and candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
+        raise PrefixManagerError(
+            "Wine configuration is unavailable: the system winecfg tool is not installed."
+        )
+
     def _resolve_wine(self) -> Path:
         candidate = self._wine_path or Path("/usr/bin/wine")
         if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
