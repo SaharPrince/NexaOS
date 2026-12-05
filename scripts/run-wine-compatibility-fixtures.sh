@@ -73,7 +73,10 @@ for fixture in \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
     d3d9-x64.exe d3d9-x86.exe \
+    d3d10-x64.exe d3d10-x86.exe \
     d3d11-x64.exe d3d11-x86.exe \
+    winmm-audio-x64.exe winmm-audio-x86.exe \
+    com-automation-x64.exe com-automation-x86.exe \
     dotnet-runtime-x64.exe dotnet-runtime-x86.exe; do
     path="$FIXTURE_DIR/$fixture"
     if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
@@ -236,6 +239,7 @@ run_dxvk_suite() {
 
     if [[ "$DXVK_AVAILABLE" -ne 1 ]]; then
         record_optional_skip "$label Direct3D 9 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
+        record_optional_skip "$label Direct3D 10 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
         record_optional_skip "$label Direct3D 11 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
         return 0
     fi
@@ -243,15 +247,18 @@ run_dxvk_suite() {
     if ! setup_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         timeout 120s dxvk-setup install 2>&1)"; then
         printf 'FAIL: %s DXVK prefix setup\n%s\n' "$label" "$setup_output" >&2
-        TOTAL=$((TOTAL + 2))
-        FAILED=$((FAILED + 2))
-        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 2))
+        TOTAL=$((TOTAL + 3))
+        FAILED=$((FAILED + 3))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 3))
         return 0
     fi
 
     run_dxvk_program "$label Direct3D 9 via DXVK/Vulkan" \
         "$FIXTURE_DIR/d3d9-$suffix.exe" "NEXAOS_D3D9_RENDER_READBACK_OK" \
         "$prefix" "$architecture" "d3d9" "$log_directory" || true
+    run_dxvk_program "$label Direct3D 10 via DXVK/Vulkan" \
+        "$FIXTURE_DIR/d3d10-$suffix.exe" "NEXAOS_D3D10_RENDER_READBACK_OK" \
+        "$prefix" "$architecture" "d3d10" "$log_directory" || true
     run_dxvk_program "$label Direct3D 11 via DXVK/Vulkan" \
         "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_RENDER_READBACK_OK" \
         "$prefix" "$architecture" "d3d11" "$log_directory" || true
@@ -282,9 +289,9 @@ run_architecture() {
     mkdir -p -- "$prefix"
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wineboot --init 2>&1)"; then
         printf 'FAIL: %s Wine prefix initialization\n%s\n' "$label" "$output" >&2
-        FAILED=$((FAILED + 8))
-        TOTAL=$((TOTAL + 8))
-        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 2))
+        FAILED=$((FAILED + 14))
+        TOTAL=$((TOTAL + 14))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 6))
         return 0
     fi
 
@@ -298,8 +305,17 @@ run_architecture() {
         "NEXAOS_WIN32_GDI_OK" "$prefix" "$architecture" || true
     run_program "$label Shell known folders/COM shortcut round-trip" "$FIXTURE_DIR/win32-shell-$suffix.exe" \
         "NEXAOS_WIN32_SHELL_COM_OK" "$prefix" "$architecture" || true
+    run_program "$label WinMM audio-device discovery/multimedia timers" \
+        "$FIXTURE_DIR/winmm-audio-$suffix.exe" "NEXAOS_WINMM_AUDIO_ENUM_OK" \
+        "$prefix" "$architecture" || true
+    run_program "$label COM/OLE Automation, SAFEARRAY, and IStream round-trip" \
+        "$FIXTURE_DIR/com-automation-$suffix.exe" "NEXAOS_COM_OLE_AUTOMATION_OK" \
+        "$prefix" "$architecture" || true
     run_program "$label Direct3D 9 device/render/readback" "$FIXTURE_DIR/d3d9-$suffix.exe" \
         "NEXAOS_D3D9_RENDER_READBACK_OK" "$prefix" "$architecture" || true
+    run_optional_program "$label Direct3D 10 device/render/readback" \
+        "$FIXTURE_DIR/d3d10-$suffix.exe" "NEXAOS_D3D10_RENDER_READBACK_OK" \
+        "NEXAOS_D3D10_UNAVAILABLE" "$prefix" "$architecture" || true
     run_optional_program "$label Direct3D 11 device/render/readback" \
         "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_RENDER_READBACK_OK" \
         "NEXAOS_D3D11_UNAVAILABLE" "$prefix" "$architecture" || true
@@ -323,9 +339,10 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 16 project-owned fixture binaries; 20 runtime checks; no user-selected EXE files\n'
-printf 'Required: Win32 API/GUI/GDI/Shell and Direct3D 9 rendering in 32/64-bit prefixes\n'
-printf 'Optional: Direct3D 11, .NET Framework, and DXVK/Vulkan rendering when supported\n'
+printf 'Scope: 22 project-owned fixture binaries; 28 runtime checks; no user-selected EXE files\n'
+printf 'Required: Win32 API/GUI/GDI/Shell, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
+printf 'Optional: Direct3D 10/11, .NET Framework, and DXVK/Vulkan rendering when supported\n'
+printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
 printf 'Environment: temporary Wine prefixes and private virtual X display\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
 run_architecture "32-bit" "win32" "x86" "$PREFIX32"
