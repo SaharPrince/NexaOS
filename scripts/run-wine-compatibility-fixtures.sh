@@ -379,22 +379,28 @@ run_vkd3d_suite() {
                 return 0
             fi
         done
-        if ! x86_64-w64-mingw32-objdump -f "$system32/d3d12.dll" | grep -Fq 'i386:x86-64'; then
-            printf 'FAIL: system32/d3d12.dll is not an x86-64 PE image.\n' >&2
-            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
-            return 0
-        fi
-        if ! i686-w64-mingw32-objdump -f "$syswow64/d3d12.dll" | grep -Fq 'i386'; then
-            printf 'FAIL: syswow64/d3d12.dll is not an x86 PE image.\n' >&2
-            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
-            return 0
-        fi
+        for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
+            if ! x86_64-w64-mingw32-objdump -f "$dll" | grep -Fq 'i386:x86-64'; then
+                printf 'FAIL: %s is not an x86-64 PE image.\n' "$dll" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+        for dll in "$syswow64/d3d12.dll" "$syswow64/d3d12core.dll"; do
+            if ! i686-w64-mingw32-objdump -f "$dll" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: %s is not a 32-bit x86 PE image.\n' "$dll" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
     else
-        if ! i686-w64-mingw32-objdump -f "$system32/d3d12.dll" | grep -Fq 'i386'; then
-            printf 'FAIL: win32 system32/d3d12.dll is not an x86 PE image.\n' >&2
-            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
-            return 0
-        fi
+        for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
+            if ! i686-w64-mingw32-objdump -f "$dll" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: %s is not a 32-bit x86 PE image.\n' "$dll" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
     fi
     local override_output
     if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
