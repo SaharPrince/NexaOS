@@ -470,6 +470,7 @@ class WinePrefixDialog(QDialog):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSortingEnabled(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.table.verticalHeader().setVisible(False)
         layout.addWidget(self.table)
 
@@ -516,16 +517,28 @@ class WinePrefixDialog(QDialog):
             f"{len(prefixes)} managed prefix(es) in {self.manager.root_path}"
             if prefixes else f"No NexaOS-managed prefixes yet. Storage: {self.manager.root_path}"
         )
-        selected = bool(prefixes) and self._worker is None
+        self._selection_changed()
+
+    def _selection_changed(self, *_args) -> None:
+        selected = self._selected_name() is not None and self._worker is None
         self.reset_button.setEnabled(selected)
         self.remove_button.setEnabled(selected)
 
     def _set_busy(self, busy: bool) -> None:
         for button in (
-            self.create_button, self.reset_button, self.remove_button, self.refresh_button
+            self.create_button, self.reset_button, self.remove_button,
+            self.refresh_button, self.close_button,
         ):
             button.setEnabled(not busy)
-        self.status_label.setText("Working with the selected Wine prefix…") if busy else None
+        if busy:
+            self.status_label.setText("Working with the selected Wine prefix…")
+
+    def closeEvent(self, event) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            event.ignore()
+            self.status_label.setText("The current prefix operation must finish before closing this window.")
+            return
+        super().closeEvent(event)
 
     def _start_operation(self, operation: Callable[[], str]) -> None:
         if self._worker is not None:
