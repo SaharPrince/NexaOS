@@ -36,7 +36,7 @@ class CompatibilityTestLabDialogTests(unittest.TestCase):
         self.assertIn("WinMM audio-device discovery", dialog.scope_label.text())
         self.assertIn("OLE Automation", dialog.scope_label.text())
         self.assertIn("Audio playback is not tested", dialog.scope_label.text())
-        self.assertIn("no external EXE files", dialog.scope_label.text())
+        self.assertIn("no external EXE or MSI files", dialog.scope_label.text())
         dialog.close()
 
     def test_default_runner_is_a_fixed_system_helper(self) -> None:
