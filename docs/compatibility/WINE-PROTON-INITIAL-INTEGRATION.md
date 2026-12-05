@@ -28,11 +28,12 @@ per-user locations, including `compatibilitytools.d`. It can open only the
 package-managed Steam client. Detection does not execute Proton or any
 user-selected Windows executable.
 
-The Wine Prefix Manager creates, lists, resets, and removes NexaOS-managed
-32-bit and 64-bit prefixes under a private per-user data directory. It uses
-fixed system Wine tools, bounded initialization, ownership markers, and
-descriptor-relative directory operations. Prefixes are configuration/data
-boundaries, not security sandboxes; they do not authorize application launch.
+The Wine Prefix Manager creates, lists, configures, repairs, resets, and removes
+NexaOS-managed 32-bit and 64-bit prefixes under a private per-user data directory.
+Its Configure action opens the packaged `winecfg` interface for the selected ready
+prefix, including the settings exposed by the installed Wine build for Windows
+version, graphics, drives, audio, and DLL/library behavior. The manager launches
+only the system Wine configuration utility, not user-provided Windows applications.
 
 The existing .exe preview remains non-executing. Compatibility packaging and
 testing can progress before the full NexaOS application-isolation milestone,

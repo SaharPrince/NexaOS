@@ -188,14 +188,14 @@ class WinePrefixManagerTests(unittest.TestCase):
         marker["state"] = "failed"
         marker_path.write_text(json.dumps(marker), encoding="utf-8")
 
-        with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             with self.assertRaises(PrefixManagerError):
                 self.manager.open_configuration("Not-Ready")
         self.assertEqual(self.launch_calls, [])
 
     def test_open_configuration_requires_a_graphical_session(self) -> None:
         self.manager.create("No-Display")
-        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(PrefixManagerError, "No graphical display"):
                 self.manager.open_configuration("No-Display")
         self.assertEqual(self.launch_calls, [])
@@ -203,7 +203,7 @@ class WinePrefixManagerTests(unittest.TestCase):
     def test_open_configuration_rejects_unmanaged_prefix(self) -> None:
         self.root.mkdir(mode=0o700)
         (self.root / "not-managed").mkdir()
-        with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             with self.assertRaises(PrefixManagerError):
                 self.manager.open_configuration("not-managed")
         self.assertEqual(self.launch_calls, [])
