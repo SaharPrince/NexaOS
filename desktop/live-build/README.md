@@ -7,8 +7,8 @@ preview image**, not an installer and not a release-ready operating system.
 
 - Debian 13 (Trixie), amd64.
 - Debian's maintained `task-lxqt-desktop` on its packaged X11 session.
--Pinned VKD3D-Proton 3.2 runtime in Win32/Win64 forms, used only inside the
--Compatibility Test Lab's disposable Wine prefixes.
+- Pinned VKD3D-Proton 3.2 runtime in Win32/Win64 forms, used only inside
+  the Compatibility Test Lab's disposable Wine prefixes.
 - APT recommendations disabled to avoid pulling in optional recommended
   applications such as office suites.
 - NetworkManager UI and a small initial set of common firmware packages.
