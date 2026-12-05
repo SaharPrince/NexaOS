@@ -14,8 +14,9 @@ creating a private Wine or Proton fork:
 
 The desktop image enables Debian's `main`, `contrib`, `non-free`, and
 `non-free-firmware` archive areas because Winetricks and Steam are in
-`contrib`. The image adds i386 as a foreign architecture before refreshing
-package indexes and installing 32-bit packages. Steam-managed Proton remains
+`contrib`. Package entries such as `wine32:i386` let live-build discover and
+enable the required foreign architecture automatically; no shell command is
+embedded in the generated package list. Steam-managed Proton remains
 account-scoped: Steam downloads compatibility tools into the logged-in user's
 Steam library.
 
@@ -35,17 +36,24 @@ discover security defects on the host after running unknown installers.
 
 ## Repeatable Wine validation
 
-`scripts/test-wine-compatibility.sh` compiles two project-owned console
-programs into 64-bit and 32-bit PE files using MinGW-w64. It creates temporary
-Wine prefixes and checks that both programs execute and return the expected
-marker. The GitHub Actions job runs the test inside a disposable Debian Trixie
-container as an unprivileged CI user. The fixture makes no network requests,
-does not access user data, and is not a third-party application.
+`scripts/test-wine-compatibility.sh` compiles project-owned 32-bit and 64-bit
+Windows PE test programs with MinGW-w64 and runs them in separate temporary
+Wine prefixes. The suite currently checks:
 
-This smoke test proves only that the tested Wine packages can start two small
-console programs. It does not prove GUI, .NET, installer, Direct3D, anti-cheat,
-or game compatibility. Those require a versioned application test matrix and
-hardware-specific evidence.
+- Basic executable startup and clean process exit.
+- Win32 temporary-file create, write, seek, read, compare, and delete.
+- HKCU registry key/value create, query, validation, and cleanup.
+- Thread creation and event-based synchronization.
+- Child-process creation and exit-status propagation.
+
+The GitHub Actions job runs these applications inside a disposable Debian
+Trixie container as an unprivileged CI user. They use only temporary files and
+a dedicated test registry key, make no network requests, and do not access
+personal data or third-party software.
+
+This test suite measures only the tested APIs and Wine build. It does not prove
+GUI, .NET, installer, Direct3D, anti-cheat, or game compatibility. Those require
+separate project-owned fixtures and hardware-specific evidence.
 
 ## Proton and graphics caveats
 
@@ -66,7 +74,7 @@ Implemented by this slice:
 - Wine and Steam package selection in the Debian 13 live image.
 - i386 package architecture and 32-bit graphics libraries for Steam/Wine.
 - Windows Compatibility status UI and Proton installation discovery.
-- 32-bit and 64-bit Wine smoke tests in CI.
+- Project-owned 32-bit and 64-bit Wine API smoke applications.
 
 Still required before normal Windows app launch:
 - Reviewed per-application process/filesystem isolation and descriptor hygiene.
