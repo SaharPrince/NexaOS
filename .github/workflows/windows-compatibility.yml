@@ -2,6 +2,8 @@ name: Windows compatibility smoke
 
 on:
   push:
+    branches:
+      - main
     paths:
       - "engine/windows-compat/**"
       - "scripts/test-wine-compatibility.sh"
