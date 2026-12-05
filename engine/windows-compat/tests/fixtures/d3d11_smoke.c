@@ -29,9 +29,9 @@ static int fail_hresult(const char *operation, HRESULT result) {
 }
 
 static void print_shader_errors(ID3DBlob *errors) {
-    if (errors != NULL && ID3DBlob_GetBufferSize(errors) > 0) {
-        fwrite(ID3DBlob_GetBufferPointer(errors), 1,
-               ID3DBlob_GetBufferSize(errors), stderr);
+    if (errors != NULL && ID3D10Blob_GetBufferSize(errors) > 0) {
+        fwrite(ID3D10Blob_GetBufferPointer(errors), 1,
+               ID3D10Blob_GetBufferSize(errors), stderr);
     }
 }
 
@@ -176,7 +176,7 @@ int main(void) {
         goto cleanup;
     }
     if (shader_errors != NULL) {
-        ID3DBlob_Release(shader_errors);
+        ID3D10Blob_Release(shader_errors);
         shader_errors = NULL;
     }
 
@@ -191,21 +191,21 @@ int main(void) {
         goto cleanup;
     }
     if (shader_errors != NULL) {
-        ID3DBlob_Release(shader_errors);
+        ID3D10Blob_Release(shader_errors);
         shader_errors = NULL;
     }
 
     result = ID3D11Device_CreateVertexShader(
-        device, ID3DBlob_GetBufferPointer(vertex_bytecode),
-        ID3DBlob_GetBufferSize(vertex_bytecode), NULL, &vertex_shader
+        device, ID3D10Blob_GetBufferPointer(vertex_bytecode),
+        ID3D10Blob_GetBufferSize(vertex_bytecode), NULL, &vertex_shader
     );
     if (FAILED(result) || vertex_shader == NULL) {
         fail_hresult("ID3D11Device::CreateVertexShader", result);
         goto cleanup;
     }
     result = ID3D11Device_CreatePixelShader(
-        device, ID3DBlob_GetBufferPointer(pixel_bytecode),
-        ID3DBlob_GetBufferSize(pixel_bytecode), NULL, &pixel_shader
+        device, ID3D10Blob_GetBufferPointer(pixel_bytecode),
+        ID3D10Blob_GetBufferSize(pixel_bytecode), NULL, &pixel_shader
     );
     if (FAILED(result) || pixel_shader == NULL) {
         fail_hresult("ID3D11Device::CreatePixelShader", result);
@@ -218,8 +218,8 @@ int main(void) {
     };
     result = ID3D11Device_CreateInputLayout(
         device, &input_element, 1,
-        ID3DBlob_GetBufferPointer(vertex_bytecode),
-        ID3DBlob_GetBufferSize(vertex_bytecode), &input_layout
+        ID3D10Blob_GetBufferPointer(vertex_bytecode),
+        ID3D10Blob_GetBufferSize(vertex_bytecode), &input_layout
     );
     if (FAILED(result) || input_layout == NULL) {
         fail_hresult("ID3D11Device::CreateInputLayout", result);
@@ -341,9 +341,9 @@ cleanup:
     if (texture_mapped && context != NULL && staging != NULL) {
         ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
     }
-    if (shader_errors != NULL) ID3DBlob_Release(shader_errors);
-    if (pixel_bytecode != NULL) ID3DBlob_Release(pixel_bytecode);
-    if (vertex_bytecode != NULL) ID3DBlob_Release(vertex_bytecode);
+    if (shader_errors != NULL) ID3D10Blob_Release(shader_errors);
+    if (pixel_bytecode != NULL) ID3D10Blob_Release(pixel_bytecode);
+    if (vertex_bytecode != NULL) ID3D10Blob_Release(vertex_bytecode);
     if (rasterizer != NULL) ID3D11RasterizerState_Release(rasterizer);
     if (vertex_buffer != NULL) ID3D11Buffer_Release(vertex_buffer);
     if (input_layout != NULL) ID3D11InputLayout_Release(input_layout);
