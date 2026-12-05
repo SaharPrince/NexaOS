@@ -6,7 +6,7 @@
 static int fail_gdi(const char *operation) {
     fprintf(stderr, "%s failed (Win32 error %lu)\n",
             operation, (unsigned long)GetLastError());
-    return 0;
+    return 1;
 }
 
 int main(void) {
