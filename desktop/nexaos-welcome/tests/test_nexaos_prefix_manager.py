@@ -16,13 +16,15 @@ class FakeRunner:
         self.returncode = returncode
         self.stdout = stdout
         self.raise_timeout = False
+        self.fail_command: str | None = None
         self.calls: list[tuple[list[str], dict]] = []
 
     def __call__(self, command, **kwargs):
         self.calls.append((list(command), kwargs))
         if self.raise_timeout:
             raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-        return SimpleNamespace(returncode=self.returncode, stdout=self.stdout)
+        code = 1 if self.fail_command == command[-1] else self.returncode
+        return SimpleNamespace(returncode=code, stdout=self.stdout)
 
 
 class WinePrefixManagerTests(unittest.TestCase):
@@ -128,7 +130,7 @@ class WinePrefixManagerTests(unittest.TestCase):
         prefix = self.manager.create("Repair-Fail")
         payload = prefix.path / "keep.dat"
         payload.write_text("preserve", encoding="utf-8")
-        self.runner.returncode = 1
+        self.runner.fail_command = "--update"
 
         with self.assertRaises(PrefixManagerError):
             self.manager.repair("Repair-Fail")
