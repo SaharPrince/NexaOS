@@ -99,7 +99,8 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.assertEqual(details.architecture, "win32")
         self.assertEqual(details.state, "ready")
         self.assertEqual(details.wine_version, "wine-10.0 (Debian 10.0~repack-1)")
-        self.assertEqual(details.size_bytes, len(b"nexaos-prefix-fixture"))
+        marker_size = (prefix.path / ".nexaos-prefix.json").stat().st_size
+        self.assertEqual(details.size_bytes, len(b"nexaos-prefix-fixture") + marker_size)
         self.assertGreater(details.free_bytes, 0)
         command, options = self.runner.calls[-1]
         self.assertEqual(command, [str(self.wine), "--version"])
