@@ -39,8 +39,8 @@ x86_64-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$TEMP_DIR/hello-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$TEMP_DIR/hello-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$TEMP_DIR/win32-api-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$TEMP_DIR/win32-api-x86.exe"
-x86_64-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -luser32 -o "$TEMP_DIR/win32-gui-x64.exe"
-i686-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -luser32 -o "$TEMP_DIR/win32-gui-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$TEMP_DIR/win32-gui-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$TEMP_DIR/win32-gui-x86.exe"
 
 for executable in \
     "$TEMP_DIR/hello-x64.exe" "$TEMP_DIR/hello-x86.exe" \
@@ -83,7 +83,7 @@ run_architecture() {
     fi
     run_program "$label basic process startup" "$hello" "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture"
     run_program "$label Win32 API suite" "$api" "NEXAOS_WIN32_API_OK" "$prefix" "$architecture"
-    run_program "$label Win32 GUI window/message loop" "$gui" "NEXAOS_WIN32_GUI_OK" "$prefix" "$architecture"
+    run_program "$label Win32 GUI controls/events/list-view" "$gui" "NEXAOS_WIN32_GUI_CONTROLS_OK" "$prefix" "$architecture"
 }
 
 # The compatibility programs run as an unprivileged CI user against a local,

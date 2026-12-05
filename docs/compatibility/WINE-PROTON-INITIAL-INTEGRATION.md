@@ -28,6 +28,12 @@ per-user locations, including `compatibilitytools.d`. It can open only the
 package-managed Steam client. Detection does not execute Proton or any
 user-selected Windows executable.
 
+The Wine Prefix Manager creates, lists, resets, and removes NexaOS-managed
+32-bit and 64-bit prefixes under a private per-user data directory. It uses
+fixed system Wine tools, bounded initialization, ownership markers, and
+descriptor-relative directory operations. Prefixes are configuration/data
+boundaries, not security sandboxes; they do not authorize application launch.
+
 The existing .exe preview remains non-executing. Compatibility packaging and
 testing can progress before the full NexaOS application-isolation milestone,
 but normal desktop launch of arbitrary Windows programs remains disabled until
@@ -45,6 +51,9 @@ Wine prefixes. The suite currently checks:
 - HKCU registry key/value create, query, validation, and cleanup.
 - Thread creation and event-based synchronization.
 - Child-process creation and exit-status propagation.
+- GUI window creation, visibility, message-loop shutdown, standard edit and
+  button controls, button notification delivery, and common-controls list-view
+  column/item insertion and retrieval.
 
 The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. They use only temporary files and
@@ -52,7 +61,7 @@ a dedicated test registry key, make no network requests, and do not access
 personal data or third-party software.
 
 This test suite measures only the tested APIs and Wine build. It does not prove
-GUI, .NET, installer, Direct3D, anti-cheat, or game compatibility. Those require
+.NET, installer, Direct3D, anti-cheat, or game compatibility. Those require
 separate project-owned fixtures and hardware-specific evidence.
 
 ## Proton and graphics caveats
@@ -74,7 +83,8 @@ Implemented by this slice:
 - Wine and Steam package selection in the Debian 13 live image.
 - i386 package architecture and 32-bit graphics libraries for Steam/Wine.
 - Windows Compatibility status UI and Proton installation discovery.
-- Project-owned 32-bit and 64-bit Wine API smoke applications.
+- NexaOS-managed Wine prefix lifecycle and UI.
+- Project-owned 32-bit and 64-bit Wine API and GUI-control smoke applications.
 
 Still required before normal Windows app launch:
 - Reviewed per-application process/filesystem isolation and descriptor hygiene.
