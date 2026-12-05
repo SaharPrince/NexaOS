@@ -48,18 +48,9 @@ for fixture in \
     fi
 done
 
-CACHE_ROOT="$HOME/.cache"
-XDG_CACHE_VALUE="$(printenv XDG_CACHE_HOME || true)"
-if [[ -n "$XDG_CACHE_VALUE" ]]; then
-    CACHE_ROOT="$XDG_CACHE_VALUE"
-fi
-mkdir -p -- "$CACHE_ROOT"
-if [[ -L "$CACHE_ROOT" || ! -d "$CACHE_ROOT" ]]; then
-    printf 'The compatibility test cache path is not a normal directory.\n' >&2
-    exit 2
-fi
-
-TEMP_DIR="$(mktemp -d "$CACHE_ROOT/nexaos-compat-lab.XXXXXX")"
+# Keep Wine prefixes in /tmp like the already-validated CI runner.
+# These prefixes are disposable and must not pollute persistent user cache.
+TEMP_DIR="$(mktemp -d "/tmp/nexaos-compat-lab.XXXXXX")"
 chmod 0700 "$TEMP_DIR"
 PREFIX64="$TEMP_DIR/prefix-win64"
 PREFIX32="$TEMP_DIR/prefix-win32"
@@ -131,7 +122,6 @@ run_architecture() {
 }
 
 export WINEDEBUG=-all
-export TMPDIR="$TEMP_DIR"
 
 printf 'NexaOS Compatibility Test Lab\n'
 printf 'Scope: 10 project-owned fixtures; no user-selected EXE files\n'
