@@ -206,7 +206,7 @@ run_dxvk_program() {
 
     if [[ "$api" == "d3d10" ]]; then
         wine_debug="+seh,+loaddll"
-        printf 'DXVK D3D10 prefix DLLs (%s):\n' "$architecture"
+        printf 'DXVK D3D10 core DLLs (%s):\n' "$architecture"
         for required_dll in d3d10core.dll d3d11.dll dxgi.dll; do
             if [[ -e "$prefix/drive_c/windows/system32/$required_dll" ]]; then
                 printf '  present: system32/%s -> %s\n' "$required_dll" \
@@ -225,22 +225,7 @@ run_dxvk_program() {
         done
     fi
 
-    if [[ "$api" == "d3d10" ]]; then
-        # DXVK 2.6 dropped its own d3d10.dll/d3d10_1.dll front-ends, but
-        # Debian 2.6+ds-1's dxvk-setup still adds native overrides for them.
-        # Force Wine's builtin D3D10 front-end for this one process; it forwards
-        # D3D10CreateDevice to the native DXVK d3d10core.dll. Keep d3d10core,
-        # d3d11, and dxgi's DXVK-native prefix overrides unchanged.
-        printf 'DXVK D3D10 loader mode: builtin d3d10/d3d10_1 front-end, native DXVK core\n'
-        if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
-            WINEDLLOVERRIDES="d3d10=b,d3d10_1=b" \
-            DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
-            timeout 60s wine "$executable" 2>&1)"; then
-            run_status=0
-        else
-            run_status=$?
-        fi
-    elif output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
         DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
         timeout 60s wine "$executable" 2>&1)"; then
         run_status=0

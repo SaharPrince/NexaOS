@@ -106,14 +106,14 @@ checks across the two architectures. The suite currently checks:
   create the corresponding per-API DXVK log containing DXVK's startup marker.
   This prevents a WineD3D pass from being misreported as a DXVK pass. The
   DXVK suite covers D3D9, D3D10, and D3D11 in both architectures. Debian's
-  DXVK 2.6+ds-1 setup helper still requests D3D10 front-end DLLs that upstream
-  dropped, a packaging issue fixed in Debian's 2.6.2-1 source package. For the
-  D3D10 test process only, the runner sets
-  `WINEDLLOVERRIDES="d3d10=b,d3d10_1=b"` so Wine's builtin D3D10 front-end
-  handles the API entry point and forwards device creation to DXVK's native
-  `d3d10core.dll`. The installed DXVK-native `d3d10core`, `d3d11`, and
-  `dxgi` overrides remain unchanged. This is a process-local compatibility
-  setting in a disposable prefix, not a change to user-managed prefixes.
+  DXVK 2.6+ds-1 does not ship the D3D10 front-end DLLs; its D3D10 path is
+  provided through `d3d10core.dll` alongside `d3d11.dll` and `dxgi.dll`.
+  The owned D3D10 fixture therefore resolves `CreateDXGIFactory` from
+  `dxgi.dll`, enumerates an adapter, and calls the documented
+  `D3D10CoreCreateDevice` export from `d3d10core.dll` directly. It has no
+  static import on `d3d10.dll`, so it tests the actual DXVK D3D10 core path
+  without relying on the missing front-end. In the baseline prefix, Wine
+  supplies the same core entry point.
   Missing Vulkan prerequisites produce explicit skips; an attempted DXVK test
   that fails to render or produce its DXVK log is a failure.
 
@@ -135,7 +135,7 @@ This test suite measures only the listed APIs and Wine build. A skipped .NET
 test means the pinned Wine Mono payload was unavailable and does not mean
 managed applications are supported. Passing the managed fixture is evidence
 only for the APIs it exercises, not all .NET Framework versions or modern .NET.
-The Direct3D tests cover only the explicit D3D9 and D3D11 operations above.
+The Direct3D tests cover only the explicit D3D9, D3D10-core, and D3D11 operations above.
 They do not prove D3D12, broad game compatibility, anti-cheat support, full
 audio playback/recording, or compatibility on physical GPUs. Those require
 separate project-owned fixtures and hardware-specific evidence.
