@@ -105,16 +105,13 @@ def main() -> int:
         for line in PACKAGE_LIST.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
-    package_commands = {entry for entry in package_entries if entry.startswith("! ")}
-    allowed_commands = {"! dpkg --add-architecture i386", "! apt-get update"}
-    if package_commands != allowed_commands:
-        raise SystemExit("compatibility package list must enable i386 and refresh APT indexes")
-    package_names = [entry for entry in package_entries if not entry.startswith("! ")]
-    if any(len(entry.split()) != 1 for entry in package_names):
+    if any(len(entry.split()) != 1 for entry in package_entries):
         raise SystemExit("desktop package list entries must contain exactly one package name")
+    if any(entry.startswith("!") for entry in package_entries):
+        raise SystemExit("desktop package list must not contain command output that can pollute package selection")
     seen_packages: set[str] = set()
     duplicate_packages: set[str] = set()
-    for package in package_names:
+    for package in package_entries:
         if package in seen_packages:
             duplicate_packages.add(package)
         seen_packages.add(package)

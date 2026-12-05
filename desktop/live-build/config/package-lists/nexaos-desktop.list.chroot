@@ -49,8 +49,6 @@ pcmanfm-qt-l10n
 
 # Windows compatibility baseline: Debian Wine supports amd64 and i386.
 # Steam's installer is in contrib; Proton is downloaded and updated by Steam.
-! dpkg --add-architecture i386
-! apt-get update
 wine
 wine32:i386
 winetricks

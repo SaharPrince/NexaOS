@@ -84,11 +84,9 @@ jobs:
           grep -Fxq 'gvfs-fuse' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'papirus-icon-theme' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'qt6-svg-plugins' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
-          grep -Fxq '! dpkg --add-architecture i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
-          grep -Fxq '! apt-get update' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'steam-installer' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
-          awk 'NF && $1 !~ /^#/ { if ($1 == "!") { if ($0 != "! dpkg --add-architecture i386" && $0 != "! apt-get update") exit 1; commands++ } else if (NF != 1) exit 1; count++ } END { if (count == 0 || commands != 2) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          awk 'NF && $1 !~ /^#/ { if ($1 == "!" || NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
 
       - name: Install Debian live-build and host tools
         run: |
