@@ -26,6 +26,7 @@ int main(void) {
         }
         return fail_hresult("D3D10CreateDevice", result);
     }
+    fprintf(stderr, "D3D10_STAGE: device created\n");
 
     D3D10_TEXTURE2D_DESC desc;
     ZeroMemory(&desc, sizeof(desc));
@@ -43,15 +44,19 @@ int main(void) {
         fail_hresult("CreateTexture2D(target)", result);
         goto cleanup;
     }
+    fprintf(stderr, "D3D10_STAGE: target texture created\n");
     result = ID3D10Device_CreateRenderTargetView(device, (ID3D10Resource *)target,
                                                   NULL, &target_view);
     if (FAILED(result) || target_view == NULL) {
         fail_hresult("CreateRenderTargetView", result);
         goto cleanup;
     }
+    fprintf(stderr, "D3D10_STAGE: render target view created\n");
 
     const FLOAT clear_color[4] = {0.125f, 0.25f, 0.5f, 1.0f};
     ID3D10Device_ClearRenderTargetView(device, target_view, clear_color);
+    ID3D10Device_Flush(device);
+    fprintf(stderr, "D3D10_STAGE: render target cleared and flushed\n");
 
     D3D10_TEXTURE2D_DESC staging_desc = desc;
     staging_desc.Usage = D3D10_USAGE_STAGING;
@@ -63,9 +68,12 @@ int main(void) {
         fail_hresult("CreateTexture2D(staging)", result);
         goto cleanup;
     }
+    fprintf(stderr, "D3D10_STAGE: staging texture created\n");
 
     ID3D10Device_CopyResource(device, (ID3D10Resource *)staging,
                               (ID3D10Resource *)target);
+    ID3D10Device_Flush(device);
+    fprintf(stderr, "D3D10_STAGE: staging copy flushed\n");
     D3D10_MAPPED_TEXTURE2D mapped;
     ZeroMemory(&mapped, sizeof(mapped));
     result = ID3D10Texture2D_Map(staging, 0, D3D10_MAP_READ, 0, &mapped);
@@ -81,6 +89,7 @@ int main(void) {
     const BYTE *pixel = (const BYTE *)mapped.pData;
     const BYTE red = pixel[0], green = pixel[1], blue = pixel[2], alpha = pixel[3];
     ID3D10Texture2D_Unmap(staging, 0);
+    fprintf(stderr, "D3D10_STAGE: staging texture mapped and copied to CPU\n");
 
     if (red < 31 || red > 33 || green < 63 || green > 65
         || blue < 127 || blue > 129 || alpha < 254) {

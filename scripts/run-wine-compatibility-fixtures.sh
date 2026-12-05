@@ -197,15 +197,49 @@ run_dxvk_program() {
     local log_directory="$7"
     local output
     local log_file
+    local run_status=0
+    local wine_debug="-all"
 
     TOTAL=$((TOTAL + 1))
     mkdir -p -- "$log_directory"
     log_file="$log_directory/$(basename "$executable" .exe)_$(printf '%s' "$api").log"
 
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+    if [[ "$api" == "d3d10" ]]; then
+        wine_debug="+seh,+loaddll"
+        printf 'DXVK D3D10 prefix DLLs (%s):\n' "$architecture"
+        for required_dll in d3d10core.dll d3d11.dll dxgi.dll; do
+            if [[ -e "$prefix/drive_c/windows/system32/$required_dll" ]]; then
+                printf '  present: system32/%s -> %s\n' "$required_dll" \
+                    "$(readlink -f "$prefix/drive_c/windows/system32/$required_dll")"
+            else
+                printf '  missing: system32/%s\n' "$required_dll"
+            fi
+            if [[ "$architecture" == "win64" ]]; then
+                if [[ -e "$prefix/drive_c/windows/syswow64/$required_dll" ]]; then
+                    printf '  present: syswow64/%s -> %s\n' "$required_dll" \
+                        "$(readlink -f "$prefix/drive_c/windows/syswow64/$required_dll")"
+                else
+                    printf '  missing: syswow64/%s\n' "$required_dll"
+                fi
+            fi
+        done
+    fi
+
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
         DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
         timeout 60s wine "$executable" 2>&1)"; then
-        printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
+        run_status=0
+    else
+        run_status=$?
+    fi
+    if [[ "$run_status" -ne 0 ]]; then
+        printf 'FAIL: %s (Wine exit status %s)\n%s\n' "$label" "$run_status" "$output" >&2
+        if [[ -s "$log_file" ]]; then
+            printf 'DXVK log (%s):\n' "$log_file" >&2
+            sed -n '1,180p' "$log_file" >&2
+        else
+            printf 'DXVK log was not created: %s\n' "$log_file" >&2
+        fi
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
