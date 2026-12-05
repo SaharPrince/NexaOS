@@ -79,8 +79,10 @@ can install the Windows .NET Framework runtime into disposable test prefixes,
 without changing the user's managed prefixes. The lab runs the fixtures
 through Wine on a private Xvfb display. Direct3D 9 rendering/readback is
 required; Direct3D 11 is reported as skipped when the graphics capability is
-unavailable. The managed fixture tests only selected .NET Framework 4.x APIs;
-this is not broad application/game compatibility. The Welcome hub still does
-not launch arbitrary EXE files.
+unavailable. When the packaged DXVK setup tool and a Vulkan 1.3+ device are
+available, the lab also runs the owned D3D9 and D3D11 fixtures through DXVK in
+disposable prefixes and requires matching DXVK logs. The managed fixture tests
+only selected .NET Framework 4.x APIs; this is not broad application/game
+compatibility. The Welcome hub still does not launch arbitrary EXE files.
 
 See [the Wine/Proton integration notes](../../docs/compatibility/WINE-PROTON-INITIAL-INTEGRATION.md).

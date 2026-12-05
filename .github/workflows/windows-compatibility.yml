@@ -59,7 +59,15 @@ jobs:
             mono-mcs \
             xvfb \
             xauth \
-            xfonts-base
+            xfonts-base \
+            dxvk \
+            dxvk-wine32:i386 \
+            dxvk-wine64:amd64 \
+            libvulkan1 \
+            libvulkan1:i386 \
+            mesa-vulkan-drivers \
+            mesa-vulkan-drivers:i386 \
+            vulkan-tools
 
       - name: Fetch pinned Wine Mono 10.4.1 runtime
         run: bash "$GITHUB_WORKSPACE/scripts/fetch-wine-mono-runtime.sh" /usr/share/wine/mono
@@ -71,5 +79,5 @@ jobs:
         run: |
           useradd --create-home --uid 1001 nexaos-compat
           chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
-          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat NEXAOS_REQUIRE_DXVK=1 \
             bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh"

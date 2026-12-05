@@ -38,9 +38,10 @@ class CompatibilityTestLabDialog(QDialog):
 
         self.scope_label = QLabel(
             "Run NexaOS-owned 32-bit and 64-bit tests for Win32 APIs, GUI "
-            "controls, GDI, Shell/COM, and Direct3D 9 rendering. Direct3D 11 "
-            "and .NET Framework tests run when their runtime or graphics "
-            "capabilities are available. Tests use temporary Wine prefixes "
+            "controls, GDI, Shell/COM, and Direct3D 9 rendering. Direct3D 11, "
+            ".NET Framework, and DXVK-over-Vulkan checks run when their runtime "
+            "or graphics capabilities are available (DXVK requires Vulkan 1.3+). "
+            "Tests use temporary Wine prefixes "
             "and a private virtual display; no external EXE files are accepted."
         )
         self.scope_label.setWordWrap(True)
@@ -102,7 +103,7 @@ class CompatibilityTestLabDialog(QDialog):
 
         self.output.clear()
         self.status_label.setText(
-            "Running 16 owned fixtures in isolated temporary prefixes…"
+            "Running owned fixtures with optional DXVK/Vulkan rendering checks…"
         )
         self.run_button.setEnabled(False)
         self.cancel_button.setEnabled(True)

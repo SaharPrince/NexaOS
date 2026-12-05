@@ -89,6 +89,21 @@ the installed image. The suite currently checks:
   into its own temporary 32-bit and 64-bit Wine prefixes before running the
   managed fixture; it does not modify the user's managed prefixes. This
   exercises selected .NET Framework 4.x APIs, not modern .NET 6/7/8+.
+- When `dxvk-setup` and a Vulkan 1.3-or-newer device are available, the runner
+  installs Debian's packaged DXVK into the disposable prefix after baseline
+  WineD3D and .NET checks, then re-runs the D3D9 and D3D11 render/readback
+  fixtures. Each re-run must emit the fixture's pixel-verification marker and
+  create the corresponding per-API DXVK log containing DXVK's startup marker.
+  This prevents a WineD3D pass from being misreported as a DXVK pass. Missing
+  Vulkan prerequisites produce explicit skips; an attempted DXVK test that
+  fails to render or produce its DXVK log is a failure.
+
+The Windows-compatibility CI job installs Debian Trixie's DXVK packages for
+both architectures, Mesa Vulkan drivers, the Vulkan loader, and Vulkan tools.
+It sets `NEXAOS_REQUIRE_DXVK=1`, so CI fails rather than silently skipping if
+the required DXVK/Vulkan test environment is unavailable. DXVK is not added
+to the default desktop package list in this step; no ISO build is triggered.
+
 
 The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. On the desktop, the lab uses
@@ -111,10 +126,14 @@ and hardware-specific evidence.
 Steam downloads the selected Proton version after the user enables Steam Play.
 Proton uses Wine plus additional components; graphics translation depends on
 the GPU, Mesa or vendor driver, Vulkan support, and the selected Proton build.
-The first Direct3D tests exercise Wine's built-in wined3d path and do not
-require installing DXVK or another Vulkan translation layer. Older integrated
-GPUs may lack a supported Vulkan path, and a successful virtual-display smoke
-test is not evidence that a game will render correctly on physical hardware.
+The baseline Direct3D tests exercise Wine's built-in wined3d path. The
+optional DXVK checks run separately in disposable prefixes and verify both
+rendering/readback and the presence of DXVK's own API logs. Steam-managed Proton
+maintains its own DXVK components; these tests cover Debian's standalone DXVK
+integration with plain Wine. DXVK 2.6 needs a Vulkan 1.3-capable driver. Older
+integrated GPUs may lack a supported Vulkan path, and a successful virtual-
+display smoke test is not evidence that a game will render correctly on
+physical hardware. The runner does not change the user's managed prefixes.
 
 NexaOS only reports compatibility that has actually been tested. Anti-cheat
 support is restricted to vendor- and publisher-approved configurations. No
@@ -132,6 +151,9 @@ Implemented by this slice:
   9 smoke applications.
 - Optional Direct3D 11 rendering/readback capability checks.
 - Optional managed .NET Framework fixture build and Wine Mono runtime detection.
+- Optional DXVK-backed Direct3D 9/11 render/readback checks with DXVK log
+  verification in isolated 32-bit and 64-bit prefixes when Vulkan 1.3+ is
+  available; CI requires these checks rather than allowing an implicit skip.
 
 Still required before normal Windows app launch:
 - Reviewed per-application process/filesystem isolation and descriptor hygiene.

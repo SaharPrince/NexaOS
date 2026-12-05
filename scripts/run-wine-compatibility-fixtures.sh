@@ -30,6 +30,37 @@ for command in wine wineboot wineserver timeout stat; do
     fi
 done
 
+# DXVK is an optional backend for plain Wine. Test it only when the
+# packaged setup tool and a Vulkan 1.3+ device are available.
+DXVK_AVAILABLE=0
+DXVK_SKIP_REASON=""
+if ! command -v dxvk-setup >/dev/null 2>&1; then
+    DXVK_SKIP_REASON="the Debian DXVK setup tool is not installed"
+elif ! command -v vulkaninfo >/dev/null 2>&1; then
+    DXVK_SKIP_REASON="Vulkan capability tools are not installed"
+else
+    VULKAN_SUMMARY=""
+    if VULKAN_SUMMARY="$(timeout 20s vulkaninfo --summary 2>&1)"; then
+        if grep -Eq 'apiVersion[[:space:]]*=[[:space:]]*1\.(3|[4-9])\.' <<< "$VULKAN_SUMMARY"; then
+            DXVK_AVAILABLE=1
+        else
+            DXVK_SKIP_REASON="no Vulkan 1.3-or-newer device was reported"
+        fi
+    else
+        DXVK_SKIP_REASON="Vulkan device discovery failed"
+    fi
+fi
+
+if [[ "$DXVK_AVAILABLE" -eq 1 ]]; then
+    printf 'DXVK test path: enabled (Vulkan 1.3+ device detected)\n'
+else
+    printf 'DXVK test path: optional checks will skip (%s)\n' "$DXVK_SKIP_REASON"
+fi
+if [[ "$(printenv NEXAOS_REQUIRE_DXVK 2>/dev/null || true)" == "1" && "$DXVK_AVAILABLE" -ne 1 ]]; then
+    printf 'FAIL: CI requires DXVK, but prerequisites are unavailable: %s\n' "$DXVK_SKIP_REASON" >&2
+    exit 2
+fi
+
 if [[ ! -d "$FIXTURE_DIR" || -L "$FIXTURE_DIR" ]]; then
     printf 'NexaOS-owned compatibility fixtures are not installed at: %s\n' "$FIXTURE_DIR" >&2
     exit 2
@@ -153,6 +184,79 @@ record_optional_skip() {
     printf 'SKIP: %s — %s\n' "$label" "$reason"
 }
 
+run_dxvk_program() {
+    local label="$1"
+    local executable="$2"
+    local marker="$3"
+    local prefix="$4"
+    local architecture="$5"
+    local api="$6"
+    local log_directory="$7"
+    local output
+    local log_file
+
+    TOTAL=$((TOTAL + 1))
+    mkdir -p -- "$log_directory"
+    log_file="$log_directory/$(basename "$executable" .exe)_$(printf '%s' "$api").log"
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
+        timeout 60s wine "$executable" 2>&1)"; then
+        printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" != *"$marker"* ]]; then
+        printf 'FAIL: %s did not emit its rendering success marker\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    if [[ ! -s "$log_file" ]] || ! grep -Fq 'DXVK:' "$log_file"; then
+        printf 'FAIL: %s rendered without verifiable DXVK log evidence\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+
+    PASSED=$((PASSED + 1))
+    OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
+    printf 'PASS: %s (DXVK log verified)\n' "$label"
+    return 0
+}
+
+run_dxvk_suite() {
+    local label="$1"
+    local prefix="$2"
+    local architecture="$3"
+    local suffix="$4"
+    local log_directory="$TEMP_DIR/dxvk-logs-$suffix"
+    local setup_output
+
+    if [[ "$DXVK_AVAILABLE" -ne 1 ]]; then
+        record_optional_skip "$label Direct3D 9 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
+        record_optional_skip "$label Direct3D 11 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
+        return 0
+    fi
+
+    if ! setup_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s dxvk-setup install 2>&1)"; then
+        printf 'FAIL: %s DXVK prefix setup\n%s\n' "$label" "$setup_output" >&2
+        TOTAL=$((TOTAL + 2))
+        FAILED=$((FAILED + 2))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 2))
+        return 0
+    fi
+
+    run_dxvk_program "$label Direct3D 9 via DXVK/Vulkan" \
+        "$FIXTURE_DIR/d3d9-$suffix.exe" "NEXAOS_D3D9_RENDER_READBACK_OK" \
+        "$prefix" "$architecture" "d3d9" "$log_directory" || true
+    run_dxvk_program "$label Direct3D 11 via DXVK/Vulkan" \
+        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_RENDER_READBACK_OK" \
+        "$prefix" "$architecture" "d3d11" "$log_directory" || true
+}
+
 install_wine_mono() {
     local label="$1"
     local prefix="$2"
@@ -210,14 +314,18 @@ run_architecture() {
     else
         TOTAL=$((TOTAL + 1))
     fi
+
+    # Run DXVK only after baseline WineD3D and .NET checks, in this disposable
+    # prefix. This keeps the baseline result independent of the Vulkan layer.
+    run_dxvk_suite "$label" "$prefix" "$architecture" "$suffix"
 }
 
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 16 project-owned fixtures; no user-selected EXE files\n'
+printf 'Scope: 16 project-owned fixture binaries; 20 runtime checks; no user-selected EXE files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell and Direct3D 9 rendering in 32/64-bit prefixes\n'
-printf 'Optional: Direct3D 11 rendering and .NET Framework execution when runtime support exists\n'
+printf 'Optional: Direct3D 11, .NET Framework, and DXVK/Vulkan rendering when supported\n'
 printf 'Environment: temporary Wine prefixes and private virtual X display\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
 run_architecture "32-bit" "win32" "x86" "$PREFIX32"

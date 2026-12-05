@@ -24,6 +24,8 @@ class CompatibilityTestLabDialogTests(unittest.TestCase):
         self.assertIn("Direct3D 9", dialog.scope_label.text())
         self.assertIn("Direct3D 11", dialog.scope_label.text())
         self.assertIn(".NET Framework", dialog.scope_label.text())
+        self.assertIn("DXVK", dialog.scope_label.text())
+        self.assertIn("Vulkan 1.3+", dialog.scope_label.text())
         self.assertIn("no external EXE files", dialog.scope_label.text())
         dialog.close()
 
