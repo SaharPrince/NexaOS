@@ -197,12 +197,21 @@ run_dxvk_program() {
     local log_directory="$7"
     local output
     local log_file
+    local log_api="$api"
     local run_status=0
     local wine_debug="-all"
 
+    # DXVK implements D3D10 through its D3D11 backend, so D3D10CoreCreateDevice
+    # writes the executable-specific _d3d11.log (plus _dxgi.log), not _d3d10.log.
+    # Keep the API distinction in the test label while checking the backend's
+    # documented logger output instead of accepting an unrelated log.
+    if [[ "$api" == "d3d10" ]]; then
+        log_api="d3d11"
+    fi
+
     TOTAL=$((TOTAL + 1))
     mkdir -p -- "$log_directory"
-    log_file="$log_directory/$(basename "$executable" .exe)_$(printf '%s' "$api").log"
+    log_file="$log_directory/$(basename "$executable" .exe)_${log_api}.log"
 
     if [[ "$api" == "d3d10" ]]; then
         wine_debug="+seh,+loaddll"
@@ -259,7 +268,7 @@ run_dxvk_program() {
 
     PASSED=$((PASSED + 1))
     OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
-    printf 'PASS: %s (DXVK log verified)\n' "$label"
+    printf 'PASS: %s (DXVK log verified: %s)\n' "$label" "$(basename "$log_file")"
     return 0
 }
 

@@ -112,8 +112,11 @@ checks across the two architectures. The suite currently checks:
   `dxgi.dll`, enumerates an adapter, and calls the documented
   `D3D10CoreCreateDevice` export from `d3d10core.dll` directly. It has no
   static import on `d3d10.dll`, so it tests the actual DXVK D3D10 core path
-  without relying on the missing front-end. In the baseline prefix, Wine
-  supplies the same core entry point.
+  without relying on the missing front-end. DXVK routes this core through its
+  D3D11 implementation, whose per-process startup log is named
+  `<fixture>_d3d11.log`; the runner checks that exact log for the `DXVK:`
+  startup marker when the fixture is labelled D3D10. In the baseline prefix,
+  Wine supplies the same core entry point.
   Missing Vulkan prerequisites produce explicit skips; an attempted DXVK test
   that fails to render or produce its DXVK log is a failure.
 
