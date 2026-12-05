@@ -77,12 +77,14 @@ checks across the two architectures. The suite currently checks:
   verification, and presentation in both 32-bit and 64-bit Wine prefixes.
 - Direct3D 10 device creation, render-target clear, staging-resource copy,
   and pixel readback when the active Wine graphics backend exposes the capability.
-- Direct3D 11 device and DXGI swap-chain creation, runtime HLSL compilation
-  through `d3dcompiler_47.dll`, vertex/pixel shader creation and binding,
-  vertex-buffer/input-layout setup, triangle draw, staging-resource copy,
-  pixel verification, and swap-chain presentation. The fixture uses Shader
-  Model 4.0 to exercise a real programmable pipeline without implying
-  compatibility with every modern HLSL feature.
+- Direct3D 11 device creation, off-screen render-target setup, runtime HLSL
+  compilation through `d3dcompiler_47.dll`, vertex/pixel shader creation and
+  binding, vertex-buffer/input-layout setup, triangle draw, staging-resource
+  copy, and pixel verification. It intentionally avoids a window and DXGI
+  swap-chain so core rendering is independent of X11, display EDID, and
+  headless CI presentation support. The fixture uses Shader Model 4.0 to
+  exercise a programmable pipeline without implying compatibility with every
+  modern HLSL feature.
 - WinMM audio API discovery: waveform input/output device counts, device
   capability queries when devices exist, and multimedia timer capabilities.
   A zero input/output device count is accepted as a legitimate headless result;

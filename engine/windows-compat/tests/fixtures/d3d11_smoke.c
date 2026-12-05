@@ -5,7 +5,7 @@
 #include <dxgi.h>
 #include <stdio.h>
 
-#define D3D11_SUCCESS "NEXAOS_D3D11_SHADER_SWAPCHAIN_READBACK_OK"
+#define D3D11_SUCCESS "NEXAOS_D3D11_SHADER_OFFSCREEN_READBACK_OK"
 #define D3D11_UNAVAILABLE "NEXAOS_D3D11_UNAVAILABLE"
 
 typedef HRESULT (WINAPI *PFN_D3DCOMPILE)(
@@ -14,20 +14,12 @@ typedef HRESULT (WINAPI *PFN_D3DCOMPILE)(
     LPCSTR entry_point, LPCSTR target, UINT flags1, UINT flags2,
     ID3DBlob **code, ID3DBlob **errors
 );
-
 typedef struct NEXAOS_VERTEX { FLOAT position[2]; } NEXAOS_VERTEX;
 
-static const IID NEXAOS_IID_ID3D11TEXTURE2D = {
-    0x6f15aaf2, 0xd208, 0x4e89,
-    {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}
-};
-
 static int fail_hresult(const char *operation, HRESULT result) {
-    fprintf(stderr, "%s failed (HRESULT 0x%08lx)\n",
-            operation, (unsigned long)result);
+    fprintf(stderr, "%s failed (HRESULT 0x%08lx)\n", operation, (unsigned long)result);
     return 1;
 }
-
 static void print_shader_errors(ID3DBlob *errors) {
     if (errors != NULL && ID3D10Blob_GetBufferSize(errors) > 0) {
         fwrite(ID3D10Blob_GetBufferPointer(errors), 1,
@@ -52,21 +44,17 @@ int main(void) {
         {{-0.8f, -0.8f}}, {{0.8f, -0.8f}}, {{0.0f, 0.8f}}
     };
     const D3D_FEATURE_LEVEL requested_levels[] = {
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0
+        D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0
     };
 
     HRESULT result = E_FAIL;
     int exit_code = 1, unavailable = 0;
-    BOOL class_registered = FALSE, texture_mapped = FALSE;
+    BOOL texture_mapped = FALSE;
     HMODULE compiler_module = NULL;
     PFN_D3DCOMPILE compile_shader = NULL;
-    HWND window = NULL;
-    IDXGISwapChain *swap_chain = NULL;
     ID3D11Device *device = NULL;
     ID3D11DeviceContext *context = NULL;
-    ID3D11Texture2D *back_buffer = NULL, *staging = NULL;
+    ID3D11Texture2D *target = NULL, *staging = NULL;
     ID3D11RenderTargetView *render_target = NULL;
     ID3D11VertexShader *vertex_shader = NULL;
     ID3D11PixelShader *pixel_shader = NULL;
@@ -75,83 +63,52 @@ int main(void) {
     ID3D11RasterizerState *rasterizer = NULL;
     ID3DBlob *vertex_bytecode = NULL, *pixel_bytecode = NULL, *shader_errors = NULL;
     D3D11_MAPPED_SUBRESOURCE mapped;
+    D3D_FEATURE_LEVEL obtained_level = 0;
     ZeroMemory(&mapped, sizeof(mapped));
 
-    WNDCLASSW window_class;
-    ZeroMemory(&window_class, sizeof(window_class));
-    window_class.lpfnWndProc = DefWindowProcW;
-    window_class.hInstance = GetModuleHandleW(NULL);
-    window_class.lpszClassName = L"NexaOSD3D11ShaderFixture";
-    if (RegisterClassW(&window_class) != 0) {
-        class_registered = TRUE;
-    } else if (GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        fprintf(stderr, "RegisterClassW failed (error %lu)\n",
-                (unsigned long)GetLastError());
-        goto cleanup;
-    }
-
-    window = CreateWindowExW(
-        0, window_class.lpszClassName, L"NexaOS D3D11 shader fixture",
-        WS_POPUP, 0, 0, 64, 64, NULL, NULL, window_class.hInstance, NULL
-    );
-    if (window == NULL) {
-        fprintf(stderr, "CreateWindowExW failed (error %lu)\n",
-                (unsigned long)GetLastError());
-        goto cleanup;
-    }
-    ShowWindow(window, SW_SHOW);
-    UpdateWindow(window);
-
-    DXGI_SWAP_CHAIN_DESC swap_description;
-    ZeroMemory(&swap_description, sizeof(swap_description));
-    swap_description.BufferDesc.Width = 64;
-    swap_description.BufferDesc.Height = 64;
-    swap_description.BufferDesc.RefreshRate.Numerator = 60;
-    swap_description.BufferDesc.RefreshRate.Denominator = 1;
-    swap_description.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    swap_description.BufferDesc.ScanlineOrdering = DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED;
-    swap_description.BufferDesc.Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
-    swap_description.SampleDesc.Count = 1;
-    swap_description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    swap_description.BufferCount = 1;
-    swap_description.OutputWindow = window;
-    swap_description.Windowed = TRUE;
-    swap_description.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-
-    D3D_FEATURE_LEVEL obtained_level = 0;
-    result = D3D11CreateDeviceAndSwapChain(
+    /* Off-screen rendering preserves real HLSL and GPU readback coverage while
+     * avoiding X11, display EDID, and swap-chain presentation dependencies. */
+    result = D3D11CreateDevice(
         NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0,
         requested_levels,
         (UINT)(sizeof(requested_levels) / sizeof(requested_levels[0])),
-        D3D11_SDK_VERSION, &swap_description, &swap_chain,
-        &device, &obtained_level, &context
+        D3D11_SDK_VERSION, &device, &obtained_level, &context
     );
-    if (FAILED(result) || swap_chain == NULL || device == NULL || context == NULL) {
+    if (FAILED(result) || device == NULL || context == NULL) {
         if (result == DXGI_ERROR_UNSUPPORTED) {
-            printf("%s (device or swap-chain creation is unsupported)\n",
-                   D3D11_UNAVAILABLE);
+            printf("%s (D3D11 device creation is unsupported)\n", D3D11_UNAVAILABLE);
             unavailable = 1;
             exit_code = 0;
         } else {
-            fail_hresult("D3D11CreateDeviceAndSwapChain", result);
+            fail_hresult("D3D11CreateDevice", result);
         }
         goto cleanup;
     }
+    fprintf(stderr, "D3D11_STAGE: device created\n");
 
-    result = IDXGISwapChain_GetBuffer(
-        swap_chain, 0, &NEXAOS_IID_ID3D11TEXTURE2D, (void **)&back_buffer
-    );
-    if (FAILED(result) || back_buffer == NULL) {
-        fail_hresult("IDXGISwapChain::GetBuffer", result);
+    D3D11_TEXTURE2D_DESC target_description;
+    ZeroMemory(&target_description, sizeof(target_description));
+    target_description.Width = 64;
+    target_description.Height = 64;
+    target_description.MipLevels = 1;
+    target_description.ArraySize = 1;
+    target_description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    target_description.SampleDesc.Count = 1;
+    target_description.Usage = D3D11_USAGE_DEFAULT;
+    target_description.BindFlags = D3D11_BIND_RENDER_TARGET;
+    result = ID3D11Device_CreateTexture2D(device, &target_description, NULL, &target);
+    if (FAILED(result) || target == NULL) {
+        fail_hresult("ID3D11Device::CreateTexture2D(target)", result);
         goto cleanup;
     }
     result = ID3D11Device_CreateRenderTargetView(
-        device, (ID3D11Resource *)back_buffer, NULL, &render_target
+        device, (ID3D11Resource *)target, NULL, &render_target
     );
     if (FAILED(result) || render_target == NULL) {
         fail_hresult("ID3D11Device::CreateRenderTargetView", result);
         goto cleanup;
     }
+    fprintf(stderr, "D3D11_STAGE: off-screen render target created\n");
 
     compiler_module = LoadLibraryW(L"d3dcompiler_47.dll");
     if (compiler_module == NULL) {
@@ -164,7 +121,6 @@ int main(void) {
         fprintf(stderr, "d3dcompiler_47.dll does not export D3DCompile\n");
         goto cleanup;
     }
-
     result = compile_shader(
         vertex_source, sizeof(vertex_source) - 1, "nexaos_d3d11_smoke.hlsl",
         NULL, NULL, "vs_main", "vs_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0,
@@ -179,7 +135,6 @@ int main(void) {
         ID3D10Blob_Release(shader_errors);
         shader_errors = NULL;
     }
-
     result = compile_shader(
         pixel_source, sizeof(pixel_source) - 1, "nexaos_d3d11_smoke.hlsl",
         NULL, NULL, "ps_main", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0,
@@ -194,6 +149,7 @@ int main(void) {
         ID3D10Blob_Release(shader_errors);
         shader_errors = NULL;
     }
+    fprintf(stderr, "D3D11_STAGE: HLSL shaders compiled\n");
 
     result = ID3D11Device_CreateVertexShader(
         device, ID3D10Blob_GetBufferPointer(vertex_bytecode),
@@ -254,6 +210,7 @@ int main(void) {
         fail_hresult("ID3D11Device::CreateRasterizerState", result);
         goto cleanup;
     }
+    fprintf(stderr, "D3D11_STAGE: shader pipeline resources created\n");
 
     const FLOAT clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     ID3D11DeviceContext_ClearRenderTargetView(context, render_target, clear_color);
@@ -267,7 +224,6 @@ int main(void) {
     ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
     ID3D11DeviceContext_RSSetState(context, rasterizer);
     ID3D11DeviceContext_IASetInputLayout(context, input_layout);
-
     const UINT vertex_stride = (UINT)sizeof(NEXAOS_VERTEX);
     const UINT vertex_offset = 0;
     ID3D11DeviceContext_IASetVertexBuffers(
@@ -279,10 +235,9 @@ int main(void) {
     ID3D11DeviceContext_VSSetShader(context, vertex_shader, NULL, 0);
     ID3D11DeviceContext_PSSetShader(context, pixel_shader, NULL, 0);
     ID3D11DeviceContext_Draw(context, 3, 0);
+    fprintf(stderr, "D3D11_STAGE: triangle draw submitted\n");
 
-    D3D11_TEXTURE2D_DESC staging_description;
-    ZeroMemory(&staging_description, sizeof(staging_description));
-    ID3D11Texture2D_GetDesc(back_buffer, &staging_description);
+    D3D11_TEXTURE2D_DESC staging_description = target_description;
     staging_description.Usage = D3D11_USAGE_STAGING;
     staging_description.BindFlags = 0;
     staging_description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -294,9 +249,8 @@ int main(void) {
         fail_hresult("ID3D11Device::CreateTexture2D(staging)", result);
         goto cleanup;
     }
-
     ID3D11DeviceContext_CopyResource(
-        context, (ID3D11Resource *)staging, (ID3D11Resource *)back_buffer
+        context, (ID3D11Resource *)staging, (ID3D11Resource *)target
     );
     ID3D11DeviceContext_Flush(context);
     result = ID3D11DeviceContext_Map(
@@ -320,6 +274,7 @@ int main(void) {
         && blue >= 189 && blue <= 193 && alpha >= 254;
     ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
     texture_mapped = FALSE;
+    fprintf(stderr, "D3D11_STAGE: GPU readback completed\n");
 
     if (!pixel_matches) {
         fprintf(stderr,
@@ -327,12 +282,6 @@ int main(void) {
                 "received (%u,%u,%u,%u)\n",
                 (unsigned int)red, (unsigned int)green,
                 (unsigned int)blue, (unsigned int)alpha);
-        goto cleanup;
-    }
-
-    result = IDXGISwapChain_Present(swap_chain, 0, 0);
-    if (FAILED(result)) {
-        fail_hresult("IDXGISwapChain::Present", result);
         goto cleanup;
     }
 
@@ -351,18 +300,13 @@ cleanup:
     if (vertex_shader != NULL) ID3D11VertexShader_Release(vertex_shader);
     if (staging != NULL) ID3D11Texture2D_Release(staging);
     if (render_target != NULL) ID3D11RenderTargetView_Release(render_target);
-    if (back_buffer != NULL) ID3D11Texture2D_Release(back_buffer);
+    if (target != NULL) ID3D11Texture2D_Release(target);
     if (context != NULL) ID3D11DeviceContext_Release(context);
     if (device != NULL) ID3D11Device_Release(device);
-    if (swap_chain != NULL) IDXGISwapChain_Release(swap_chain);
     if (compiler_module != NULL) FreeLibrary(compiler_module);
-    if (window != NULL) DestroyWindow(window);
-    if (class_registered) {
-        UnregisterClassW(window_class.lpszClassName, window_class.hInstance);
-    }
 
     if (exit_code == 0 && !unavailable) {
-        printf("%s (feature level 0x%04x; HLSL shaders, draw, readback, and Present)\n",
+        printf("%s (feature level 0x%04x; HLSL compile, triangle draw, off-screen readback)\n",
                D3D11_SUCCESS, (unsigned int)obtained_level);
         fflush(stdout);
     }
