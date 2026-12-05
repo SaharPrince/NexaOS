@@ -63,6 +63,7 @@ i686-w64-mingw32-gcc -static -O2 "$AUTOMATION_SOURCE" -lole32 -loleaut32 -luuid 
 mcs -optimize+ -platform:x64 -out:"$OUTPUT_DIR/dotnet-runtime-x64.exe" "$DOTNET_SOURCE"
 mcs -optimize+ -platform:x86 -out:"$OUTPUT_DIR/dotnet-runtime-x86.exe" "$DOTNET_SOURCE"
 
+FIXTURE_COUNT=0
 for fixture in \
     hello-x64.exe hello-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
@@ -81,6 +82,7 @@ for fixture in \
         exit 1
     fi
     chmod 0644 "$OUTPUT_DIR/$fixture"
+    FIXTURE_COUNT=$((FIXTURE_COUNT + 1))
 done
 
-printf 'Built 22 NexaOS-owned Windows test fixtures in %s\n' "$OUTPUT_DIR"
+printf 'Built %d NexaOS-owned Windows test fixtures in %s\n' "$FIXTURE_COUNT" "$OUTPUT_DIR"
