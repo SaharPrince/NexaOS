@@ -1,0 +1,659 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+export PATH="/usr/bin:/usr/sbin:/bin:/sbin"
+
+UNDER_XVFB=0
+if [[ "$#" -gt 0 && "$1" == "--xvfb-child" ]]; then
+    UNDER_XVFB=1
+    shift
+fi
+if [[ "$#" -ne 0 ]]; then
+    printf 'This runner accepts no user-selected executable, installer, or fixture path.\n' >&2
+    exit 2
+fi
+FIXTURE_DIR="/usr/share/nexaos/compat-tests"
+MSI_PRODUCT_CODE="{3C7D5EB3-23D5-4C4E-9E19-4A2F67A7D201}"
+MSI_MARKER_FILE="nexaos-msi-marker.txt"
+MSI_MARKER_CONTENT="NEXAOS_MSI_COMPATIBILITY_FIXTURE_V1"
+VKD3D_PROTON_DIR="/usr/share/wine/vkd3d-proton/vkd3d-proton-3.2"
+
+# A private virtual display prevents test windows from appearing on or
+# interacting with the user's desktop.
+if [[ "$UNDER_XVFB" -eq 0 ]]; then
+    if ! command -v xvfb-run >/dev/null 2>&1; then
+        printf 'The Compatibility Test Lab requires the xvfb and xauth packages.\n' >&2
+        exit 2
+    fi
+    exec xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" bash "$0" --xvfb-child
+fi
+
+for command in wine wineboot wineserver timeout stat; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        printf 'Missing Wine compatibility test dependency: %s\n' "$command" >&2
+        exit 2
+    fi
+done
+
+# DXVK is an optional backend for plain Wine. Test it only when the
+# packaged setup tool and a Vulkan 1.3+ device are available.
+DXVK_AVAILABLE=0
+DXVK_SKIP_REASON=""
+if ! command -v dxvk-setup >/dev/null 2>&1; then
+    DXVK_SKIP_REASON="the Debian DXVK setup tool is not installed"
+elif ! command -v vulkaninfo >/dev/null 2>&1; then
+    DXVK_SKIP_REASON="Vulkan capability tools are not installed"
+else
+    VULKAN_SUMMARY=""
+    if VULKAN_SUMMARY="$(timeout 20s vulkaninfo --summary 2>&1)"; then
+        if grep -Eq 'apiVersion[[:space:]]*=[[:space:]]*1\.(3|[4-9])\.' <<< "$VULKAN_SUMMARY"; then
+            DXVK_AVAILABLE=1
+        else
+            DXVK_SKIP_REASON="no Vulkan 1.3-or-newer device was reported"
+        fi
+    else
+        DXVK_SKIP_REASON="Vulkan device discovery failed"
+    fi
+fi
+
+if [[ "$DXVK_AVAILABLE" -eq 1 ]]; then
+    printf 'DXVK test path: enabled (Vulkan 1.3+ device detected)\n'
+else
+    printf 'DXVK test path: optional checks will skip (%s)\n' "$DXVK_SKIP_REASON"
+fi
+if [[ "$(printenv NEXAOS_REQUIRE_DXVK 2>/dev/null || true)" == "1" && "$DXVK_AVAILABLE" -ne 1 ]]; then
+    printf 'FAIL: CI requires DXVK, but prerequisites are unavailable: %s\n' "$DXVK_SKIP_REASON" >&2
+    exit 2
+fi
+
+if [[ ! -d "$FIXTURE_DIR" || -L "$FIXTURE_DIR" ]]; then
+    printf 'NexaOS-owned compatibility fixtures are not installed at: %s\n' "$FIXTURE_DIR" >&2
+    exit 2
+fi
+
+for fixture in \
+    hello-x64.exe hello-x86.exe \
+    win32-api-x64.exe win32-api-x86.exe \
+    win32-gui-x64.exe win32-gui-x86.exe \
+    win32-gdi-x64.exe win32-gdi-x86.exe \
+    win32-shell-x64.exe win32-shell-x86.exe \
+    winsock-loopback-x64.exe winsock-loopback-x86.exe \
+    d3d9-x64.exe d3d9-x86.exe \
+    d3d10-x64.exe d3d10-x86.exe \
+    d3d11-x64.exe d3d11-x86.exe \
+    d3d12-vkd3d-x64.exe d3d12-vkd3d-x86.exe \
+    winmm-audio-x64.exe winmm-audio-x86.exe \
+    com-automation-x64.exe com-automation-x86.exe \
+    dotnet-runtime-x64.exe dotnet-runtime-x86.exe; do
+    path="$FIXTURE_DIR/$fixture"
+    if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
+        printf 'A required NexaOS-owned test fixture is missing or invalid: %s\n' "$fixture" >&2
+        exit 2
+    fi
+done
+
+for installer in nexaos-msi-smoke-x64.msi nexaos-msi-smoke-x86.msi; do
+    path="$FIXTURE_DIR/$installer"
+    if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
+        printf 'A required NexaOS-owned MSI fixture is missing or invalid: %s\n' "$installer" >&2
+        exit 2
+    fi
+done
+
+# Only inspect a root-owned, system-installed Wine Mono payload.
+# User-selected MSI files are never accepted or executed.
+DOTNET_MONO_MSI=""
+for candidate in /usr/share/wine/mono/wine-mono-*.msi /usr/share/wine-development/mono/wine-mono-*.msi; do
+    if [[ -f "$candidate" && ! -L "$candidate" && "$(stat -c '%u' "$candidate")" == "0" ]]; then
+        DOTNET_MONO_MSI="$candidate"
+    fi
+done
+
+# Keep Wine prefixes in /tmp like the already-validated CI runner.
+# These prefixes are disposable and must not pollute persistent user cache.
+TEMP_DIR="$(mktemp -d "/tmp/nexaos-compat-lab.XXXXXX")"
+chmod 0700 "$TEMP_DIR"
+PREFIX64="$TEMP_DIR/prefix-win64"
+PREFIX32="$TEMP_DIR/prefix-win32"
+TOTAL=0
+PASSED=0
+SKIPPED=0
+FAILED=0
+OPTIONAL_PASSED=0
+OPTIONAL_SKIPPED=0
+OPTIONAL_FAILED=0
+
+cleanup() {
+    for prefix in "$PREFIX64" "$PREFIX32"; do
+        if command -v wineserver >/dev/null 2>&1; then
+            WINEPREFIX="$prefix" wineserver -k >/dev/null 2>&1 || true
+        fi
+    done
+    rm -rf -- "$TEMP_DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run_program() {
+    local label="$1"
+    local executable="$2"
+    local marker="$3"
+    local prefix="$4"
+    local architecture="$5"
+    local output
+    TOTAL=$((TOTAL + 1))
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$executable" 2>&1)"; then
+        printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" != *"$marker"* ]]; then
+        printf 'FAIL: %s did not emit its success marker\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s\n' "$label"
+    return 0
+}
+
+run_msi_installer_suite() {
+    local label="$1"
+    local installer="$2"
+    local prefix="$3"
+    local architecture="$4"
+    local output=""
+    local marker_path=""
+    local failure_reason=""
+    local -a marker_paths=()
+
+    TOTAL=$((TOTAL + 1))
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s wine msiexec /i "$installer" /qn /norestart 2>&1)"; then
+        printf 'FAIL: %s MSI installation failed\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    while IFS= read -r -d '' marker_path; do
+        marker_paths+=("$marker_path")
+    done < <(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print0)
+    if [[ "${#marker_paths[@]}" -ne 1 ]]; then
+        failure_reason="installation produced ${#marker_paths[@]} marker files; expected exactly one"
+    elif ! grep -Fqx -- "$MSI_MARKER_CONTENT" "${marker_paths[0]}"; then
+        failure_reason="installed marker contents did not match"
+    fi
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s wine msiexec /x "$MSI_PRODUCT_CODE" /qn /norestart 2>&1)"; then
+        failure_reason="${failure_reason:+$failure_reason; }MSI uninstall failed: $output"
+    fi
+
+    marker_paths=()
+    while IFS= read -r -d '' marker_path; do
+        marker_paths+=("$marker_path")
+    done < <(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print0)
+    if [[ "${#marker_paths[@]}" -ne 0 ]]; then
+        failure_reason="${failure_reason:+$failure_reason; }uninstall left marker files behind"
+    fi
+
+    if [[ -n "$failure_reason" ]]; then
+        printf 'FAIL: %s MSI install/uninstall lifecycle: %s\n' "$label" "$failure_reason" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s MSI install/uninstall lifecycle\n' "$label"
+    return 0
+}
+
+run_optional_program() {
+    local label="$1"
+    local executable="$2"
+    local success_marker="$3"
+    local unavailable_marker="$4"
+    local prefix="$5"
+    local architecture="$6"
+    local output
+    TOTAL=$((TOTAL + 1))
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wine "$executable" 2>&1)"; then
+        printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" == *"$success_marker"* ]]; then
+        PASSED=$((PASSED + 1))
+        OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
+        printf 'PASS: %s\n' "$label"
+        return 0
+    fi
+    if [[ "$output" == *"$unavailable_marker"* ]]; then
+        SKIPPED=$((SKIPPED + 1))
+        OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+        printf 'SKIP: %s — %s\n' "$label" "$output"
+        return 0
+    fi
+    printf 'FAIL: %s did not report success or an explicit unsupported result\n%s\n' "$label" "$output" >&2
+    FAILED=$((FAILED + 1))
+    OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+    return 1
+}
+
+record_optional_skip() {
+    local label="$1"
+    local reason="$2"
+    TOTAL=$((TOTAL + 1))
+    SKIPPED=$((SKIPPED + 1))
+    OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+    printf 'SKIP: %s — %s\n' "$label" "$reason"
+}
+
+run_dxvk_program() {
+    local label="$1"
+    local executable="$2"
+    local marker="$3"
+    local prefix="$4"
+    local architecture="$5"
+    local api="$6"
+    local log_directory="$7"
+    local output
+    local log_file
+    local log_api="$api"
+    local run_status=0
+    local wine_debug="-all"
+
+    # DXVK implements D3D10 through its D3D11 backend, so D3D10CoreCreateDevice
+    # writes the executable-specific _d3d11.log (plus _dxgi.log), not _d3d10.log.
+    # Keep the API distinction in the test label while checking the backend's
+    # documented logger output instead of accepting an unrelated log.
+    if [[ "$api" == "d3d10" ]]; then
+        log_api="d3d11"
+    fi
+
+    TOTAL=$((TOTAL + 1))
+    mkdir -p -- "$log_directory"
+    log_file="$log_directory/$(basename "$executable" .exe)_${log_api}.log"
+
+    if [[ "$api" == "d3d10" ]]; then
+        wine_debug="+seh,+loaddll"
+        printf 'DXVK D3D10 core DLLs (%s):\n' "$architecture"
+        for required_dll in d3d10core.dll d3d11.dll dxgi.dll; do
+            if [[ -e "$prefix/drive_c/windows/system32/$required_dll" ]]; then
+                printf '  present: system32/%s -> %s\n' "$required_dll" \
+                    "$(readlink -f "$prefix/drive_c/windows/system32/$required_dll")"
+            else
+                printf '  missing: system32/%s\n' "$required_dll"
+            fi
+            if [[ "$architecture" == "win64" ]]; then
+                if [[ -e "$prefix/drive_c/windows/syswow64/$required_dll" ]]; then
+                    printf '  present: syswow64/%s -> %s\n' "$required_dll" \
+                        "$(readlink -f "$prefix/drive_c/windows/syswow64/$required_dll")"
+                else
+                    printf '  missing: syswow64/%s\n' "$required_dll"
+                fi
+            fi
+        done
+    fi
+
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
+        DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
+        timeout 60s wine "$executable" 2>&1)"; then
+        run_status=0
+    else
+        run_status=$?
+    fi
+    if [[ "$run_status" -ne 0 ]]; then
+        printf 'FAIL: %s (Wine exit status %s)\n%s\n' "$label" "$run_status" "$output" >&2
+        if [[ -s "$log_file" ]]; then
+            printf 'DXVK log (%s):\n' "$log_file" >&2
+            sed -n '1,180p' "$log_file" >&2
+        else
+            printf 'DXVK log was not created: %s\n' "$log_file" >&2
+        fi
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" != *"$marker"* ]]; then
+        printf 'FAIL: %s did not emit its rendering success marker\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    if [[ ! -s "$log_file" ]] || ! grep -Fq 'DXVK:' "$log_file"; then
+        printf 'FAIL: %s rendered without verifiable DXVK log evidence\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+
+    PASSED=$((PASSED + 1))
+    OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
+    printf 'PASS: %s (DXVK log verified: %s)\n' "$label" "$(basename "$log_file")"
+    return 0
+}
+
+run_vkd3d_program() {
+    local label="$1" executable="$2" prefix="$3" architecture="$4" log_directory="$5"
+    local log_file output run_status=0
+    TOTAL=$((TOTAL + 1))
+    mkdir -p -- "$log_directory"
+    log_file="$log_directory/$(basename "$executable" .exe).log"
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        VKD3D_DEBUG=info VKD3D_LOG_FILE="$log_file" VKD3D_SHADER_CACHE_PATH=0 timeout 90s wine "$executable" 2>&1)"; then
+        run_status=0
+    else
+        run_status=$?
+    fi
+    if [[ "$output" == *"NEXAOS_D3D12_UNAVAILABLE"* ]]; then
+        SKIPPED=$((SKIPPED + 1)); OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+        printf 'SKIP: %s — %s\n' "$label" "$output"; return 0
+    fi
+    if [[ "$run_status" -eq 0 && "$output" == *"NEXAOS_D3D12_VKD3D_OFFSCREEN_READBACK_OK"* ]]; then
+        if [[ -s "$log_file" ]] && grep -Fq 'vkd3d-proton - applicationVersion: 3.2.0.' "$log_file"; then
+            PASSED=$((PASSED + 1)); OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
+            printf 'PASS: %s (VKD3D-Proton 3.2 backend log verified)\n' "$label"; return 0
+        fi
+        printf 'FAIL: %s did not prove VKD3D-Proton 3.2 was loaded\n' "$label" >&2
+    elif [[ -s "$log_file" ]] && grep -Eiq \
+        'Required .* extension .* is not supported|Physical device .* does not support required Vulkan version|samplerMirrorClampToEdge is not supported|Robustness2 features not supported|Null descriptor in VK_EXT_robustness2 is not supported|shaderDrawParameters is not supported|Push descriptors are not supported|maintenance5 and/or maintenance6 not supported|Lacking support for VK_EXT_vertex_attribute_divisor|Lacking support for transform feedback|Lacking support for single texel alignment|No physical device available' "$log_file"; then
+        SKIPPED=$((SKIPPED + 1)); OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+        printf 'SKIP: %s — VKD3D-Proton reported missing hard Vulkan features\n' "$label"
+        grep -Ei 'Required .* extension .* is not supported|Physical device .* does not support required Vulkan version|samplerMirrorClampToEdge is not supported|Robustness2 features not supported|Null descriptor in VK_EXT_robustness2 is not supported|shaderDrawParameters is not supported|Push descriptors are not supported|maintenance5 and/or maintenance6 not supported|Lacking support for VK_EXT_vertex_attribute_divisor|Lacking support for transform feedback|Lacking support for single texel alignment|No physical device available' "$log_file" | head -20
+        return 0
+    else
+        printf 'FAIL: %s (Wine exit status %s)\n%s\n' "$label" "$run_status" "$output" >&2
+        if [[ -s "$log_file" ]]; then
+            printf 'VKD3D-Proton log (%s):\n' "$log_file" >&2
+            sed -n '1,160p' "$log_file" >&2
+        else
+            printf 'VKD3D-Proton did not create its log; retrying once with Wine loader/exception tracing.\n' >&2
+            local trace_output trace_status=0
+            trace_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+loaddll,+seh \
+                VKD3D_DEBUG=info VKD3D_LOG_FILE="$log_file.trace" VKD3D_SHADER_CACHE_PATH=0 \
+                timeout 45s wine "$executable" 2>&1)" || trace_status=$?
+            printf 'Diagnostic retry exit status: %s\n' "$trace_status" >&2
+            printf '%s\n' "$trace_output" | grep -Ei \
+                'd3d12|d3d12core|vkd3d|dxgi|err:module|err:seh|failed to load|not found|import_dll|status_c000' \
+                | tail -100 >&2 || true
+            if [[ -s "$log_file.trace" ]]; then
+                printf 'VKD3D-Proton diagnostic log (%s):\n' "$log_file.trace" >&2
+                sed -n '1,160p' "$log_file.trace" >&2
+            fi
+        fi
+    fi
+    FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+    return 1
+}
+
+run_vkd3d_suite() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local log_directory="$TEMP_DIR/vkd3d-proton-logs-$suffix"
+    local system32="$prefix/drive_c/windows/system32"
+    local syswow64="$prefix/drive_c/windows/syswow64"
+    local dll source_file target_file override_output required_file
+
+    if [[ "$DXVK_AVAILABLE" -ne 1 ]]; then
+        record_optional_skip "$label Direct3D 12 via VKD3D-Proton 3.2" "DXVK is unavailable; VKD3D-Proton shares DXGI"
+        return 0
+    fi
+    if [[ ! -d "$VKD3D_PROTON_DIR" || -L "$VKD3D_PROTON_DIR" ]]; then
+        if [[ "$(printenv NEXAOS_REQUIRE_VKD3D 2>/dev/null || true)" == "1" ]]; then
+            printf 'FAIL: required VKD3D-Proton 3.2 runtime is missing\n' >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        else
+            record_optional_skip "$label Direct3D 12 via VKD3D-Proton 3.2" "runtime is not installed"
+        fi
+        return 0
+    fi
+    for required_file in "$VKD3D_PROTON_DIR/x64/d3d12.dll" "$VKD3D_PROTON_DIR/x64/d3d12core.dll" \
+        "$VKD3D_PROTON_DIR/x86/d3d12.dll" "$VKD3D_PROTON_DIR/x86/d3d12core.dll"; do
+        if [[ ! -f "$required_file" || -L "$required_file" || ! -s "$required_file" \
+            || "$(stat -c '%u' "$required_file")" != "0" ]]; then
+            printf 'FAIL: required root-owned VKD3D-Proton file missing or invalid: %s\n' "$required_file" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+    done
+    if [[ ! -d "$system32" || -L "$system32" ]]; then
+        printf 'FAIL: Wine system32 directory is unavailable in %s prefix: %s\n' "$label" "$system32" >&2
+        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 0
+    fi
+
+    # Avoid upstream setup helper path discovery: under this Debian Wine 10
+    # prefix it resolved the 64-bit system path as syswow64 and overwrote x64
+    # DLLs with x86 copies. Copy each trusted architecture to its exact path.
+    if [[ "$architecture" == "win64" ]]; then
+        if [[ ! -d "$syswow64" || -L "$syswow64" ]]; then
+            printf 'FAIL: Wine syswow64 directory is unavailable in %s prefix: %s\n' "$label" "$syswow64" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+        for dll in d3d12.dll d3d12core.dll; do
+            source_file="$VKD3D_PROTON_DIR/x64/$dll"
+            target_file="$system32/$dll"
+            if ! x86_64-w64-mingw32-objdump -f "$source_file" | grep -Fq 'i386:x86-64'; then
+                printf 'FAIL: VKD3D-Proton x64 source has the wrong PE architecture: %s\n' "$source_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+            [[ ! -L "$target_file" ]] || rm -f -- "$target_file"
+            if ! install -m 0644 -- "$source_file" "$target_file"; then
+                printf 'FAIL: could not install x64 VKD3D-Proton DLL: %s\n' "$target_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+
+            source_file="$VKD3D_PROTON_DIR/x86/$dll"
+            target_file="$syswow64/$dll"
+            if ! i686-w64-mingw32-objdump -f "$source_file" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: VKD3D-Proton x86 source has the wrong PE architecture: %s\n' "$source_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+            [[ ! -L "$target_file" ]] || rm -f -- "$target_file"
+            if ! install -m 0644 -- "$source_file" "$target_file"; then
+                printf 'FAIL: could not install x86 VKD3D-Proton DLL: %s\n' "$target_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+    else
+        for dll in d3d12.dll d3d12core.dll; do
+            source_file="$VKD3D_PROTON_DIR/x86/$dll"
+            target_file="$system32/$dll"
+            if ! i686-w64-mingw32-objdump -f "$source_file" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: VKD3D-Proton x86 source has the wrong PE architecture: %s\n' "$source_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+            [[ ! -L "$target_file" ]] || rm -f -- "$target_file"
+            if ! install -m 0644 -- "$source_file" "$target_file"; then
+                printf 'FAIL: could not install x86 VKD3D-Proton DLL: %s\n' "$target_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+    fi
+
+    for dll in d3d12 d3d12core; do
+        if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            timeout 20s wine reg add 'HKCU\Software\Wine\DllOverrides' /v "$dll" /d native /f 2>&1)"; then
+            printf 'FAIL: could not set native %s override in %s prefix:\n%s\n' "$dll" "$label" "$override_output" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+        if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            timeout 20s wine reg query 'HKCU\Software\Wine\DllOverrides' /v "$dll" 2>&1)" \
+            || ! grep -Eiq "$dll[[:space:]]+REG_SZ[[:space:]]+native" <<< "$override_output"; then
+            printf 'FAIL: native %s override verification failed in %s prefix:\n%s\n' "$dll" "$label" "$override_output" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+    done
+
+    if [[ "$architecture" == "win64" ]]; then
+        for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
+            if ! x86_64-w64-mingw32-objdump -f "$dll" | grep -Fq 'i386:x86-64'; then
+                printf 'FAIL: system32 VKD3D-Proton DLL is not x86-64: %s\n' "$dll" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+        for dll in "$syswow64/d3d12.dll" "$syswow64/d3d12core.dll"; do
+            if ! i686-w64-mingw32-objdump -f "$dll" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: syswow64 VKD3D-Proton DLL is not x86: %s\n' "$dll" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+    else
+        for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
+            if ! i686-w64-mingw32-objdump -f "$dll" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: win32 system32 VKD3D-Proton DLL is not x86: %s\n' "$dll" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+    fi
+    printf 'Installed architecture-matched VKD3D-Proton 3.2 DLLs and verified native overrides in disposable %s prefix.\n' "$label"
+    run_vkd3d_program "$label Direct3D 12 via VKD3D-Proton 3.2" \
+        "$FIXTURE_DIR/d3d12-vkd3d-$suffix.exe" "$prefix" "$architecture" "$log_directory" || true
+}
+
+run_dxvk_suite() {
+    local label="$1"
+    local prefix="$2"
+    local architecture="$3"
+    local suffix="$4"
+    local log_directory="$TEMP_DIR/dxvk-logs-$suffix"
+    local setup_output
+
+    if [[ "$DXVK_AVAILABLE" -ne 1 ]]; then
+        record_optional_skip "$label Direct3D 9 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
+        record_optional_skip "$label Direct3D 10 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
+        record_optional_skip "$label Direct3D 11 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
+        run_vkd3d_suite "$label" "$prefix" "$architecture" "$suffix"
+        return 0
+    fi
+
+    if ! setup_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s dxvk-setup install 2>&1)"; then
+        printf 'FAIL: %s DXVK prefix setup\n%s\n' "$label" "$setup_output" >&2
+        TOTAL=$((TOTAL + 3))
+        FAILED=$((FAILED + 3))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 3))
+        record_optional_skip "$label Direct3D 12 via VKD3D-Proton 3.2" "DXVK setup failed; no shared DXGI"
+        return 0
+    fi
+
+    run_dxvk_program "$label Direct3D 9 via DXVK/Vulkan" \
+        "$FIXTURE_DIR/d3d9-$suffix.exe" "NEXAOS_D3D9_RENDER_READBACK_OK" \
+        "$prefix" "$architecture" "d3d9" "$log_directory" || true
+    run_dxvk_program "$label Direct3D 10 via DXVK/Vulkan" \
+        "$FIXTURE_DIR/d3d10-$suffix.exe" "NEXAOS_D3D10_RENDER_READBACK_OK" \
+        "$prefix" "$architecture" "d3d10" "$log_directory" || true
+    run_dxvk_program "$label Direct3D 11 via DXVK/Vulkan" \
+        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_SHADER_OFFSCREEN_READBACK_OK" \
+        "$prefix" "$architecture" "d3d11" "$log_directory" || true
+    run_vkd3d_suite "$label" "$prefix" "$architecture" "$suffix"
+}
+
+install_wine_mono() {
+    local label="$1"
+    local prefix="$2"
+    local architecture="$3"
+    local output
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 300s wine msiexec /i "$DOTNET_MONO_MSI" /qn /norestart 2>&1)"; then
+        printf 'FAIL: %s Wine Mono installation\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    printf 'Installed the packaged Wine Mono runtime in the temporary %s prefix.\n' "$label"
+    return 0
+}
+
+run_architecture() {
+    local label="$1"
+    local architecture="$2"
+    local suffix="$3"
+    local prefix="$4"
+    local output
+
+    mkdir -p -- "$prefix"
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wineboot --init 2>&1)"; then
+        printf 'FAIL: %s Wine prefix initialization\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 17))
+        TOTAL=$((TOTAL + 17))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 7))
+        return 0
+    fi
+
+    run_msi_installer_suite "$label" "$FIXTURE_DIR/nexaos-msi-smoke-$suffix.msi" \
+        "$prefix" "$architecture" || true
+    run_program "$label basic process startup" "$FIXTURE_DIR/hello-$suffix.exe" \
+        "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
+    run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
+        "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
+    run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
+        "$FIXTURE_DIR/winsock-loopback-$suffix.exe" "NEXAOS_WINSOCK_LOOPBACK_OK" \
+        "$prefix" "$architecture" || true
+    run_program "$label Win32 GUI controls/events/list-view" "$FIXTURE_DIR/win32-gui-$suffix.exe" \
+        "NEXAOS_WIN32_GUI_CONTROLS_OK" "$prefix" "$architecture" || true
+    run_program "$label GDI drawing/fonts/text/pixels" "$FIXTURE_DIR/win32-gdi-$suffix.exe" \
+        "NEXAOS_WIN32_GDI_OK" "$prefix" "$architecture" || true
+    run_program "$label Shell known folders/COM shortcut round-trip" "$FIXTURE_DIR/win32-shell-$suffix.exe" \
+        "NEXAOS_WIN32_SHELL_COM_OK" "$prefix" "$architecture" || true
+    run_program "$label WinMM audio-device discovery/multimedia timers" \
+        "$FIXTURE_DIR/winmm-audio-$suffix.exe" "NEXAOS_WINMM_AUDIO_ENUM_OK" \
+        "$prefix" "$architecture" || true
+    run_program "$label COM/OLE Automation, SAFEARRAY, and IStream round-trip" \
+        "$FIXTURE_DIR/com-automation-$suffix.exe" "NEXAOS_COM_OLE_AUTOMATION_OK" \
+        "$prefix" "$architecture" || true
+    run_program "$label Direct3D 9 device/render/readback" "$FIXTURE_DIR/d3d9-$suffix.exe" \
+        "NEXAOS_D3D9_RENDER_READBACK_OK" "$prefix" "$architecture" || true
+    run_optional_program "$label Direct3D 10 device/render/readback" \
+        "$FIXTURE_DIR/d3d10-$suffix.exe" "NEXAOS_D3D10_RENDER_READBACK_OK" \
+        "NEXAOS_D3D10_UNAVAILABLE" "$prefix" "$architecture" || true
+    run_optional_program "$label Direct3D 11 device/render/readback" \
+        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_SHADER_OFFSCREEN_READBACK_OK" \
+        "NEXAOS_D3D11_UNAVAILABLE" "$prefix" "$architecture" || true
+
+    if [[ -z "$DOTNET_MONO_MSI" ]]; then
+        record_optional_skip "$label .NET Framework managed application" \
+            "Wine Mono MSI is not installed; Debian's Wine package does not bundle that runtime"
+    elif install_wine_mono "$label" "$prefix" "$architecture"; then
+        run_optional_program "$label .NET Framework managed application" \
+            "$FIXTURE_DIR/dotnet-runtime-$suffix.exe" "NEXAOS_DOTNET_FRAMEWORK_OK" \
+            "NEXAOS_DOTNET_FRAMEWORK_UNAVAILABLE" "$prefix" "$architecture" || true
+    else
+        TOTAL=$((TOTAL + 1))
+    fi
+
+    # Run DXVK only after baseline WineD3D and .NET checks, in this disposable
+    # prefix. This keeps the baseline result independent of the Vulkan layer.
+    run_dxvk_suite "$label" "$prefix" "$architecture" "$suffix"
+}
+
+export WINEDEBUG=-all
+
+printf 'NexaOS Compatibility Test Lab\n'
+printf 'Scope: 26 project-owned PE programs and 2 MSI packages; 34 runtime checks; no user-selected EXE/MSI files\n'
+printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
+printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
+printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
+printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
+run_architecture "64-bit" "win64" "x64" "$PREFIX64"
+run_architecture "32-bit" "win32" "x86" "$PREFIX32"
+
+printf 'RESULT: %d total; %d passed; %d skipped; %d failed\n' "$TOTAL" "$PASSED" "$SKIPPED" "$FAILED"
+printf 'OPTIONAL: %d passed; %d skipped; %d failed\n' "$OPTIONAL_PASSED" "$OPTIONAL_SKIPPED" "$OPTIONAL_FAILED"
+if [[ "$FAILED" -ne 0 || $((PASSED + SKIPPED)) -ne "$TOTAL" ]]; then
+    exit 1
+fi

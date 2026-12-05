@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ $# -ne 1 || -z "$1" ]]; then
+    printf 'Usage: %s OUTPUT_DIRECTORY\n' "$0" >&2
+    exit 2
+fi
+
+ROOT_DIR="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd)"
+OUTPUT_DIR="$1"
+
+for command in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc x86_64-w64-mingw32-g++ i686-w64-mingw32-g++ mcs wixl; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        printf 'Missing Windows fixture build dependency: %s\n' "$command" >&2
+        exit 2
+    fi
+done
+
+HELLO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/hello.c"
+API_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_api_smoke.c"
+GUI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gui_smoke.c"
+GDI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gdi_smoke.c"
+SHELL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_shell_smoke.c"
+WINSOCK_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winsock_loopback_smoke.c"
+D3D9_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d9_smoke.c"
+D3D10_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d10_smoke.c"
+D3D11_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d11_smoke.c"
+D3D12_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d12_vkd3d_smoke.cpp"
+AUDIO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winmm_audio_smoke.c"
+AUTOMATION_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_automation_smoke.c"
+DOTNET_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs"
+MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
+MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
+
+for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
+    if [[ ! -s "$source" ]]; then
+        printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
+        exit 2
+    fi
+done
+
+mkdir -p -- "$OUTPUT_DIR"
+x86_64-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$OUTPUT_DIR/hello-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$OUTPUT_DIR/hello-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$OUTPUT_DIR/win32-api-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$OUTPUT_DIR/win32-api-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$OUTPUT_DIR/win32-gui-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$OUTPUT_DIR/win32-gui-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$OUTPUT_DIR/win32-gdi-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$OUTPUT_DIR/win32-gdi-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$OUTPUT_DIR/win32-shell-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$OUTPUT_DIR/win32-shell-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$WINSOCK_SOURCE" -lws2_32 -o "$OUTPUT_DIR/winsock-loopback-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$WINSOCK_SOURCE" -lws2_32 -o "$OUTPUT_DIR/winsock-loopback-x86.exe"
+
+x86_64-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$D3D10_SOURCE" -o "$OUTPUT_DIR/d3d10-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$D3D10_SOURCE" -o "$OUTPUT_DIR/d3d10-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$D3D11_SOURCE" -ld3d11 -o "$OUTPUT_DIR/d3d11-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$D3D11_SOURCE" -ld3d11 -o "$OUTPUT_DIR/d3d11-x86.exe"
+x86_64-w64-mingw32-g++ -static -O2 "$D3D12_SOURCE" -ld3d12 -ldxgi -o "$OUTPUT_DIR/d3d12-vkd3d-x64.exe"
+i686-w64-mingw32-g++ -static -O2 "$D3D12_SOURCE" -ld3d12 -ldxgi -o "$OUTPUT_DIR/d3d12-vkd3d-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$AUDIO_SOURCE" -lwinmm -o "$OUTPUT_DIR/winmm-audio-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$AUDIO_SOURCE" -lwinmm -o "$OUTPUT_DIR/winmm-audio-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$AUTOMATION_SOURCE" -lole32 -loleaut32 -luuid -o "$OUTPUT_DIR/com-automation-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$AUTOMATION_SOURCE" -lole32 -loleaut32 -luuid -o "$OUTPUT_DIR/com-automation-x86.exe"
+mcs -optimize+ -platform:x64 -out:"$OUTPUT_DIR/dotnet-runtime-x64.exe" "$DOTNET_SOURCE"
+mcs -optimize+ -platform:x86 -out:"$OUTPUT_DIR/dotnet-runtime-x86.exe" "$DOTNET_SOURCE"
+
+# Fixed owned MSI packages contain one text marker file, no custom actions,
+# and no executable payloads. Select the correct Program Files folder for
+# each package architecture.
+wixl -a x64 -D "ProgramFilesFolder=ProgramFiles64Folder" -D "Win64=yes" \
+    -D "SourceDir=$ROOT_DIR/engine/windows-compat/tests/fixtures" \
+    -o "$OUTPUT_DIR/nexaos-msi-smoke-x64.msi" "$MSI_SOURCE"
+wixl -a x86 -D "ProgramFilesFolder=ProgramFilesFolder" -D "Win64=no" \
+    -D "SourceDir=$ROOT_DIR/engine/windows-compat/tests/fixtures" \
+    -o "$OUTPUT_DIR/nexaos-msi-smoke-x86.msi" "$MSI_SOURCE"
+
+FIXTURE_COUNT=0
+for fixture in \
+    hello-x64.exe hello-x86.exe \
+    win32-api-x64.exe win32-api-x86.exe \
+    win32-gui-x64.exe win32-gui-x86.exe \
+    win32-gdi-x64.exe win32-gdi-x86.exe \
+    win32-shell-x64.exe win32-shell-x86.exe \
+    winsock-loopback-x64.exe winsock-loopback-x86.exe \
+    d3d9-x64.exe d3d9-x86.exe \
+    d3d10-x64.exe d3d10-x86.exe \
+    d3d11-x64.exe d3d11-x86.exe \
+    d3d12-vkd3d-x64.exe d3d12-vkd3d-x86.exe \
+    winmm-audio-x64.exe winmm-audio-x86.exe \
+    com-automation-x64.exe com-automation-x86.exe \
+    dotnet-runtime-x64.exe dotnet-runtime-x86.exe; do
+    if [[ ! -s "$OUTPUT_DIR/$fixture" ]]; then
+        printf 'Fixture compilation produced no executable: %s\n' "$fixture" >&2
+        exit 1
+    fi
+    chmod 0644 "$OUTPUT_DIR/$fixture"
+    FIXTURE_COUNT=$((FIXTURE_COUNT + 1))
+done
+
+for installer in nexaos-msi-smoke-x64.msi nexaos-msi-smoke-x86.msi; do
+    if [[ ! -s "$OUTPUT_DIR/$installer" ]]; then
+        printf 'MSI fixture build produced no package: %s\n' "$installer" >&2
+        exit 1
+    fi
+    chmod 0644 "$OUTPUT_DIR/$installer"
+done
+
+printf 'Built %d NexaOS-owned PE fixtures and 2 MSI installer fixtures in %s\n' "$FIXTURE_COUNT" "$OUTPUT_DIR"

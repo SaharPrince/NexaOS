@@ -13,23 +13,14 @@ on:
       - "scripts/qemu_send_boot_key.py"
       - "scripts/tests/**"
       - "engine/desktop-shell/**"
+      - "engine/windows-compat/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build-live-image.sh"
-      - "scripts/smoke-boot-live-image.sh"
-      - ".github/workflows/desktop-image.yml"
-  pull_request:
-    paths:
-      - "desktop/live-build/**"
-      - "desktop/nexaos-welcome/**"
-      - "desktop/session-smoke/**"
-      - "scripts/check_live_session.py"
-      - "scripts/qemu_send_boot_key.py"
-      - "scripts/tests/**"
-      - "engine/desktop-shell/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "scripts/build-live-image.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/test-wine-compatibility.sh"
+      - "scripts/fetch-wine-mono-runtime.sh"
       - "scripts/smoke-boot-live-image.sh"
       - ".github/workflows/desktop-image.yml"
   workflow_dispatch:
@@ -61,10 +52,22 @@ jobs:
           bash -n scripts/smoke-boot-live-image.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
-          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
+          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/nexaos-welcome/nexaos_compatibility_lab.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
+          bash -n scripts/build-wine-compatibility-fixtures.sh
+          bash -n scripts/run-wine-compatibility-fixtures.sh
+          bash -n scripts/test-wine-compatibility.sh
+          bash -n scripts/fetch-wine-mono-runtime.sh
           python3 scripts/validate-desktop-config.py
           test -s desktop/nexaos-welcome/nexaos_file_browser.py
           test -s desktop/nexaos-welcome/nexaos_task_manager.py
+          test -s desktop/nexaos-welcome/nexaos_compatibility.py
+          test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
+          test -s engine/windows-compat/tests/fixtures/d3d9_smoke.c
+          test -s engine/windows-compat/tests/fixtures/d3d11_smoke.c
+          test -s engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs
+          test -s scripts/build-wine-compatibility-fixtures.sh
+          test -s scripts/run-wine-compatibility-fixtures.sh
+          test -s scripts/fetch-wine-mono-runtime.sh
           test -s desktop/session-smoke/nexaos-session-smoke.py
           test -s desktop/session-smoke/nexaos-session-smoke.desktop
           test -s desktop/session-smoke/nexaos-session-smoke-launcher.sh
@@ -83,7 +86,9 @@ jobs:
           grep -Fxq 'gvfs-fuse' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'papirus-icon-theme' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'qt6-svg-plugins' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
-          awk 'NF && $1 !~ /^#/ { if (NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'steam-installer' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          awk 'NF && $1 !~ /^#/ { if ($1 == "!" || NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
 
       - name: Install Debian live-build and host tools
         run: |
@@ -97,6 +102,10 @@ jobs:
             qemu-system-gui \
             xvfb \
             x11-apps \
+            mingw-w64 \
+            mono-mcs \
+            wixl \
+            curl \
             imagemagick \
             python3-pyqt6
           echo "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main" | sudo tee /etc/apt/sources.list.d/debian-trixie-live-build.list

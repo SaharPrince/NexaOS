@@ -7,6 +7,8 @@ preview image**, not an installer and not a release-ready operating system.
 
 - Debian 13 (Trixie), amd64.
 - Debian's maintained `task-lxqt-desktop` on its packaged X11 session.
+- Pinned VKD3D-Proton 3.2 runtime in Win32/Win64 forms, used only inside
+  the Compatibility Test Lab's disposable Wine prefixes.
 - APT recommendations disabled to avoid pulling in optional recommended
   applications such as office suites.
 - NetworkManager UI and a small initial set of common firmware packages.
@@ -26,7 +28,7 @@ On a supported Debian/Ubuntu build host with root-capable `sudo`, install:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends live-build debootstrap xorriso squashfs-tools
+sudo apt-get install --no-install-recommends live-build debootstrap xorriso squashfs-tools zstd
 ```
 
 From the repository root:
@@ -65,5 +67,8 @@ image to a host disk.
   redistribution terms. Review those terms before public distribution.
 - No arbitrary Windows PE file is executed, and anti-cheat behavior is not
   tested or modified.
+- VKD3D-Proton 3.2 needs Vulkan 1.3 plus further device features and DXVK's
+  shared DXGI. Devices lacking them skip the D3D12 check; DLL presence alone
+  does not establish compatibility.
 - Do not add automatic login, privilege elevation, or security-setting changes
   as a shortcut to desktop convenience.

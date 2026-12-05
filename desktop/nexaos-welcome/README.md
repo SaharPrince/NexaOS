@@ -7,8 +7,8 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
-- A Windows executable file chooser that displays a preview-only notice.
-- A headless self-test mode used by CI to construct the UI and verify safe file-browser and non-execution preview behavior.
+- A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
+- A headless self-test mode used by CI to construct the UI and verify the file browser and Compatibility Test Lab entry point.
 
 ## Security boundary
 
@@ -17,9 +17,10 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - No shell is invoked and user-provided filenames are never used to construct a command.
 - The browser does not open, modify, rename, delete, copy, move, or execute existing files. Double-clicking a folder navigates; selecting a regular file only shows a status message; a .exe selection uses the preview-only Rust controller.
 - The sole write operation is creating a new child folder in the current directory. The name must be one valid path component; creation is descriptor-relative, does not follow symbolic links, and never overwrites an existing item.
-- The Windows .exe chooser is informational only. It does not open, inspect, load, or execute the selected file.
+- The Compatibility Test Lab has no file picker or caller-supplied executable or installer path. It runs only NexaOS-owned PE fixtures and two fixed MSI packages from a system fixture directory.
 - No file association is registered for .exe files.
 - The Python browser calls a fixed, unprivileged Rust controller helper using bounded JSON, a structured argument array, closed inherited file descriptors, and a short timeout. The helper remains preview-only and never starts a process.
+- Lab runs use disposable Wine prefixes under `/tmp`, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.
 - The app does not elevate privileges or modify security policy.
 
 ## Build
@@ -49,3 +50,45 @@ The NexaOS Task Manager is an on-demand Qt application opened from NexaOS Welcom
 - The NexaOS Task Manager is read-only: it has no kill, suspend, priority, startup, or service controls.
 - The existing Debian QPS utility remains a separate upstream application in the preview image and appears as **QPS Process Monitor**. It retains upstream process controls and runs with the current user's privileges; the NexaOS read-only guarantee applies only to the separate NexaOS Task Manager.
 - Resource use must still be measured on a documented low-memory physical device before making performance claims.
+
+
+## Wine Prefix Manager
+
+NexaOS Welcome includes a Wine Prefix Manager for creating, listing, resetting,
+and removing only NexaOS-managed prefixes. Prefixes are stored in the logged-in
+user's private data directory, initialized with the system `wineboot` command,
+and identified by a validated ownership marker. Names are restricted to a
+single safe path component; directory traversal and symlinked prefix roots are
+rejected. Reset and removal stop the Wine server for that prefix before
+changing its data. These prefixes separate Wine configuration and files, but
+they are not a security sandbox. Arbitrary Windows application launching stays
+disabled until the supervisor execution boundary is integrated.
+
+## Wine and Proton compatibility
+
+The desktop image includes Debian Wine with 32-bit support, Winetricks, Steam,
+and the required i386 graphics userspace packages. Steam downloads Proton after
+the user enables Steam Play. NexaOS Welcome includes a read-only compatibility
+status panel for Wine, Steam, and locally installed Proton tools.
+
+The image build compiles project-owned 32-bit and 64-bit PE fixtures and two
+minimal x86/x64 MSI packages on the build host; MinGW, Mono C#, and the Wixl MSI
+authoring tool are not installed on the desktop. The MSI packages contain only
+a text marker file and no custom actions or executable payloads. It also includes the pinned
+Wine Mono 10.4.1 installer (SHA-256 verified) so the Compatibility Test Lab
+can install the Windows .NET Framework runtime into disposable test prefixes,
+without changing the user's managed prefixes. The lab runs the fixtures
+through Wine on a private Xvfb display. It also installs and uninstalls the
+fixed MSI fixture in disposable 32-bit and 64-bit prefixes, verifying marker
+file creation and removal. The suite checks Direct3D 9 and
+optionally Direct3D 10/11 render/readback in both architectures. When the
+packaged DXVK setup tool and a Vulkan 1.3+ device are available, it also runs
+owned D3D9/10/11 fixtures through DXVK in disposable prefixes and requires
+matching DXVK logs. WinMM audio-device discovery and multimedia timer APIs are
+tested, but actual audio playback and recording require separate hardware
+testing. A separate COM/OLE fixture checks BSTR/VARIANT conversion, SAFEARRAY
+access, and IStream read/write/seek round-tripping. The managed fixture tests
+only selected .NET Framework 4.x APIs; this is not broad application/game
+compatibility. The Welcome hub still does not launch arbitrary EXE files.
+
+See [the Wine/Proton integration notes](../../docs/compatibility/WINE-PROTON-INITIAL-INTEGRATION.md).
