@@ -26,6 +26,10 @@ class CompatibilityTestLabDialogTests(unittest.TestCase):
         self.assertIn(".NET Framework", dialog.scope_label.text())
         self.assertIn("DXVK", dialog.scope_label.text())
         self.assertIn("Vulkan 1.3+", dialog.scope_label.text())
+        self.assertIn("Direct3D 10", dialog.scope_label.text())
+        self.assertIn("WinMM audio-device discovery", dialog.scope_label.text())
+        self.assertIn("OLE Automation", dialog.scope_label.text())
+        self.assertIn("Audio playback is not tested", dialog.scope_label.text())
         self.assertIn("no external EXE files", dialog.scope_label.text())
         dialog.close()
 

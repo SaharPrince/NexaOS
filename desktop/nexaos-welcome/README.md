@@ -20,7 +20,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - The Compatibility Test Lab has no file picker or caller-supplied executable path. It runs only root-installed NexaOS fixture binaries from a fixed directory.
 - No file association is registered for .exe files.
 - The Python browser calls a fixed, unprivileged Rust controller helper using bounded JSON, a structured argument array, closed inherited file descriptors, and a short timeout. The helper remains preview-only and never starts a process.
-- Lab runs use temporary Wine prefixes under the user cache, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.
+- Lab runs use disposable Wine prefixes under `/tmp`, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.
 - The app does not elevate privileges or modify security policy.
 
 ## Build
@@ -77,11 +77,14 @@ compilers are not installed on the desktop. It also includes the pinned
 Wine Mono 10.4.1 installer (SHA-256 verified) so the Compatibility Test Lab
 can install the Windows .NET Framework runtime into disposable test prefixes,
 without changing the user's managed prefixes. The lab runs the fixtures
-through Wine on a private Xvfb display. Direct3D 9 rendering/readback is
-required; Direct3D 11 is reported as skipped when the graphics capability is
-unavailable. When the packaged DXVK setup tool and a Vulkan 1.3+ device are
-available, the lab also runs the owned D3D9 and D3D11 fixtures through DXVK in
-disposable prefixes and requires matching DXVK logs. The managed fixture tests
+through Wine on a private Xvfb display. The suite checks Direct3D 9 and
+optionally Direct3D 10/11 render/readback in both architectures. When the
+packaged DXVK setup tool and a Vulkan 1.3+ device are available, it also runs
+owned D3D9/10/11 fixtures through DXVK in disposable prefixes and requires
+matching DXVK logs. WinMM audio-device discovery and multimedia timer APIs are
+tested, but actual audio playback and recording require separate hardware
+testing. A separate COM/OLE fixture checks BSTR/VARIANT conversion, SAFEARRAY
+access, and IStream read/write/seek round-tripping. The managed fixture tests
 only selected .NET Framework 4.x APIs; this is not broad application/game
 compatibility. The Welcome hub still does not launch arbitrary EXE files.
 

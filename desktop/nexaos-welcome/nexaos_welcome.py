@@ -107,7 +107,7 @@ class NexaWelcome(QMainWindow):
         )
         self.compatibility_lab_button = self._tile(
             "Compatibility Test Lab",
-            "Run NexaOS-owned Win32 API, GUI, GDI, and Shell tests.",
+            "Run owned Win32, COM, audio-discovery, and Direct3D 9/10/11 tests.",
             self._open_compatibility_lab,
         )
         self.compatibility_button = self._tile(

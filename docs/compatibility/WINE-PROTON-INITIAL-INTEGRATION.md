@@ -36,7 +36,7 @@ prefix, including the settings exposed by the installed Wine build for Windows
 version, graphics, drives, audio, and DLL/library behavior. The manager launches
 only the system Wine configuration utility, not user-provided Windows applications.
 
-The Compatibility Test Lab has no file picker and runs only the sixteen
+The Compatibility Test Lab has no file picker and runs only the twenty-two
 project-owned, image-installed fixture binaries through the fixed runner.
 Compatibility packaging and testing can progress independently of general
 application launch; normal desktop launch of arbitrary Windows programs
@@ -56,7 +56,8 @@ list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
 on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
 runner as an unprivileged user; the desktop lab invokes the same runner from
-the installed image. The suite currently checks:
+the installed image. The twenty-two binaries produce twenty-eight runtime
+checks across the two architectures. The suite currently checks:
 
 - Basic executable startup and clean process exit.
 - Win32 temporary-file create, write, seek, read, compare, and delete.
@@ -74,8 +75,17 @@ the installed image. The suite currently checks:
   and target-path verification.
 - Direct3D 9 device creation, render-target clear, off-screen readback, pixel
   verification, and presentation in both 32-bit and 64-bit Wine prefixes.
+- Direct3D 10 device creation, render-target clear, staging-resource copy,
+  and pixel readback when the active Wine graphics backend exposes the capability.
 - Direct3D 11 device creation, render-target clear, staging-resource copy, and
-  pixel readback when Wine and the active OpenGL renderer expose that capability.
+  pixel readback when Wine and the active graphics backend expose that capability.
+- WinMM audio API discovery: waveform input/output device counts, device
+  capability queries when devices exist, and multimedia timer capabilities.
+  A zero input/output device count is accepted as a legitimate headless result;
+  this does not validate audio playback, recording quality, latency, or routing.
+- COM/OLE Automation behavior: COM apartment initialization, BSTR allocation,
+  VARIANT string-to-integer conversion, SAFEARRAY element write/read, and an
+  in-memory IStream write/seek/read round-trip.
 - A managed .NET Framework 4.x fixture that exercises managed file I/O, HKCU
   registry access, and thread synchronization. The image builder compiles the
   managed assemblies with Debian's `mono-mcs`; that compiler is not installed
@@ -94,9 +104,10 @@ the installed image. The suite currently checks:
   WineD3D and .NET checks, then re-runs the D3D9 and D3D11 render/readback
   fixtures. Each re-run must emit the fixture's pixel-verification marker and
   create the corresponding per-API DXVK log containing DXVK's startup marker.
-  This prevents a WineD3D pass from being misreported as a DXVK pass. Missing
-  Vulkan prerequisites produce explicit skips; an attempted DXVK test that
-  fails to render or produce its DXVK log is a failure.
+  This prevents a WineD3D pass from being misreported as a DXVK pass. The
+  DXVK suite covers D3D9, D3D10, and D3D11 in both architectures. Missing Vulkan
+  prerequisites produce explicit skips; an attempted DXVK test that fails to
+  render or produce its DXVK log is a failure.
 
 The Windows-compatibility CI job installs Debian Trixie's DXVK packages for
 both architectures, Mesa Vulkan drivers, the Vulkan loader, and Vulkan tools.
@@ -117,9 +128,9 @@ test means the pinned Wine Mono payload was unavailable and does not mean
 managed applications are supported. Passing the managed fixture is evidence
 only for the APIs it exercises, not all .NET Framework versions or modern .NET.
 The Direct3D tests cover only the explicit D3D9 and D3D11 operations above.
-They do not prove D3D10/12, broad game compatibility, anti-cheat support, or
-compatibility on physical GPUs. Those require separate project-owned fixtures
-and hardware-specific evidence.
+They do not prove D3D12, broad game compatibility, anti-cheat support, full
+audio playback/recording, or compatibility on physical GPUs. Those require
+separate project-owned fixtures and hardware-specific evidence.
 
 ## Proton and graphics caveats
 
@@ -151,9 +162,11 @@ Implemented by this slice:
   9 smoke applications.
 - Optional Direct3D 11 rendering/readback capability checks.
 - Optional managed .NET Framework fixture build and Wine Mono runtime detection.
-- Optional DXVK-backed Direct3D 9/11 render/readback checks with DXVK log
+- Optional DXVK-backed Direct3D 9/10/11 render/readback checks with DXVK log
   verification in isolated 32-bit and 64-bit prefixes when Vulkan 1.3+ is
   available; CI requires these checks rather than allowing an implicit skip.
+- WinMM audio device discovery and multimedia timer API checks.
+- COM/OLE Automation VARIANT, BSTR, SAFEARRAY, and IStream round-trip checks.
 
 Still required before normal Windows app launch:
 - Reviewed per-application process/filesystem isolation and descriptor hygiene.

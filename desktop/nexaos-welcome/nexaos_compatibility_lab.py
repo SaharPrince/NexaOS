@@ -38,10 +38,11 @@ class CompatibilityTestLabDialog(QDialog):
 
         self.scope_label = QLabel(
             "Run NexaOS-owned 32-bit and 64-bit tests for Win32 APIs, GUI "
-            "controls, GDI, Shell/COM, and Direct3D 9 rendering. Direct3D 11, "
-            ".NET Framework, and DXVK-over-Vulkan checks run when their runtime "
-            "or graphics capabilities are available (DXVK requires Vulkan 1.3+). "
-            "Tests use temporary Wine prefixes "
+            "controls, GDI, Shell/COM, WinMM audio-device discovery, OLE "
+            "Automation, Direct3D 9, Direct3D 10, and Direct3D 11 rendering. "
+            ".NET Framework and DXVK-over-Vulkan checks run when supported "
+            "(DXVK requires Vulkan 1.3+). Audio playback is not tested here. "
+            "Tests use disposable Wine prefixes "
             "and a private virtual display; no external EXE files are accepted."
         )
         self.scope_label.setWordWrap(True)
@@ -103,7 +104,7 @@ class CompatibilityTestLabDialog(QDialog):
 
         self.output.clear()
         self.status_label.setText(
-            "Running owned fixtures with optional DXVK/Vulkan rendering checks…"
+            "Running 32/64-bit owned API, audio-discovery, COM, and graphics fixtures…"
         )
         self.run_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
@@ -147,8 +148,8 @@ class CompatibilityTestLabDialog(QDialog):
         self._append_output()
         if exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0:
             self.status_label.setText(
-                "Required compatibility tests passed. Optional graphics or .NET "
-                "checks may be reported as skipped; review the detailed results."
+                "Required API checks passed. Optional D3D10/D3D11, DXVK, or .NET "
+                "checks may be skipped; audio playback still needs hardware testing."
             )
         elif exit_status == QProcess.ExitStatus.CrashExit:
             self.status_label.setText(
