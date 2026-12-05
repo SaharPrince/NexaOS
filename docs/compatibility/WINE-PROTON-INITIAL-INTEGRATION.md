@@ -54,6 +54,9 @@ Wine prefixes. The suite currently checks:
 - GUI window creation, visibility, message-loop shutdown, standard edit and
   button controls, button notification delivery, and common-controls list-view
   column/item insertion and retrieval.
+- GDI device-context and bitmap creation, object selection/cleanup, rectangle and
+  line drawing, font selection, Unicode text measurement/rendering, and pixel
+  read/write round-tripping.
 
 The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. They use only temporary files and
