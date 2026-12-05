@@ -43,8 +43,8 @@ x86_64-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$TEMP_DIR/win32-
 i686-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$TEMP_DIR/win32-api-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$TEMP_DIR/win32-gui-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$TEMP_DIR/win32-gui-x86.exe"
-x86_64-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x64.exe" "$TEMP_DIR/win32-shell-x64.exe"
-i686-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x86.exe" "$TEMP_DIR/win32-shell-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$TEMP_DIR/win32-shell-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$TEMP_DIR/win32-shell-x86.exe"
 
@@ -122,7 +122,7 @@ export DISPLAY=:99
 
 run_architecture "64-bit" "win64" "$TEMP_DIR/prefix-win64" \
     "$TEMP_DIR/hello-x64.exe" "$TEMP_DIR/win32-api-x64.exe" "$TEMP_DIR/win32-gui-x64.exe" \
-    "$TEMP_DIR/win32-gdi-x64.exe"
+    "$TEMP_DIR/win32-gdi-x64.exe" "$TEMP_DIR/win32-shell-x64.exe"
 run_architecture "32-bit" "win32" "$TEMP_DIR/prefix-win32" \
     "$TEMP_DIR/hello-x86.exe" "$TEMP_DIR/win32-api-x86.exe" "$TEMP_DIR/win32-gui-x86.exe" \
-    "$TEMP_DIR/win32-gdi-x86.exe"
+    "$TEMP_DIR/win32-gdi-x86.exe" "$TEMP_DIR/win32-shell-x86.exe"
