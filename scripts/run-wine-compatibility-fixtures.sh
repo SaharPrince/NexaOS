@@ -330,14 +330,16 @@ run_vkd3d_program() {
 
 run_vkd3d_suite() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
-    local setup_script="$VKD3D_PROTON_DIR/setup_vkd3d_proton.sh"
     local log_directory="$TEMP_DIR/vkd3d-proton-logs-$suffix"
-    local setup_output required_file
+    local system32="$prefix/drive_c/windows/system32"
+    local syswow64="$prefix/drive_c/windows/syswow64"
+    local dll source_file target_file override_output required_file
+
     if [[ "$DXVK_AVAILABLE" -ne 1 ]]; then
         record_optional_skip "$label Direct3D 12 via VKD3D-Proton 3.2" "DXVK is unavailable; VKD3D-Proton shares DXGI"
         return 0
     fi
-    if [[ ! -d "$VKD3D_PROTON_DIR" || -L "$VKD3D_PROTON_DIR" || ! -f "$setup_script" || -L "$setup_script" || ! -x "$setup_script" ]]; then
+    if [[ ! -d "$VKD3D_PROTON_DIR" || -L "$VKD3D_PROTON_DIR" ]]; then
         if [[ "$(printenv NEXAOS_REQUIRE_VKD3D 2>/dev/null || true)" == "1" ]]; then
             printf 'FAIL: required VKD3D-Proton 3.2 runtime is missing\n' >&2
             TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
@@ -346,49 +348,104 @@ run_vkd3d_suite() {
         fi
         return 0
     fi
-    for required_file in "$VKD3D_PROTON_DIR/x64/d3d12.dll" "$VKD3D_PROTON_DIR/x64/d3d12core.dll" "$VKD3D_PROTON_DIR/x86/d3d12.dll" "$VKD3D_PROTON_DIR/x86/d3d12core.dll"; do
-        if [[ ! -f "$required_file" || -L "$required_file" || "$(stat -c '%u' "$required_file")" != "0" ]]; then
-            printf 'FAIL: required root-owned VKD3D-Proton file missing: %s\n' "$required_file" >&2
-            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1)); return 0
-        fi
-    done
-    if [[ "$(stat -c '%u' "$setup_script")" != "0" ]]; then
-        printf 'FAIL: VKD3D-Proton setup helper is not root-owned\n' >&2
-        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1)); return 0
-    fi
-    if ! setup_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 180s "$setup_script" install 2>&1)"; then
-        printf 'FAIL: %s VKD3D-Proton prefix setup\n%s\n' "$label" "$setup_output" >&2
-        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1)); return 0
-    fi
-    printf 'VKD3D-Proton installer output for %s prefix:\n%s\n' "$label" "$setup_output"
-    local system32="$prefix/drive_c/windows/system32"
-    local syswow64="$prefix/drive_c/windows/syswow64"
-    local dll
-    for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
-        if [[ ! -s "$dll" || -L "$dll" ]]; then
-            printf 'FAIL: VKD3D-Proton DLL missing in %s prefix: %s\n' "$label" "$dll" >&2
+    for required_file in "$VKD3D_PROTON_DIR/x64/d3d12.dll" "$VKD3D_PROTON_DIR/x64/d3d12core.dll" \
+        "$VKD3D_PROTON_DIR/x86/d3d12.dll" "$VKD3D_PROTON_DIR/x86/d3d12core.dll"; do
+        if [[ ! -f "$required_file" || -L "$required_file" || ! -s "$required_file" \
+            || "$(stat -c '%u' "$required_file")" != "0" ]]; then
+            printf 'FAIL: required root-owned VKD3D-Proton file missing or invalid: %s\n' "$required_file" >&2
             TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
             return 0
         fi
     done
+    if [[ ! -d "$system32" || -L "$system32" ]]; then
+        printf 'FAIL: Wine system32 directory is unavailable in %s prefix: %s\n' "$label" "$system32" >&2
+        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 0
+    fi
+
+    # Avoid upstream setup helper path discovery: under this Debian Wine 10
+    # prefix it resolved the 64-bit system path as syswow64 and overwrote x64
+    # DLLs with x86 copies. Copy each trusted architecture to its exact path.
     if [[ "$architecture" == "win64" ]]; then
-        for dll in "$syswow64/d3d12.dll" "$syswow64/d3d12core.dll"; do
-            if [[ ! -s "$dll" || -L "$dll" ]]; then
-                printf 'FAIL: VKD3D-Proton WoW64 DLL missing in %s prefix: %s\n' "$label" "$dll" >&2
+        if [[ ! -d "$syswow64" || -L "$syswow64" ]]; then
+            printf 'FAIL: Wine syswow64 directory is unavailable in %s prefix: %s\n' "$label" "$syswow64" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+        for dll in d3d12.dll d3d12core.dll; do
+            source_file="$VKD3D_PROTON_DIR/x64/$dll"
+            target_file="$system32/$dll"
+            if ! x86_64-w64-mingw32-objdump -f "$source_file" | grep -Fq 'i386:x86-64'; then
+                printf 'FAIL: VKD3D-Proton x64 source has the wrong PE architecture: %s\n' "$source_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+            [[ ! -L "$target_file" ]] || rm -f -- "$target_file"
+            if ! install -m 0644 -- "$source_file" "$target_file"; then
+                printf 'FAIL: could not install x64 VKD3D-Proton DLL: %s\n' "$target_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+
+            source_file="$VKD3D_PROTON_DIR/x86/$dll"
+            target_file="$syswow64/$dll"
+            if ! i686-w64-mingw32-objdump -f "$source_file" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: VKD3D-Proton x86 source has the wrong PE architecture: %s\n' "$source_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+            [[ ! -L "$target_file" ]] || rm -f -- "$target_file"
+            if ! install -m 0644 -- "$source_file" "$target_file"; then
+                printf 'FAIL: could not install x86 VKD3D-Proton DLL: %s\n' "$target_file" >&2
                 TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
                 return 0
             fi
         done
+    else
+        for dll in d3d12.dll d3d12core.dll; do
+            source_file="$VKD3D_PROTON_DIR/x86/$dll"
+            target_file="$system32/$dll"
+            if ! i686-w64-mingw32-objdump -f "$source_file" | grep -Fq 'architecture: i386,'; then
+                printf 'FAIL: VKD3D-Proton x86 source has the wrong PE architecture: %s\n' "$source_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+            [[ ! -L "$target_file" ]] || rm -f -- "$target_file"
+            if ! install -m 0644 -- "$source_file" "$target_file"; then
+                printf 'FAIL: could not install x86 VKD3D-Proton DLL: %s\n' "$target_file" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+    fi
+
+    for dll in d3d12 d3d12core; do
+        if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            timeout 20s wine reg add 'HKCU\Software\Wine\DllOverrides' /v "$dll" /d native /f 2>&1)"; then
+            printf 'FAIL: could not set native %s override in %s prefix:\n%s\n' "$dll" "$label" "$override_output" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+        if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            timeout 20s wine reg query 'HKCU\Software\Wine\DllOverrides' /v "$dll" 2>&1)" \
+            || ! grep -Eiq "$dll[[:space:]]+REG_SZ[[:space:]]+native" <<< "$override_output"; then
+            printf 'FAIL: native %s override verification failed in %s prefix:\n%s\n' "$dll" "$label" "$override_output" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+    done
+
+    if [[ "$architecture" == "win64" ]]; then
         for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
             if ! x86_64-w64-mingw32-objdump -f "$dll" | grep -Fq 'i386:x86-64'; then
-                printf 'FAIL: %s is not an x86-64 PE image.\n' "$dll" >&2
+                printf 'FAIL: system32 VKD3D-Proton DLL is not x86-64: %s\n' "$dll" >&2
                 TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
                 return 0
             fi
         done
         for dll in "$syswow64/d3d12.dll" "$syswow64/d3d12core.dll"; do
             if ! i686-w64-mingw32-objdump -f "$dll" | grep -Fq 'architecture: i386,'; then
-                printf 'FAIL: %s is not a 32-bit x86 PE image.\n' "$dll" >&2
+                printf 'FAIL: syswow64 VKD3D-Proton DLL is not x86: %s\n' "$dll" >&2
                 TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
                 return 0
             fi
@@ -396,26 +453,15 @@ run_vkd3d_suite() {
     else
         for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
             if ! i686-w64-mingw32-objdump -f "$dll" | grep -Fq 'architecture: i386,'; then
-                printf 'FAIL: %s is not a 32-bit x86 PE image.\n' "$dll" >&2
+                printf 'FAIL: win32 system32 VKD3D-Proton DLL is not x86: %s\n' "$dll" >&2
                 TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
                 return 0
             fi
         done
     fi
-    local override_output
-    if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 20s wine reg query 'HKCU\Software\Wine\DllOverrides' /v d3d12 2>&1)"; then
-        printf 'FAIL: could not query d3d12 override in %s prefix:\n%s\n' "$label" "$override_output" >&2
-        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
-        return 0
-    fi
-    if ! grep -Eiq 'd3d12[[:space:]]+REG_SZ[[:space:]]+native' <<< "$override_output"; then
-        printf 'FAIL: d3d12 override is not native in %s prefix:\n%s\n' "$label" "$override_output" >&2
-        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
-        return 0
-    fi
-    printf 'Verified VKD3D-Proton DLL files and native override in disposable %s prefix.\n' "$label"
-    run_vkd3d_program "$label Direct3D 12 via VKD3D-Proton 3.2" "$FIXTURE_DIR/d3d12-vkd3d-$suffix.exe" "$prefix" "$architecture" "$log_directory" || true
+    printf 'Installed architecture-matched VKD3D-Proton 3.2 DLLs and verified native overrides in disposable %s prefix.\n' "$label"
+    run_vkd3d_program "$label Direct3D 12 via VKD3D-Proton 3.2" \
+        "$FIXTURE_DIR/d3d12-vkd3d-$suffix.exe" "$prefix" "$architecture" "$log_directory" || true
 }
 
 run_dxvk_suite() {

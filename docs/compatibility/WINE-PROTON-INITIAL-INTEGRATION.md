@@ -116,8 +116,11 @@ checks across the two architectures. The suite currently checks:
   verify archive SHA-256
   `48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b`.
   The release includes x86/x64 `d3d12.dll` and `d3d12core.dll`. The lab
-  installs them only into disposable Wine prefixes; Steam-managed Proton and
-  user Wine prefixes remain untouched. VKD3D-Proton shares DXGI with DXVK 2.1+.
+  copies x64 DLLs directly into `system32` and x86 DLLs into `syswow64` for
+  disposable 64-bit Wine prefixes (or x86 into `system32` for 32-bit prefixes),
+  then sets and verifies native DLL overrides. This avoids Wine path
+  discovery/redirection ambiguity. Steam-managed Proton and user Wine prefixes
+  remain untouched. VKD3D-Proton shares DXGI with DXVK 2.1+.
 - VKD3D-Proton 3.2 requires Vulkan 1.3 and additional device features including
   descriptor-indexing limits, `VK_EXT_robustness2`, `VK_KHR_push_descriptor`,
   `samplerMirrorClampToEdge`, and `shaderDrawParameters`. Vulkan 1.3 alone is
