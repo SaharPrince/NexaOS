@@ -71,10 +71,10 @@ mcs -optimize+ -platform:x86 -out:"$OUTPUT_DIR/dotnet-runtime-x86.exe" "$DOTNET_
 # Fixed owned MSI packages contain one text marker file, no custom actions,
 # and no executable payloads. Select the correct Program Files folder for
 # each package architecture.
-wixl --arch X64 -D "ProgramFilesFolder=ProgramFiles64Folder" \
+wixl -a x64 -D "ProgramFilesFolder=ProgramFiles64Folder" -D "Win64=yes" \
     -D "SourceDir=$ROOT_DIR/engine/windows-compat/tests/fixtures" \
     -o "$OUTPUT_DIR/nexaos-msi-smoke-x64.msi" "$MSI_SOURCE"
-wixl --arch X86 -D "ProgramFilesFolder=ProgramFilesFolder" \
+wixl -a x86 -D "ProgramFilesFolder=ProgramFilesFolder" -D "Win64=no" \
     -D "SourceDir=$ROOT_DIR/engine/windows-compat/tests/fixtures" \
     -o "$OUTPUT_DIR/nexaos-msi-smoke-x86.msi" "$MSI_SOURCE"
 

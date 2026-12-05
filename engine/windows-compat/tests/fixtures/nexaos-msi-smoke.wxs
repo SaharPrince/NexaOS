@@ -19,7 +19,8 @@
       <Directory Id="$(var.ProgramFilesFolder)" Name="PFiles">
         <Directory Id="INSTALLDIR" Name="NexaOS Compatibility Fixture">
           <Component Id="MarkerFileComponent"
-                     Guid="0B87A04E-2D5B-411C-A8F8-393B63FC17B4">
+                     Guid="0B87A04E-2D5B-411C-A8F8-393B63FC17B4"
+                     Win64="$(var.Win64)">
             <File Id="MarkerFile"
                   Name="nexaos-msi-marker.txt"
                   Source="$(var.SourceDir)/nexaos-msi-marker.txt"
