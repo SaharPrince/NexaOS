@@ -1,6 +1,24 @@
 name: NexaOS desktop validation (no ISO)
 
 on:
+  push:
+    branches:
+      - "feature/**"
+    paths:
+      - "desktop/live-build/**"
+      - "desktop/nexaos-welcome/**"
+      - "desktop/session-smoke/**"
+      - "scripts/check_live_session.py"
+      - "scripts/qemu_send_boot_key.py"
+      - "scripts/tests/**"
+      - "scripts/validate-desktop-config.py"
+      - "engine/desktop-shell/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/build-live-image.sh"
+      - "scripts/smoke-boot-live-image.sh"
+      - ".github/workflows/desktop-validation.yml"
+      - ".github/workflows/desktop-image.yml"
   pull_request:
     paths:
       - "desktop/live-build/**"
