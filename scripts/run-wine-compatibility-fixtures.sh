@@ -158,7 +158,7 @@ install_wine_mono() {
     local prefix="$2"
     local architecture="$3"
     local output
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 120s wine msiexec /i "$DOTNET_MONO_MSI" /qn /norestart 2>&1)"; then
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 300s wine msiexec /i "$DOTNET_MONO_MSI" /qn /norestart 2>&1)"; then
         printf 'FAIL: %s Wine Mono installation\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))

@@ -21,6 +21,9 @@ SESSION_SMOKE_DIAG_WANTS_STAGED=0
 SESSION_SMOKE_UDEV_RULE_STAGED=0
 COMPAT_FIXTURES_DEST="$BUILD_DIR/config/includes.chroot/usr/share/nexaos/compat-tests"
 COMPAT_FIXTURES_STAGED=0
+WINE_MONO_DIRECTORY="$BUILD_DIR/config/includes.chroot/usr/share/wine/mono"
+WINE_MONO_MSI="$WINE_MONO_DIRECTORY/wine-mono-10.4.1-x86.msi"
+WINE_MONO_STAGED=0
 cleanup_session_smoke() {
     if [[ "$SESSION_SMOKE_SCRIPT_STAGED" == "1" ]]; then
         rm -f -- "$SESSION_SMOKE_SCRIPT_DEST"
@@ -47,10 +50,14 @@ cleanup_session_smoke() {
         rm -f -- "$COMPAT_FIXTURES_DEST"/*.exe
         rmdir -- "$COMPAT_FIXTURES_DEST" 2>/dev/null || true
     fi
+    if [[ "$WINE_MONO_STAGED" == "1" ]]; then
+        rm -f -- "$WINE_MONO_MSI"
+        rmdir -- "$WINE_MONO_DIRECTORY" 2>/dev/null || true
+    fi
 }
 trap cleanup_session_smoke EXIT
 
-for command in lb sudo find sha256sum cargo; do
+for command in lb sudo find sha256sum cargo curl; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Required command not found: %s\n' "$command" >&2
         exit 1
@@ -95,6 +102,15 @@ fi
 install -d -m 0755 "$COMPAT_FIXTURES_DEST"
 COMPAT_FIXTURES_STAGED=1
 bash "$ROOT_DIR/scripts/build-wine-compatibility-fixtures.sh" "$COMPAT_FIXTURES_DEST"
+if [[ -L "$WINE_MONO_DIRECTORY" || -e "$WINE_MONO_MSI" || -L "$WINE_MONO_MSI" ]]; then
+    printf 'Refusing to overwrite an existing Wine Mono staging path.\n' >&2
+    exit 1
+fi
+install -d -m 0755 "$WINE_MONO_DIRECTORY"
+WINE_MONO_STAGED=1
+bash "$ROOT_DIR/scripts/fetch-wine-mono-runtime.sh" "$WINE_MONO_DIRECTORY"
+sudo chown root:root -- "$WINE_MONO_MSI"
+sudo chmod 0644 -- "$WINE_MONO_MSI"
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_prefix_manager.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_prefix_manager.py"

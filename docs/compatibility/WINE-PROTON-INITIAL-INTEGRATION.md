@@ -45,14 +45,18 @@ remains disabled. No unknown installers are used as compatibility probes.
 ## Repeatable Wine validation
 
 `scripts/build-wine-compatibility-fixtures.sh` compiles project-owned 32-bit
-and 64-bit Windows PE test programs with MinGW-w64 on the image-builder or CI
-host. The live image contains only the ten resulting fixture binaries, not the
-compiler toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed
-fixture list from `/usr/share/nexaos/compat-tests` in separate temporary Wine
-prefixes on a private Xvfb display. The CI workflow stages the fixtures in that
-same fixed location before invoking the runner as an unprivileged user; the
-desktop lab invokes the same runner from the installed image. The suite
-currently checks:
+and 64-bit Windows PE test programs with MinGW-w64 and managed assemblies with
+`mono-mcs` on the image-builder or CI host. The final image does not contain
+either compiler. The image builder and CI also download the Wine Mono 10.4.1
+installer and verify its pinned SHA-256 before staging it at
+`/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains the
+sixteen small test fixtures and this runtime installer, not the compiler
+toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed fixture
+list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
+on a private Xvfb display; it installs Wine Mono into those temporary prefixes
+only. The CI workflow stages the same runtime and fixtures before invoking the
+runner as an unprivileged user; the desktop lab invokes the same runner from
+the installed image. The suite currently checks:
 
 - Basic executable startup and clean process exit.
 - Win32 temporary-file create, write, seek, read, compare, and delete.
@@ -75,9 +79,16 @@ currently checks:
 - A managed .NET Framework 4.x fixture that exercises managed file I/O, HKCU
   registry access, and thread synchronization. The image builder compiles the
   managed assemblies with Debian's `mono-mcs`; that compiler is not installed
-  in the final image. The runner installs Wine Mono into each temporary prefix
-  only when a root-owned system Wine Mono MSI is present. Otherwise it reports
-  the .NET test as **SKIP**, not as a pass.
+  in the final image. The image builder and CI fetch the official Wine Mono
+  10.4.1 x86 MSI from the
+  [Wine Mono 10.4.1 release](https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-10.4.1)
+  and verify its pinned SHA-256
+  `071f4b2887e1c97a11d791ff3d65be9429eed6dec4c2708888bfd546ba358e23`.
+  The verified 85,504,000-byte installer is staged at
+  `/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The lab installs it only
+  into its own temporary 32-bit and 64-bit Wine prefixes before running the
+  managed fixture; it does not modify the user's managed prefixes. This
+  exercises selected .NET Framework 4.x APIs, not modern .NET 6/7/8+.
 
 The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. On the desktop, the lab uses
@@ -87,11 +98,13 @@ dedicated test registry key, make no network requests, and do not access
 personal data or third-party software.
 
 This test suite measures only the listed APIs and Wine build. A skipped .NET
-test means no system Wine Mono runtime payload was available; it does not mean
-managed applications are supported. The Direct3D tests cover only the explicit
-D3D9 and D3D11 operations above. They do not prove D3D10/12, broad game
-compatibility, anti-cheat support, or compatibility on physical GPUs. Those
-require separate project-owned fixtures and hardware-specific evidence.
+test means the pinned Wine Mono payload was unavailable and does not mean
+managed applications are supported. Passing the managed fixture is evidence
+only for the APIs it exercises, not all .NET Framework versions or modern .NET.
+The Direct3D tests cover only the explicit D3D9 and D3D11 operations above.
+They do not prove D3D10/12, broad game compatibility, anti-cheat support, or
+compatibility on physical GPUs. Those require separate project-owned fixtures
+and hardware-specific evidence.
 
 ## Proton and graphics caveats
 

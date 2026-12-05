@@ -9,6 +9,7 @@ on:
       - "scripts/test-wine-compatibility.sh"
       - "scripts/build-wine-compatibility-fixtures.sh"
       - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/fetch-wine-mono-runtime.sh"
       - ".github/workflows/windows-compatibility.yml"
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - "scripts/test-wine-compatibility.sh"
       - "scripts/build-wine-compatibility-fixtures.sh"
       - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/fetch-wine-mono-runtime.sh"
       - ".github/workflows/windows-compatibility.yml"
   workflow_dispatch:
 
@@ -44,6 +46,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
             ca-certificates \
+            curl \
             passwd \
             util-linux \
             wine \
@@ -57,6 +60,9 @@ jobs:
             xvfb \
             xauth \
             xfonts-base
+
+      - name: Fetch pinned Wine Mono 10.4.1 runtime
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-wine-mono-runtime.sh" /usr/share/wine/mono
 
       - name: Build the fixed NexaOS-owned fixture payload
         run: bash "$GITHUB_WORKSPACE/scripts/build-wine-compatibility-fixtures.sh" /usr/share/nexaos/compat-tests

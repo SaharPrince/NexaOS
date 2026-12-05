@@ -73,11 +73,14 @@ status panel for Wine, Steam, and locally installed Proton tools.
 
 The image build compiles project-owned 32-bit and 64-bit PE fixtures on the
 build host and embeds only those binaries in the image; MinGW and Mono C#
-compilers are not installed on the desktop. The Compatibility Test Lab runs
-them through Wine in temporary prefixes and a private Xvfb display. Direct3D 9
-rendering/readback is required; Direct3D 11 and .NET Framework checks are
-reported as skipped when the relevant graphics or Wine Mono runtime is absent.
-The suite measures only these test cases, not broad application/game
-compatibility. The Welcome hub still does not launch arbitrary EXE files.
+compilers are not installed on the desktop. It also includes the pinned
+Wine Mono 10.4.1 installer (SHA-256 verified) so the Compatibility Test Lab
+can install the Windows .NET Framework runtime into disposable test prefixes,
+without changing the user's managed prefixes. The lab runs the fixtures
+through Wine on a private Xvfb display. Direct3D 9 rendering/readback is
+required; Direct3D 11 is reported as skipped when the graphics capability is
+unavailable. The managed fixture tests only selected .NET Framework 4.x APIs;
+this is not broad application/game compatibility. The Welcome hub still does
+not launch arbitrary EXE files.
 
 See [the Wine/Proton integration notes](../../docs/compatibility/WINE-PROTON-INITIAL-INTEGRATION.md).
