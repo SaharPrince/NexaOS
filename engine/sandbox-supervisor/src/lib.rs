@@ -3349,12 +3349,17 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
                     eprintln!("supervisor smoke phase=supervise_scope_exit error={error:?}");
                     error
                 })?;
-        let (status, descendants_terminated) = report;
-        if !descendants_terminated {
-            eprintln!(
-                "supervisor smoke phase=supervise_scope_exit expected_lingering_descendant=true"
-            );
-            return Err(GateError::ResourceVerificationFailed);
+        let (status, scope_termination_required) = report;
+        // Bubblewrap's PID namespace can reap every process in that namespace
+        // when its namespace init exits. In that valid case the verified systemd
+        // cgroup is already empty and an extra systemd kill is neither needed
+        // nor expected. supervise_scope_exit has already verified emptiness;
+        // the separate populated-scope smoke below exercises explicit
+        // systemd whole-scope termination when descendants remain.
+        if scope_termination_required {
+            eprintln!("supervisor smoke result=lingering_scope_terminated");
+        } else {
+            eprintln!("supervisor smoke result=scope_empty_after_helper_exit");
         }
         if status.code() != Some(23) {
             eprintln!(
@@ -3362,7 +3367,7 @@ pub fn run_supervisor_smoke() -> Result<(), GateError> {
             );
             return Err(GateError::ResourceVerificationFailed);
         }
-        eprintln!("supervisor smoke result=descendant_cleanup_and_exit_status_verified");
+        eprintln!("supervisor smoke result=scope_cleanup_and_exit_status_verified");
         Ok(())
     })();
 
