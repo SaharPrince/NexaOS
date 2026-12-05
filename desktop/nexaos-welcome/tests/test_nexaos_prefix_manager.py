@@ -108,6 +108,40 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.assertEqual(options["timeout"], 10)
         self.assertNotIn("DISPLAY", options["env"])
 
+    def test_repair_updates_managed_prefix_and_preserves_application_data(self) -> None:
+        prefix = self.manager.create("Repair-Me", "win32")
+        payload = prefix.path / "drive_c" / "users" / "nexa" / "keep.dat"
+        payload.parent.mkdir(parents=True)
+        payload.write_text("preserve", encoding="utf-8")
+
+        repaired = self.manager.repair("Repair-Me")
+
+        self.assertEqual(repaired.state, "ready")
+        self.assertEqual(repaired.architecture, "win32")
+        self.assertEqual(payload.read_text(encoding="utf-8"), "preserve")
+        self.assertEqual(self.runner.calls[-2][0], [str(self.wineserver), "-k"])
+        self.assertEqual(self.runner.calls[-1][0], [str(self.wineboot), "--update"])
+        self.assertEqual(self.runner.calls[-1][1]["env"]["WINEARCH"], "win32")
+        self.assertEqual(self.manager.list_prefixes()[0].state, "ready")
+
+    def test_repair_failure_marks_prefix_failed_without_deleting_data(self) -> None:
+        prefix = self.manager.create("Repair-Fail")
+        payload = prefix.path / "keep.dat"
+        payload.write_text("preserve", encoding="utf-8")
+        self.runner.returncode = 1
+
+        with self.assertRaises(PrefixManagerError):
+            self.manager.repair("Repair-Fail")
+
+        self.assertEqual(payload.read_text(encoding="utf-8"), "preserve")
+        self.assertEqual(self.manager.list_prefixes()[0].state, "failed")
+
+    def test_repair_rejects_unmanaged_directory(self) -> None:
+        self.root.mkdir(mode=0o700)
+        (self.root / "not-managed").mkdir()
+        with self.assertRaises(PrefixManagerError):
+            self.manager.repair("not-managed")
+
     def test_inspect_rejects_unmanaged_prefix(self) -> None:
         self.root.mkdir(mode=0o700)
         (self.root / "unmanaged").mkdir()

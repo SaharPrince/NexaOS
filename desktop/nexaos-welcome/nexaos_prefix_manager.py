@@ -505,6 +505,59 @@ class WinePrefixManager:
             free_bytes=free_bytes,
         )
 
+    def repair(self, name: str) -> WinePrefix:
+        """Safely update the Wine-managed system files of an owned prefix."""
+        name = self.validate_name(name)
+        selected = next((item for item in self.list_prefixes() if item.name == name), None)
+        if selected is None:
+            raise PrefixManagerError("That is not a valid NexaOS-managed Wine prefix.")
+
+        # Stop only the wineserver scoped to this prefix before changing its files.
+        self._stop_prefix_server(selected.path)
+        root_fd, root_path = self._open_root(create=False)
+        prefix_fd = None
+        try:
+            prefix_fd = self._open_prefix(root_fd, name)
+            marker = self._read_marker(prefix_fd, name)
+            marker["state"] = "initializing"
+            marker["updated_at"] = self._timestamp()
+            self._write_marker(prefix_fd, marker)
+            try:
+                wineboot = self._resolve_wineboot()
+                result = self._run_bounded_process(
+                    [str(wineboot), "--update"],
+                    prefix_path=root_path / name,
+                    architecture=selected.architecture,
+                    timeout=_WINEBOOT_TIMEOUT_SECONDS,
+                )
+                if result.returncode != 0:
+                    output = (result.stdout or "").strip()[-1200:]
+                    detail = f"\n\n{output}" if output else ""
+                    raise PrefixManagerError(
+                        f"Wine could not repair this prefix (exit code {result.returncode}).{detail}"
+                    )
+            except subprocess.TimeoutExpired as error:
+                raise PrefixManagerError(
+                    "Wine prefix repair timed out. The prefix is marked failed; "
+                    "reset or remove it before trying again."
+                ) from error
+            except OSError as error:
+                raise PrefixManagerError(f"Could not start the system wineboot command: {error}") from error
+            except PrefixManagerError:
+                marker["state"] = "failed"
+                marker["updated_at"] = self._timestamp()
+                self._write_marker(prefix_fd, marker)
+                raise
+
+            marker["state"] = "ready"
+            marker["updated_at"] = self._timestamp()
+            self._write_marker(prefix_fd, marker)
+            return WinePrefix(name, selected.architecture, "ready", root_path / name, selected.created_at)
+        finally:
+            if prefix_fd is not None:
+                os.close(prefix_fd)
+            os.close(root_fd)
+
     def _remove_directory(self, name: str) -> None:
         root_fd, _ = self._open_root(create=False)
         try:
@@ -596,18 +649,20 @@ class WinePrefixDialog(QDialog):
         actions = QHBoxLayout()
         self.create_button = QPushButton("Create")
         self.reset_button = QPushButton("Reset")
+        self.repair_button = QPushButton("Repair")
         self.remove_button = QPushButton("Remove")
         self.details_button = QPushButton("Details")
         self.refresh_button = QPushButton("Refresh")
         self.close_button = QPushButton("Close")
         self.create_button.clicked.connect(self.create_prefix)
         self.reset_button.clicked.connect(self.reset_prefix)
+        self.repair_button.clicked.connect(self.repair_prefix)
         self.remove_button.clicked.connect(self.remove_prefix)
         self.details_button.clicked.connect(self.inspect_prefix)
         self.refresh_button.clicked.connect(self.refresh)
         self.close_button.clicked.connect(self.accept)
         for button in (
-            self.create_button, self.reset_button, self.remove_button,
+            self.create_button, self.reset_button, self.repair_button, self.remove_button,
             self.details_button, self.refresh_button, self.close_button,
         ):
             actions.addWidget(button)
@@ -639,6 +694,7 @@ class WinePrefixDialog(QDialog):
     def _selection_changed(self, *_args) -> None:
         selected = self._selected_name() is not None and self._worker is None
         self.reset_button.setEnabled(selected)
+        self.repair_button.setEnabled(selected)
         self.remove_button.setEnabled(selected)
         self.details_button.setEnabled(selected)
 
@@ -734,6 +790,27 @@ class WinePrefixDialog(QDialog):
             lambda: (
                 self.manager.create(name, selected_architecture)
                 and f"Wine prefix '{name}' was initialized successfully."
+            )
+        )
+
+    def repair_prefix(self) -> None:
+        name = self._selected_name()
+        if not name:
+            QMessageBox.information(self, "Select a prefix", "Select a managed prefix first.")
+            return
+        answer = QMessageBox.question(
+            self, "Repair Wine Prefix",
+            f"Repair '{name}' by stopping its Wine processes and updating Wine-managed system files? "
+            "Your application data and settings will be kept. A backup is recommended for important data.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_operation(
+            lambda: (
+                self.manager.repair(name)
+                and f"Wine prefix '{name}' was repaired successfully."
             )
         )
 
