@@ -13,7 +13,8 @@ HELLO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/hello.c"
 API_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_api_smoke.c"
 GUI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gui_smoke.c"
 GDI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gdi_smoke.c"
-for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE"; do
+SHELL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_shell_smoke.c"
+for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine smoke fixture is missing: %s\n' "$source" >&2
         exit 2
@@ -42,14 +43,17 @@ x86_64-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$TEMP_DIR/win32-
 i686-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -o "$TEMP_DIR/win32-api-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$TEMP_DIR/win32-gui-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$TEMP_DIR/win32-gui-x86.exe"
-x86_64-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x64.exe"
-i686-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x64.exe" "$TEMP_DIR/win32-shell-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$TEMP_DIR/win32-gdi-x86.exe" "$TEMP_DIR/win32-shell-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$TEMP_DIR/win32-shell-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$TEMP_DIR/win32-shell-x86.exe"
 
 for executable in \
     "$TEMP_DIR/hello-x64.exe" "$TEMP_DIR/hello-x86.exe" \
     "$TEMP_DIR/win32-api-x64.exe" "$TEMP_DIR/win32-api-x86.exe" \
     "$TEMP_DIR/win32-gui-x64.exe" "$TEMP_DIR/win32-gui-x86.exe" \
-    "$TEMP_DIR/win32-gdi-x64.exe" "$TEMP_DIR/win32-gdi-x86.exe"; do
+    "$TEMP_DIR/win32-gdi-x64.exe" "$TEMP_DIR/win32-gdi-x86.exe" \
+    "$TEMP_DIR/win32-shell-x64.exe" "$TEMP_DIR/win32-shell-x86.exe"; do
     test -s "$executable"
 done
 
@@ -79,6 +83,7 @@ run_architecture() {
     local api="$5"
     local gui="$6"
     local gdi="$7"
+    local shell="$8"
     local output
 
     mkdir -p "$prefix"
@@ -90,6 +95,7 @@ run_architecture() {
     run_program "$label Win32 API suite" "$api" "NEXAOS_WIN32_API_OK" "$prefix" "$architecture"
     run_program "$label Win32 GUI controls/events/list-view" "$gui" "NEXAOS_WIN32_GUI_CONTROLS_OK" "$prefix" "$architecture"
     run_program "$label GDI drawing/fonts/text/pixels" "$gdi" "NEXAOS_WIN32_GDI_OK" "$prefix" "$architecture"
+    run_program "$label Shell known folders/COM shortcut round-trip" "$shell" "NEXAOS_WIN32_SHELL_COM_OK" "$prefix" "$architecture"
 }
 
 # The compatibility programs run as an unprivileged CI user against a local,

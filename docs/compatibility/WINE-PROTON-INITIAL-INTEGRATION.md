@@ -57,6 +57,9 @@ Wine prefixes. The suite currently checks:
 - GDI device-context and bitmap creation, object selection/cleanup, rectangle and
   line drawing, font selection, Unicode text measurement/rendering, and pixel
   read/write round-tripping.
+- Shell and COM behavior: legacy and known-folder app-data discovery, COM
+  apartment initialization, Windows Shell Link creation, persistence, reload,
+  and target-path verification.
 
 The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. They use only temporary files and
