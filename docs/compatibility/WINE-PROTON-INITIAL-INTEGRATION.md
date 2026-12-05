@@ -36,7 +36,7 @@ prefix, including the settings exposed by the installed Wine build for Windows
 version, graphics, drives, audio, and DLL/library behavior. The manager launches
 only the system Wine configuration utility, not user-provided Windows applications.
 
-The Compatibility Test Lab has no file picker and runs only the twenty-two
+The Compatibility Test Lab has no file picker and runs only the twenty-six
 project-owned, image-installed fixture binaries through the fixed runner.
 Compatibility packaging and testing can progress independently of general
 application launch; normal desktop launch of arbitrary Windows programs
@@ -50,13 +50,13 @@ and 64-bit Windows PE test programs with MinGW-w64 and managed assemblies with
 either compiler. The image builder and CI also download the Wine Mono 10.4.1
 installer and verify its pinned SHA-256 before staging it at
 `/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains the
-twenty-two small test fixtures and this runtime installer, not the compiler
+twenty-six small test fixtures and this runtime installer, not the compiler
 toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed fixture
 list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
 on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
 runner as an unprivileged user; the desktop lab invokes the same runner from
-the installed image. The twenty-four binaries produce thirty runtime
+the installed image. The twenty-six binaries produce thirty-two runtime
 checks across the two architectures. The suite currently checks:
 
 - Basic executable startup and clean process exit.
@@ -87,6 +87,10 @@ checks across the two architectures. The suite currently checks:
   headless CI presentation support. The fixture uses Shader Model 4.0 to
   exercise a programmable pipeline without implying compatibility with every
   modern HLSL feature.
+- Direct3D 12 through VKD3D-Proton 3.2: D3D12 device/direct queue and command
+  list creation, target resource/RTV creation, clear, resource transition,
+  texture-to-readback copy, fence synchronization, and pixel verification.
+  This off-screen test does not claim shader/PSO, DXR, swap-chain or game support.
 - WinMM audio API discovery: waveform input/output device counts, device
   capability queries when devices exist, and multimedia timer capabilities.
   A zero input/output device count is accepted as a legitimate headless result;
@@ -107,6 +111,19 @@ checks across the two architectures. The suite currently checks:
   into its own temporary 32-bit and 64-bit Wine prefixes before running the
   managed fixture; it does not modify the user's managed prefixes. This
   exercises selected .NET Framework 4.x APIs, not modern .NET 6/7/8+.
+- The image and CI stage official VKD3D-Proton 3.2 release files from
+  `https://github.com/HansKristian-Work/vkd3d-proton/releases/tag/v3.2` and
+  verify archive SHA-256
+  `48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b`.
+  The release includes x86/x64 `d3d12.dll` and `d3d12core.dll`. The lab
+  installs them only into disposable Wine prefixes; Steam-managed Proton and
+  user Wine prefixes remain untouched. VKD3D-Proton shares DXGI with DXVK 2.1+.
+- VKD3D-Proton 3.2 requires Vulkan 1.3 and additional device features including
+  descriptor-indexing limits, `VK_EXT_robustness2`, `VK_KHR_push_descriptor`,
+  `samplerMirrorClampToEdge`, and `shaderDrawParameters`. Vulkan 1.3 alone is
+  insufficient. Explicit upstream missing-feature diagnostics are capability
+  skips; other runtime failures remain failures. Hardware support must be
+  established on the target device/driver before claiming D3D12 compatibility.
 - When `dxvk-setup` and a Vulkan 1.3-or-newer device are available, the runner
   installs Debian's packaged DXVK into the disposable prefix after baseline
   WineD3D and .NET checks, then re-runs the D3D9, D3D10-core, and D3D11 off-screen render/readback
@@ -147,8 +164,8 @@ This test suite measures only the listed APIs and Wine build. A skipped .NET
 test means the pinned Wine Mono payload was unavailable and does not mean
 managed applications are supported. Passing the managed fixture is evidence
 only for the APIs it exercises, not all .NET Framework versions or modern .NET.
-The Direct3D tests cover only the explicit D3D9 and D3D10-core operations and the basic D3D11 Shader Model 4.0 pipeline above.
-The HLSL fixture does not cover all modern shader-language features. The tests do not prove D3D12, broad game compatibility, anti-cheat support, full
+The Direct3D tests cover only the explicit D3D9 and D3D10-core operations, the basic D3D11 Shader Model 4.0 pipeline, and the limited D3D12 command/resource/readback path above.
+The HLSL fixture does not cover all modern shader-language features, and the D3D12 fixture does not compile shader pipelines or present a swap-chain. The tests do not prove broad game compatibility, anti-cheat support, full
 audio playback/recording, or compatibility on physical GPUs. Those require
 separate project-owned fixtures and hardware-specific evidence.
 
@@ -181,6 +198,8 @@ Implemented by this slice:
 - Project-owned 32-bit and 64-bit Wine API, GUI, GDI, Shell/COM, and Direct3D
   9 smoke applications.
 - Optional Direct3D 11 rendering/readback capability checks.
+- Optional VKD3D-Proton 3.2 D3D12 command/resource/readback checks in
+  disposable x86/x64 Wine prefixes when required Vulkan features are available.
 - Optional managed .NET Framework fixture build and Wine Mono runtime detection.
 - Optional DXVK-backed Direct3D 9/10/11 render/readback checks with DXVK log
   verification in isolated 32-bit and 64-bit prefixes when Vulkan 1.3+ is

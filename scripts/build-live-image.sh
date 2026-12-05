@@ -24,6 +24,9 @@ COMPAT_FIXTURES_STAGED=0
 WINE_MONO_DIRECTORY="$BUILD_DIR/config/includes.chroot/usr/share/wine/mono"
 WINE_MONO_MSI="$WINE_MONO_DIRECTORY/wine-mono-10.4.1-x86.msi"
 WINE_MONO_STAGED=0
+VKD3D_PROTON_DIRECTORY="$BUILD_DIR/config/includes.chroot/usr/share/wine/vkd3d-proton"
+VKD3D_PROTON_RUNTIME="$VKD3D_PROTON_DIRECTORY/vkd3d-proton-3.2"
+VKD3D_PROTON_STAGED=0
 cleanup_session_smoke() {
     if [[ "$SESSION_SMOKE_SCRIPT_STAGED" == "1" ]]; then
         rm -f -- "$SESSION_SMOKE_SCRIPT_DEST"
@@ -54,10 +57,14 @@ cleanup_session_smoke() {
         rm -f -- "$WINE_MONO_MSI"
         rmdir -- "$WINE_MONO_DIRECTORY" 2>/dev/null || true
     fi
+    if [[ "$VKD3D_PROTON_STAGED" == "1" ]]; then
+        sudo rm -rf -- "$VKD3D_PROTON_RUNTIME"
+        rmdir -- "$VKD3D_PROTON_DIRECTORY" 2>/dev/null || true
+    fi
 }
 trap cleanup_session_smoke EXIT
 
-for command in lb sudo find sha256sum cargo curl; do
+for command in lb sudo find sha256sum cargo curl zstd; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Required command not found: %s\n' "$command" >&2
         exit 1
@@ -111,6 +118,14 @@ WINE_MONO_STAGED=1
 bash "$ROOT_DIR/scripts/fetch-wine-mono-runtime.sh" "$WINE_MONO_DIRECTORY"
 sudo chown root:root -- "$WINE_MONO_MSI"
 sudo chmod 0644 -- "$WINE_MONO_MSI"
+if [[ -e "$VKD3D_PROTON_DIRECTORY" || -L "$VKD3D_PROTON_DIRECTORY" ]]; then
+    printf "Refusing to overwrite an existing VKD3D-Proton staging directory.\n" >&2
+    exit 1
+fi
+install -d -m 0755 "$VKD3D_PROTON_DIRECTORY"
+VKD3D_PROTON_STAGED=1
+bash "$ROOT_DIR/scripts/fetch-vkd3d-proton-runtime.sh" "$VKD3D_PROTON_DIRECTORY"
+sudo chown -R root:root -- "$VKD3D_PROTON_RUNTIME"
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_prefix_manager.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_prefix_manager.py"

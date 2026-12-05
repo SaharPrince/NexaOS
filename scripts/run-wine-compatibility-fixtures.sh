@@ -12,6 +12,7 @@ if [[ "$#" -ne 0 ]]; then
     exit 2
 fi
 FIXTURE_DIR="/usr/share/nexaos/compat-tests"
+VKD3D_PROTON_DIR="/usr/share/wine/vkd3d-proton/vkd3d-proton-3.2"
 
 # A private virtual display prevents test windows from appearing on or
 # interacting with the user's desktop.
@@ -76,6 +77,7 @@ for fixture in \
     d3d9-x64.exe d3d9-x86.exe \
     d3d10-x64.exe d3d10-x86.exe \
     d3d11-x64.exe d3d11-x86.exe \
+    d3d12-vkd3d-x64.exe d3d12-vkd3d-x86.exe \
     winmm-audio-x64.exe winmm-audio-x86.exe \
     com-automation-x64.exe com-automation-x86.exe \
     dotnet-runtime-x64.exe dotnet-runtime-x86.exe; do
@@ -273,6 +275,78 @@ run_dxvk_program() {
     return 0
 }
 
+run_vkd3d_program() {
+    local label="$1" executable="$2" prefix="$3" architecture="$4" log_directory="$5"
+    local log_file output run_status=0
+    TOTAL=$((TOTAL + 1))
+    mkdir -p -- "$log_directory"
+    log_file="$log_directory/$(basename "$executable" .exe).log"
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        VKD3D_DEBUG=info VKD3D_LOG_FILE="$log_file" VKD3D_SHADER_CACHE_PATH=0 timeout 90s wine "$executable" 2>&1)"; then
+        run_status=0
+    else
+        run_status=$?
+    fi
+    if [[ "$output" == *"NEXAOS_D3D12_UNAVAILABLE"* ]]; then
+        SKIPPED=$((SKIPPED + 1)); OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+        printf 'SKIP: %s — %s\n' "$label" "$output"; return 0
+    fi
+    if [[ "$run_status" -eq 0 && "$output" == *"NEXAOS_D3D12_VKD3D_OFFSCREEN_READBACK_OK"* ]]; then
+        if [[ -s "$log_file" ]] && grep -Fq 'vkd3d-proton - applicationVersion: 3.2.0.' "$log_file"; then
+            PASSED=$((PASSED + 1)); OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
+            printf 'PASS: %s (VKD3D-Proton 3.2 backend log verified)\n' "$label"; return 0
+        fi
+        printf 'FAIL: %s did not prove VKD3D-Proton 3.2 was loaded\n' "$label" >&2
+    elif [[ -s "$log_file" ]] && grep -Eiq \
+        'Required .* extension .* is not supported|Physical device .* does not support required Vulkan version|samplerMirrorClampToEdge is not supported|Robustness2 features not supported|Null descriptor in VK_EXT_robustness2 is not supported|shaderDrawParameters is not supported|Push descriptors are not supported|maintenance5 and/or maintenance6 not supported|Lacking support for VK_EXT_vertex_attribute_divisor|Lacking support for transform feedback|Lacking support for single texel alignment|No physical device available' "$log_file"; then
+        SKIPPED=$((SKIPPED + 1)); OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+        printf 'SKIP: %s — VKD3D-Proton reported missing hard Vulkan features\n' "$label"
+        grep -Ei 'Required .* extension .* is not supported|Physical device .* does not support required Vulkan version|samplerMirrorClampToEdge is not supported|Robustness2 features not supported|Null descriptor in VK_EXT_robustness2 is not supported|shaderDrawParameters is not supported|Push descriptors are not supported|maintenance5 and/or maintenance6 not supported|Lacking support for VK_EXT_vertex_attribute_divisor|Lacking support for transform feedback|Lacking support for single texel alignment|No physical device available' "$log_file" | head -20
+        return 0
+    else
+        printf 'FAIL: %s (Wine exit status %s)\n%s\n' "$label" "$run_status" "$output" >&2
+        [[ -s "$log_file" ]] && sed -n '1,160p' "$log_file" >&2 || true
+    fi
+    FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+    return 1
+}
+
+run_vkd3d_suite() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local setup_script="$VKD3D_PROTON_DIR/setup_vkd3d_proton.sh"
+    local log_directory="$TEMP_DIR/vkd3d-proton-logs-$suffix"
+    local setup_output required_file
+    if [[ "$DXVK_AVAILABLE" -ne 1 ]]; then
+        record_optional_skip "$label Direct3D 12 via VKD3D-Proton 3.2" "DXVK is unavailable; VKD3D-Proton shares DXGI"
+        return 0
+    fi
+    if [[ ! -d "$VKD3D_PROTON_DIR" || -L "$VKD3D_PROTON_DIR" || ! -f "$setup_script" || -L "$setup_script" || ! -x "$setup_script" ]]; then
+        if [[ "$(printenv NEXAOS_REQUIRE_VKD3D 2>/dev/null || true)" == "1" ]]; then
+            printf 'FAIL: required VKD3D-Proton 3.2 runtime is missing\n' >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        else
+            record_optional_skip "$label Direct3D 12 via VKD3D-Proton 3.2" "runtime is not installed"
+        fi
+        return 0
+    fi
+    for required_file in "$VKD3D_PROTON_DIR/x64/d3d12.dll" "$VKD3D_PROTON_DIR/x64/d3d12core.dll" "$VKD3D_PROTON_DIR/x86/d3d12.dll" "$VKD3D_PROTON_DIR/x86/d3d12core.dll"; do
+        if [[ ! -f "$required_file" || -L "$required_file" || "$(stat -c '%u' "$required_file")" != "0" ]]; then
+            printf 'FAIL: required root-owned VKD3D-Proton file missing: %s\n' "$required_file" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1)); return 0
+        fi
+    done
+    if [[ "$(stat -c '%u' "$setup_script")" != "0" ]]; then
+        printf 'FAIL: VKD3D-Proton setup helper is not root-owned\n' >&2
+        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1)); return 0
+    fi
+    if ! setup_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 180s "$setup_script" install 2>&1)"; then
+        printf 'FAIL: %s VKD3D-Proton prefix setup\n%s\n' "$label" "$setup_output" >&2
+        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1)); return 0
+    fi
+    printf 'Installed VKD3D-Proton 3.2 into disposable %s prefix.\n' "$label"
+    run_vkd3d_program "$label Direct3D 12 via VKD3D-Proton 3.2" "$FIXTURE_DIR/d3d12-vkd3d-$suffix.exe" "$prefix" "$architecture" "$log_directory" || true
+}
+
 run_dxvk_suite() {
     local label="$1"
     local prefix="$2"
@@ -285,6 +359,7 @@ run_dxvk_suite() {
         record_optional_skip "$label Direct3D 9 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
         record_optional_skip "$label Direct3D 10 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
         record_optional_skip "$label Direct3D 11 via DXVK/Vulkan" "$DXVK_SKIP_REASON"
+        run_vkd3d_suite "$label" "$prefix" "$architecture" "$suffix"
         return 0
     fi
 
@@ -294,6 +369,7 @@ run_dxvk_suite() {
         TOTAL=$((TOTAL + 3))
         FAILED=$((FAILED + 3))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 3))
+        record_optional_skip "$label Direct3D 12 via VKD3D-Proton 3.2" "DXVK setup failed; no shared DXGI"
         return 0
     fi
 
@@ -306,6 +382,7 @@ run_dxvk_suite() {
     run_dxvk_program "$label Direct3D 11 via DXVK/Vulkan" \
         "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_SHADER_OFFSCREEN_READBACK_OK" \
         "$prefix" "$architecture" "d3d11" "$log_directory" || true
+    run_vkd3d_suite "$label" "$prefix" "$architecture" "$suffix"
 }
 
 install_wine_mono() {
@@ -333,9 +410,9 @@ run_architecture() {
     mkdir -p -- "$prefix"
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wineboot --init 2>&1)"; then
         printf 'FAIL: %s Wine prefix initialization\n%s\n' "$label" "$output" >&2
-        FAILED=$((FAILED + 14))
-        TOTAL=$((TOTAL + 14))
-        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 6))
+        FAILED=$((FAILED + 16))
+        TOTAL=$((TOTAL + 16))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 7))
         return 0
     fi
 
@@ -386,11 +463,11 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 24 project-owned fixture binaries; 30 runtime checks; no user-selected EXE files\n'
+printf 'Scope: 26 project-owned fixture binaries; 32 runtime checks; no user-selected EXE files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
-printf 'Optional: Direct3D 10/11, .NET Framework, and DXVK/Vulkan rendering when supported\n'
+printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Environment: temporary Wine prefixes and private virtual X display\n'
+printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
 run_architecture "32-bit" "win32" "x86" "$PREFIX32"
 

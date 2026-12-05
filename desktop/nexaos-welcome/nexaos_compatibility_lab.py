@@ -40,9 +40,11 @@ class CompatibilityTestLabDialog(QDialog):
             "Run NexaOS-owned 32-bit and 64-bit tests for Win32 APIs, GUI "
             "controls, GDI, Shell/COM, WinSock 2.2 loopback TCP, WinMM "
             "audio-device discovery, OLE Automation, Direct3D 9/10 rendering, "
-            "and Direct3D 11 HLSL off-screen shader rendering. "
-            ".NET Framework and DXVK-over-Vulkan checks run when supported "
-            "(DXVK requires Vulkan 1.3+). Audio playback is not tested here. "
+            "Direct3D 11 HLSL off-screen shader rendering, and Direct3D 12 "
+            "command-queue/resource readback via VKD3D-Proton 3.2. "
+            ".NET Framework, DXVK, and D3D12 run when supported "
+            "(VKD3D-Proton needs Vulkan 1.3 features and DXVK shared DXGI). "
+            "Audio playback is not tested here. "
             "Tests use disposable Wine prefixes "
             "and a private virtual display; no external EXE files are accepted."
         )
@@ -105,7 +107,7 @@ class CompatibilityTestLabDialog(QDialog):
 
         self.output.clear()
         self.status_label.setText(
-            "Running 32/64-bit owned API, loopback-network, audio-discovery, COM, and graphics fixtures…"
+            "Running 32/64-bit owned API, loopback-network, audio-discovery, COM, D3D9–12, and graphics fixtures…"
         )
         self.run_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
@@ -149,8 +151,9 @@ class CompatibilityTestLabDialog(QDialog):
         self._append_output()
         if exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0:
             self.status_label.setText(
-                "Required API checks passed. Optional D3D10/D3D11, DXVK, or .NET "
-                "checks may be skipped; audio playback still needs hardware testing."
+                "Required API checks passed. Optional D3D10/D3D11/D3D12, VKD3D-Proton, DXVK, "
+                "or .NET checks may be skipped when the driver lacks features; "
+                "audio playback still needs hardware testing."
             )
         elif exit_status == QProcess.ExitStatus.CrashExit:
             self.status_label.setText(
