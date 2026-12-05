@@ -8,10 +8,13 @@ if [[ "$#" -gt 0 && "$1" == "--xvfb-child" ]]; then
     shift
 fi
 if [[ "$#" -ne 0 ]]; then
-    printf 'This runner accepts no user-selected executable or fixture path.\n' >&2
+    printf 'This runner accepts no user-selected executable, installer, or fixture path.\n' >&2
     exit 2
 fi
 FIXTURE_DIR="/usr/share/nexaos/compat-tests"
+MSI_PRODUCT_CODE="{3C7D5EB3-23D5-4C4E-9E19-4A2F67A7D201}"
+MSI_MARKER_FILE="nexaos-msi-marker.txt"
+MSI_MARKER_CONTENT="NEXAOS_MSI_COMPATIBILITY_FIXTURE_V1"
 VKD3D_PROTON_DIR="/usr/share/wine/vkd3d-proton/vkd3d-proton-3.2"
 
 # A private virtual display prevents test windows from appearing on or
@@ -88,6 +91,14 @@ for fixture in \
     fi
 done
 
+for installer in nexaos-msi-smoke-x64.msi nexaos-msi-smoke-x86.msi; do
+    path="$FIXTURE_DIR/$installer"
+    if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
+        printf 'A required NexaOS-owned MSI fixture is missing or invalid: %s\n' "$installer" >&2
+        exit 2
+    fi
+done
+
 # Only inspect a root-owned, system-installed Wine Mono payload.
 # User-selected MSI files are never accepted or executed.
 DOTNET_MONO_MSI=""
@@ -144,6 +155,57 @@ run_program() {
     fi
     PASSED=$((PASSED + 1))
     printf 'PASS: %s\n' "$label"
+    return 0
+}
+
+run_msi_installer_suite() {
+    local label="$1"
+    local installer="$2"
+    local prefix="$3"
+    local architecture="$4"
+    local output=""
+    local marker_path=""
+    local failure_reason=""
+    local -a marker_paths=()
+
+    TOTAL=$((TOTAL + 1))
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s wine msiexec /i "$installer" /qn /norestart 2>&1)"; then
+        printf 'FAIL: %s MSI installation failed\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    while IFS= read -r -d '' marker_path; do
+        marker_paths+=("$marker_path")
+    done < <(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print0)
+    if [[ "${#marker_paths[@]}" -ne 1 ]]; then
+        failure_reason="installation produced ${#marker_paths[@]} marker files; expected exactly one"
+    elif ! grep -Fqx -- "$MSI_MARKER_CONTENT" "${marker_paths[0]}"; then
+        failure_reason="installed marker contents did not match"
+    fi
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s wine msiexec /x "$MSI_PRODUCT_CODE" /qn /norestart 2>&1)"; then
+        failure_reason="${failure_reason:+$failure_reason; }MSI uninstall failed: $output"
+    fi
+
+    marker_paths=()
+    while IFS= read -r -d '' marker_path; do
+        marker_paths+=("$marker_path")
+    done < <(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print0)
+    if [[ "${#marker_paths[@]}" -ne 0 ]]; then
+        failure_reason="${failure_reason:+$failure_reason; }uninstall left marker files behind"
+    fi
+
+    if [[ -n "$failure_reason" ]]; then
+        printf 'FAIL: %s MSI install/uninstall lifecycle: %s\n' "$label" "$failure_reason" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s MSI install/uninstall lifecycle\n' "$label"
     return 0
 }
 
@@ -527,12 +589,14 @@ run_architecture() {
     mkdir -p -- "$prefix"
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wineboot --init 2>&1)"; then
         printf 'FAIL: %s Wine prefix initialization\n%s\n' "$label" "$output" >&2
-        FAILED=$((FAILED + 16))
-        TOTAL=$((TOTAL + 16))
+        FAILED=$((FAILED + 17))
+        TOTAL=$((TOTAL + 17))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 7))
         return 0
     fi
 
+    run_msi_installer_suite "$label" "$FIXTURE_DIR/nexaos-msi-smoke-$suffix.msi" \
+        "$prefix" "$architecture" || true
     run_program "$label basic process startup" "$FIXTURE_DIR/hello-$suffix.exe" \
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
@@ -580,7 +644,7 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 26 project-owned fixture binaries; 32 runtime checks; no user-selected EXE files\n'
+printf 'Scope: 26 project-owned PE programs and 2 MSI packages; 34 runtime checks; no user-selected EXE/MSI files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'

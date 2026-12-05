@@ -27,6 +27,7 @@ class CompatibilityTestLabDialogTests(unittest.TestCase):
         self.assertIn("Direct3D 12", dialog.scope_label.text())
         self.assertIn("VKD3D-Proton 3.2", dialog.scope_label.text())
         self.assertIn("Vulkan 1.3 features", dialog.scope_label.text())
+        self.assertIn("MSI install/uninstall", dialog.scope_label.text())
         self.assertIn("WinSock 2.2 loopback TCP", dialog.scope_label.text())
         self.assertIn(".NET Framework", dialog.scope_label.text())
         self.assertIn("DXVK", dialog.scope_label.text())

@@ -59,6 +59,7 @@ jobs:
             libgl1-mesa-dri:i386 \
             mingw-w64 \
             mono-mcs \
+            wixl \
             xvfb \
             xauth \
             xfonts-base \

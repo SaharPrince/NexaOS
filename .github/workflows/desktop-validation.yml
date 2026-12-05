@@ -83,6 +83,8 @@ jobs:
           test -s engine/windows-compat/tests/fixtures/d3d9_smoke.c
           test -s engine/windows-compat/tests/fixtures/d3d11_smoke.c
           test -s engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs
+          test -s engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs
+          test -s engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'libgl1:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'xvfb' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot

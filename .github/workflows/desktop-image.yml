@@ -104,6 +104,7 @@ jobs:
             x11-apps \
             mingw-w64 \
             mono-mcs \
+            wixl \
             curl \
             imagemagick \
             python3-pyqt6

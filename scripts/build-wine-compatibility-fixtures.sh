@@ -9,7 +9,7 @@ fi
 ROOT_DIR="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd)"
 OUTPUT_DIR="$1"
 
-for command in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc x86_64-w64-mingw32-g++ i686-w64-mingw32-g++ mcs; do
+for command in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc x86_64-w64-mingw32-g++ i686-w64-mingw32-g++ mcs wixl; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing Windows fixture build dependency: %s\n' "$command" >&2
         exit 2
@@ -29,8 +29,10 @@ D3D12_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d12_vkd3d_smoke.c
 AUDIO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winmm_audio_smoke.c"
 AUTOMATION_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_automation_smoke.c"
 DOTNET_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs"
+MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
+MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
 
-for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE"; do
+for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -66,6 +68,16 @@ i686-w64-mingw32-gcc -static -O2 "$AUTOMATION_SOURCE" -lole32 -loleaut32 -luuid 
 mcs -optimize+ -platform:x64 -out:"$OUTPUT_DIR/dotnet-runtime-x64.exe" "$DOTNET_SOURCE"
 mcs -optimize+ -platform:x86 -out:"$OUTPUT_DIR/dotnet-runtime-x86.exe" "$DOTNET_SOURCE"
 
+# Fixed owned MSI packages contain one text marker file, no custom actions,
+# and no executable payloads. Select the correct Program Files folder for
+# each package architecture.
+wixl --arch X64 -D "ProgramFilesFolder=ProgramFiles64Folder" \
+    -D "SourceDir=$ROOT_DIR/engine/windows-compat/tests/fixtures" \
+    -o "$OUTPUT_DIR/nexaos-msi-smoke-x64.msi" "$MSI_SOURCE"
+wixl --arch X86 -D "ProgramFilesFolder=ProgramFilesFolder" \
+    -D "SourceDir=$ROOT_DIR/engine/windows-compat/tests/fixtures" \
+    -o "$OUTPUT_DIR/nexaos-msi-smoke-x86.msi" "$MSI_SOURCE"
+
 FIXTURE_COUNT=0
 for fixture in \
     hello-x64.exe hello-x86.exe \
@@ -89,4 +101,12 @@ for fixture in \
     FIXTURE_COUNT=$((FIXTURE_COUNT + 1))
 done
 
-printf 'Built %d NexaOS-owned Windows test fixtures in %s\n' "$FIXTURE_COUNT" "$OUTPUT_DIR"
+for installer in nexaos-msi-smoke-x64.msi nexaos-msi-smoke-x86.msi; do
+    if [[ ! -s "$OUTPUT_DIR/$installer" ]]; then
+        printf 'MSI fixture build produced no package: %s\n' "$installer" >&2
+        exit 1
+    fi
+    chmod 0644 "$OUTPUT_DIR/$installer"
+done
+
+printf 'Built %d NexaOS-owned PE fixtures and 2 MSI installer fixtures in %s\n' "$FIXTURE_COUNT" "$OUTPUT_DIR"

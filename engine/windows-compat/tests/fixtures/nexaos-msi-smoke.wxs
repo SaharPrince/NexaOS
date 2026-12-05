@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="3C7D5EB3-23D5-4C4E-9E19-4A2F67A7D201"
+           Name="NexaOS MSI Compatibility Fixture"
+           Language="1033"
+           Version="1.0.0"
+           Manufacturer="NexaOS Project"
+           UpgradeCode="D66B2C39-DA2A-4D53-A0D4-4A1EAF198B44">
+    <Package Id="*"
+             Keywords="Installer"
+             Description="NexaOS-owned Windows Installer compatibility fixture"
+             Manufacturer="NexaOS Project"
+             InstallerVersion="100"
+             Languages="1033"
+             Compressed="yes"
+             SummaryCodepage="1252" />
+    <Media Id="1" Cabinet="NexaOSCompat.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="$(var.ProgramFilesFolder)" Name="PFiles">
+        <Directory Id="INSTALLDIR" Name="NexaOS Compatibility Fixture">
+          <Component Id="MarkerFileComponent"
+                     Guid="0B87A04E-2D5B-411C-A8F8-393B63FC17B4">
+            <File Id="MarkerFile"
+                  Name="nexaos-msi-marker.txt"
+                  Source="$(var.SourceDir)/nexaos-msi-marker.txt"
+                  DiskId="1"
+                  KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Complete" Title="NexaOS MSI Compatibility Fixture" Level="1">
+      <ComponentRef Id="MarkerFileComponent" />
+    </Feature>
+  </Product>
+</Wix>

@@ -17,7 +17,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - No shell is invoked and user-provided filenames are never used to construct a command.
 - The browser does not open, modify, rename, delete, copy, move, or execute existing files. Double-clicking a folder navigates; selecting a regular file only shows a status message; a .exe selection uses the preview-only Rust controller.
 - The sole write operation is creating a new child folder in the current directory. The name must be one valid path component; creation is descriptor-relative, does not follow symbolic links, and never overwrites an existing item.
-- The Compatibility Test Lab has no file picker or caller-supplied executable path. It runs only root-installed NexaOS fixture binaries from a fixed directory.
+- The Compatibility Test Lab has no file picker or caller-supplied executable or installer path. It runs only NexaOS-owned PE fixtures and two fixed MSI packages from a system fixture directory.
 - No file association is registered for .exe files.
 - The Python browser calls a fixed, unprivileged Rust controller helper using bounded JSON, a structured argument array, closed inherited file descriptors, and a short timeout. The helper remains preview-only and never starts a process.
 - Lab runs use disposable Wine prefixes under `/tmp`, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.
@@ -71,13 +71,16 @@ and the required i386 graphics userspace packages. Steam downloads Proton after
 the user enables Steam Play. NexaOS Welcome includes a read-only compatibility
 status panel for Wine, Steam, and locally installed Proton tools.
 
-The image build compiles project-owned 32-bit and 64-bit PE fixtures on the
-build host and embeds only those binaries in the image; MinGW and Mono C#
-compilers are not installed on the desktop. It also includes the pinned
+The image build compiles project-owned 32-bit and 64-bit PE fixtures and two
+minimal x86/x64 MSI packages on the build host; MinGW, Mono C#, and the Wixl MSI
+authoring tool are not installed on the desktop. The MSI packages contain only
+a text marker file and no custom actions or executable payloads. It also includes the pinned
 Wine Mono 10.4.1 installer (SHA-256 verified) so the Compatibility Test Lab
 can install the Windows .NET Framework runtime into disposable test prefixes,
 without changing the user's managed prefixes. The lab runs the fixtures
-through Wine on a private Xvfb display. The suite checks Direct3D 9 and
+through Wine on a private Xvfb display. It also installs and uninstalls the
+fixed MSI fixture in disposable 32-bit and 64-bit prefixes, verifying marker
+file creation and removal. The suite checks Direct3D 9 and
 optionally Direct3D 10/11 render/readback in both architectures. When the
 packaged DXVK setup tool and a Vulkan 1.3+ device are available, it also runs
 owned D3D9/10/11 fixtures through DXVK in disposable prefixes and requires

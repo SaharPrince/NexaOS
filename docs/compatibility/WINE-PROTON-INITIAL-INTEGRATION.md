@@ -37,7 +37,8 @@ version, graphics, drives, audio, and DLL/library behavior. The manager launches
 only the system Wine configuration utility, not user-provided Windows applications.
 
 The Compatibility Test Lab has no file picker and runs only the twenty-six
-project-owned, image-installed fixture binaries through the fixed runner.
+project-owned PE fixture binaries and two fixed, project-owned MSI packages
+through the fixed runner.
 Compatibility packaging and testing can progress independently of general
 application launch; normal desktop launch of arbitrary Windows programs
 remains disabled. No unknown installers are used as compatibility probes.
@@ -45,20 +46,26 @@ remains disabled. No unknown installers are used as compatibility probes.
 ## Repeatable Wine validation
 
 `scripts/build-wine-compatibility-fixtures.sh` compiles project-owned 32-bit
-and 64-bit Windows PE test programs with MinGW-w64 and managed assemblies with
-`mono-mcs` on the image-builder or CI host. The final image does not contain
-either compiler. The image builder and CI also download the Wine Mono 10.4.1
+and 64-bit Windows PE test programs with MinGW-w64, managed assemblies with
+`mono-mcs`, and two minimal MSI packages with Debian's `wixl` on the
+image-builder or CI host. The final image does not contain those compilers or
+the MSI authoring tool. The image builder and CI also download the Wine Mono 10.4.1
 installer and verify its pinned SHA-256 before staging it at
-`/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains the
-twenty-six small test fixtures and this runtime installer, not the compiler
+`/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains the twenty-six PE test programs, two MSI package
+fixtures, and this runtime installer, not the compiler or MSI authoring
 toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed fixture
 list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
 on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
 runner as an unprivileged user; the desktop lab invokes the same runner from
-the installed image. The twenty-six binaries produce thirty-two runtime
+the installed image. The twenty-six PE binaries and two MSI packages produce thirty-four runtime
 checks across the two architectures. The suite currently checks:
 
+- Windows Installer lifecycle using two project-owned x86/x64 MSI packages.
+  Each package contains only a fixed text marker file and has no custom actions
+  or executable payloads. The runner installs the matching package with
+  `msiexec`, verifies the installed marker content, uninstalls by ProductCode,
+  and verifies that the marker file is removed from the disposable prefix.
 - Basic executable startup and clean process exit.
 - Win32 temporary-file create, write, seek, read, compare, and delete.
 - HKCU registry key/value create, query, validation, and cleanup.
@@ -148,8 +155,10 @@ checks across the two architectures. The suite currently checks:
   Missing Vulkan prerequisites produce explicit skips; an attempted DXVK test
   that fails to render or produce its DXVK log is a failure.
 
-The Windows-compatibility CI job installs Debian Trixie's DXVK packages for
-both architectures, Mesa Vulkan drivers, the Vulkan loader, and Vulkan tools.
+The Windows-compatibility CI job installs Debian Trixie's `wixl` build tool,
+DXVK packages for both architectures, Mesa Vulkan drivers, the Vulkan loader,
+and Vulkan tools. `wixl` is used only to author the fixed test packages and
+is not added to the desktop image.
 It sets `NEXAOS_REQUIRE_DXVK=1`, so CI fails rather than silently skipping if
 the required DXVK/Vulkan test environment is unavailable. DXVK is not added
 to the default desktop package list in this step; no ISO build is triggered.
@@ -210,6 +219,7 @@ Implemented by this slice:
 - WinMM audio device discovery and multimedia timer API checks.
 - COM/OLE Automation VARIANT, BSTR, SAFEARRAY, and IStream round-trip checks.
 - WinSock 2.2 local-loopback TCP client/server round-trip checks in both architectures.
+- Windows Installer install/uninstall lifecycle checks for project-owned x86/x64 MSI packages.
 
 Still required before normal Windows app launch:
 - Reviewed per-application process/filesystem isolation and descriptor hygiene.
