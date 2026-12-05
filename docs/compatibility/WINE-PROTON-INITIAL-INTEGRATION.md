@@ -105,7 +105,15 @@ checks across the two architectures. The suite currently checks:
   fixtures. Each re-run must emit the fixture's pixel-verification marker and
   create the corresponding per-API DXVK log containing DXVK's startup marker.
   This prevents a WineD3D pass from being misreported as a DXVK pass. The
-  DXVK suite covers D3D9, D3D10, and D3D11 in both architectures. Missing Vulkan
+  DXVK suite covers D3D9, D3D10, and D3D11 in both architectures. Debian Trixie's
+  DXVK 2.6+ds-1 setup helper may create dangling `d3d10.dll` and
+  `d3d10_1.dll` links even though those helper DLLs were dropped upstream.
+  After installing DXVK, the runner removes only those two dangling links from
+  its disposable test prefix; it preserves regular files and valid symlinks.
+  This restores Wine's builtin D3D10 front-end, which forwards device creation
+  to the DXVK `d3d10core.dll`. Debian fixed the packaging issue in DXVK
+  2.6.2-1; the local guard keeps the Trixie 2.6 CI baseline reliable without
+  pulling a different distribution package into NexaOS. Missing Vulkan
   prerequisites produce explicit skips; an attempted DXVK test that fails to
   render or produce its DXVK log is a failure.
 
