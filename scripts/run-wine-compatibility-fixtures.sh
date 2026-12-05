@@ -225,7 +225,22 @@ run_dxvk_program() {
         done
     fi
 
-    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
+    if [[ "$api" == "d3d10" ]]; then
+        # DXVK 2.6 dropped its own d3d10.dll/d3d10_1.dll front-ends, but
+        # Debian 2.6+ds-1's dxvk-setup still adds native overrides for them.
+        # Force Wine's builtin D3D10 front-end for this one process; it forwards
+        # D3D10CreateDevice to the native DXVK d3d10core.dll. Keep d3d10core,
+        # d3d11, and dxgi's DXVK-native prefix overrides unchanged.
+        printf 'DXVK D3D10 loader mode: builtin d3d10/d3d10_1 front-end, native DXVK core\n'
+        if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
+            WINEDLLOVERRIDES="d3d10=b,d3d10_1=b" \
+            DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
+            timeout 60s wine "$executable" 2>&1)"; then
+            run_status=0
+        else
+            run_status=$?
+        fi
+    elif output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
         DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
         timeout 60s wine "$executable" 2>&1)"; then
         run_status=0
@@ -263,34 +278,6 @@ run_dxvk_program() {
     return 0
 }
 
-repair_debian_dxvk_d3d10_symlinks() {
-    local prefix="$1"
-    local architecture="$2"
-    local directory
-    local dll
-    local path
-    local -a windows_directories=("$prefix/drive_c/windows/system32")
-
-    if [[ "$architecture" == "win64" ]]; then
-        windows_directories+=("$prefix/drive_c/windows/syswow64")
-    fi
-
-    # Debian dxvk 2.6+ds-1 briefly installed broken links for d3d10.dll and
-    # d3d10_1.dll, which DXVK stopped shipping in upstream 2.0. The packaging
-    # fix landed in 2.6.2-1. Remove only dangling symlinks from this disposable
-    # prefix so Wine's builtin D3D10 front-end can forward to DXVK d3d10core.
-    # Preserve regular files and valid symlinks; never touch a managed prefix.
-    for directory in "\${windows_directories[@]}"; do
-        for dll in d3d10.dll d3d10_1.dll; do
-            path="$directory/$dll"
-            if [[ -L "$path" && ! -e "$path" ]]; then
-                printf 'Repairing Debian DXVK 2.6 dangling helper symlink: %s\n' "$path"
-                rm -f -- "$path"
-            fi
-        done
-    done
-}
-
 run_dxvk_suite() {
     local label="$1"
     local prefix="$2"
@@ -314,8 +301,6 @@ run_dxvk_suite() {
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 3))
         return 0
     fi
-
-    repair_debian_dxvk_d3d10_symlinks "$prefix" "$architecture"
 
     run_dxvk_program "$label Direct3D 9 via DXVK/Vulkan" \
         "$FIXTURE_DIR/d3d9-$suffix.exe" "NEXAOS_D3D9_RENDER_READBACK_OK" \
