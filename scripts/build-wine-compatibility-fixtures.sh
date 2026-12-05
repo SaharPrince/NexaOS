@@ -9,7 +9,7 @@ fi
 ROOT_DIR="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd)"
 OUTPUT_DIR="$1"
 
-for command in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
+for command in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc mcs; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing Windows fixture build dependency: %s\n' "$command" >&2
         exit 2
@@ -21,8 +21,11 @@ API_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_api_smoke.c"
 GUI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gui_smoke.c"
 GDI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gdi_smoke.c"
 SHELL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_shell_smoke.c"
+D3D9_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d9_smoke.c"
+D3D11_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d11_smoke.c"
+DOTNET_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs"
 
-for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE"; do
+for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$D3D9_SOURCE" "$D3D11_SOURCE" "$DOTNET_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -41,12 +44,22 @@ i686-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$OUTPUT_DIR/
 x86_64-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$OUTPUT_DIR/win32-shell-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$OUTPUT_DIR/win32-shell-x86.exe"
 
+x86_64-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$D3D11_SOURCE" -ld3d11 -o "$OUTPUT_DIR/d3d11-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$D3D11_SOURCE" -ld3d11 -o "$OUTPUT_DIR/d3d11-x86.exe"
+mcs -optimize+ -platform:x64 -out:"$OUTPUT_DIR/dotnet-runtime-x64.exe" "$DOTNET_SOURCE"
+mcs -optimize+ -platform:x86 -out:"$OUTPUT_DIR/dotnet-runtime-x86.exe" "$DOTNET_SOURCE"
+
 for fixture in \
     hello-x64.exe hello-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
-    win32-shell-x64.exe win32-shell-x86.exe; do
+    win32-shell-x64.exe win32-shell-x86.exe \
+    d3d9-x64.exe d3d9-x86.exe \
+    d3d11-x64.exe d3d11-x86.exe \
+    dotnet-runtime-x64.exe dotnet-runtime-x86.exe; do
     if [[ ! -s "$OUTPUT_DIR/$fixture" ]]; then
         printf 'Fixture compilation produced no executable: %s\n' "$fixture" >&2
         exit 1
@@ -54,4 +67,4 @@ for fixture in \
     chmod 0644 "$OUTPUT_DIR/$fixture"
 done
 
-printf 'Built 10 NexaOS-owned Windows test fixtures in %s\n' "$OUTPUT_DIR"
+printf 'Built 16 NexaOS-owned Windows test fixtures in %s\n' "$OUTPUT_DIR"

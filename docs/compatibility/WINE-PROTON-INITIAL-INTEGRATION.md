@@ -36,7 +36,7 @@ prefix, including the settings exposed by the installed Wine build for Windows
 version, graphics, drives, audio, and DLL/library behavior. The manager launches
 only the system Wine configuration utility, not user-provided Windows applications.
 
-The Compatibility Test Lab has no file picker and runs only the ten
+The Compatibility Test Lab has no file picker and runs only the sixteen
 project-owned, image-installed fixture binaries through the fixed runner.
 Compatibility packaging and testing can progress independently of general
 application launch; normal desktop launch of arbitrary Windows programs
@@ -68,6 +68,16 @@ currently checks:
 - Shell and COM behavior: legacy and known-folder app-data discovery, COM
   apartment initialization, Windows Shell Link creation, persistence, reload,
   and target-path verification.
+- Direct3D 9 device creation, render-target clear, off-screen readback, pixel
+  verification, and presentation in both 32-bit and 64-bit Wine prefixes.
+- Direct3D 11 device creation, render-target clear, staging-resource copy, and
+  pixel readback when Wine and the active OpenGL renderer expose that capability.
+- A managed .NET Framework 4.x fixture that exercises managed file I/O, HKCU
+  registry access, and thread synchronization. The image builder compiles the
+  managed assemblies with Debian's `mono-mcs`; that compiler is not installed
+  in the final image. The runner installs Wine Mono into each temporary prefix
+  only when a root-owned system Wine Mono MSI is present. Otherwise it reports
+  the .NET test as **SKIP**, not as a pass.
 
 The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. On the desktop, the lab uses
@@ -76,17 +86,22 @@ temporary cache when the run finishes. The fixtures use temporary files and a
 dedicated test registry key, make no network requests, and do not access
 personal data or third-party software.
 
-This test suite measures only the tested APIs and Wine build. It does not prove
-.NET, installer, Direct3D, anti-cheat, or game compatibility. Those require
-separate project-owned fixtures and hardware-specific evidence.
+This test suite measures only the listed APIs and Wine build. A skipped .NET
+test means no system Wine Mono runtime payload was available; it does not mean
+managed applications are supported. The Direct3D tests cover only the explicit
+D3D9 and D3D11 operations above. They do not prove D3D10/12, broad game
+compatibility, anti-cheat support, or compatibility on physical GPUs. Those
+require separate project-owned fixtures and hardware-specific evidence.
 
 ## Proton and graphics caveats
 
 Steam downloads the selected Proton version after the user enables Steam Play.
 Proton uses Wine plus additional components; graphics translation depends on
 the GPU, Mesa or vendor driver, Vulkan support, and the selected Proton build.
-Older integrated GPUs may lack a supported Vulkan path, and a successful Wine
-smoke test is not evidence that a game will render correctly.
+The first Direct3D tests exercise Wine's built-in wined3d path and do not
+require installing DXVK or another Vulkan translation layer. Older integrated
+GPUs may lack a supported Vulkan path, and a successful virtual-display smoke
+test is not evidence that a game will render correctly on physical hardware.
 
 NexaOS only reports compatibility that has actually been tested. Anti-cheat
 support is restricted to vendor- and publisher-approved configurations. No
@@ -100,7 +115,10 @@ Implemented by this slice:
 - i386 package architecture and 32-bit graphics libraries for Steam/Wine.
 - Windows Compatibility status UI and Proton installation discovery.
 - NexaOS-managed Wine prefix lifecycle and UI.
-- Project-owned 32-bit and 64-bit Wine API and GUI-control smoke applications.
+- Project-owned 32-bit and 64-bit Wine API, GUI, GDI, Shell/COM, and Direct3D
+  9 smoke applications.
+- Optional Direct3D 11 rendering/readback capability checks.
+- Optional managed .NET Framework fixture build and Wine Mono runtime detection.
 
 Still required before normal Windows app launch:
 - Reviewed per-application process/filesystem isolation and descriptor hygiene.

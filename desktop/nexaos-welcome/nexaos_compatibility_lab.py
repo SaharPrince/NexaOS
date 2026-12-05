@@ -36,15 +36,15 @@ class CompatibilityTestLabDialog(QDialog):
         heading.setStyleSheet("font-size: 22px; font-weight: 700;")
         layout.addWidget(heading)
 
-        explanation = QLabel(
-            "Run the NexaOS-owned 32-bit and 64-bit test suite for Windows "
-            "process startup, Win32 APIs, GUI controls, GDI, and Shell/COM. "
-            "The tests use temporary Wine prefixes and a private virtual "
-            "display. They do not open personal prefixes or accept external "
-            "EXE files."
+        self.scope_label = QLabel(
+            "Run NexaOS-owned 32-bit and 64-bit tests for Win32 APIs, GUI "
+            "controls, GDI, Shell/COM, and Direct3D 9 rendering. Direct3D 11 "
+            "and .NET Framework tests run when their runtime or graphics "
+            "capabilities are available. Tests use temporary Wine prefixes "
+            "and a private virtual display; no external EXE files are accepted."
         )
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
+        self.scope_label.setWordWrap(True)
+        layout.addWidget(self.scope_label)
 
         self.status_label = QLabel(
             "Ready. Only NexaOS-owned test fixtures are available."
@@ -102,7 +102,7 @@ class CompatibilityTestLabDialog(QDialog):
 
         self.output.clear()
         self.status_label.setText(
-            "Running 10 owned fixtures in isolated temporary prefixes…"
+            "Running 16 owned fixtures in isolated temporary prefixes…"
         )
         self.run_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
@@ -146,7 +146,8 @@ class CompatibilityTestLabDialog(QDialog):
         self._append_output()
         if exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0:
             self.status_label.setText(
-                "Passed: all 10 NexaOS-owned compatibility tests."
+                "Required compatibility tests passed. Optional graphics or .NET "
+                "checks may be reported as skipped; review the detailed results."
             )
         elif exit_status == QProcess.ExitStatus.CrashExit:
             self.status_label.setText(

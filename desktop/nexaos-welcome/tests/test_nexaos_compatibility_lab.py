@@ -21,6 +21,10 @@ class CompatibilityTestLabDialogTests(unittest.TestCase):
         self.assertFalse(dialog.cancel_button.isEnabled())
         self.assertFalse(hasattr(dialog, "executable_picker"))
         self.assertIn("NexaOS-owned", dialog.status_label.text())
+        self.assertIn("Direct3D 9", dialog.scope_label.text())
+        self.assertIn("Direct3D 11", dialog.scope_label.text())
+        self.assertIn(".NET Framework", dialog.scope_label.text())
+        self.assertIn("no external EXE files", dialog.scope_label.text())
         dialog.close()
 
     def test_default_runner_is_a_fixed_system_helper(self) -> None:

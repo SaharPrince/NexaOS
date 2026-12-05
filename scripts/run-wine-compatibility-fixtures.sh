@@ -23,7 +23,7 @@ if [[ "$UNDER_XVFB" -eq 0 ]]; then
     exec xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" "$0" --xvfb-child
 fi
 
-for command in wine wineboot wineserver timeout; do
+for command in wine wineboot wineserver timeout stat; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing Wine compatibility test dependency: %s\n' "$command" >&2
         exit 2
@@ -40,11 +40,23 @@ for fixture in \
     win32-api-x64.exe win32-api-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
-    win32-shell-x64.exe win32-shell-x86.exe; do
+    win32-shell-x64.exe win32-shell-x86.exe \
+    d3d9-x64.exe d3d9-x86.exe \
+    d3d11-x64.exe d3d11-x86.exe \
+    dotnet-runtime-x64.exe dotnet-runtime-x86.exe; do
     path="$FIXTURE_DIR/$fixture"
     if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
         printf 'A required NexaOS-owned test fixture is missing or invalid: %s\n' "$fixture" >&2
         exit 2
+    fi
+done
+
+# Only inspect a root-owned, system-installed Wine Mono payload.
+# User-selected MSI files are never accepted or executed.
+DOTNET_MONO_MSI=""
+for candidate in /usr/share/wine/mono/wine-mono-*.msi /usr/share/wine-development/mono/wine-mono-*.msi; do
+    if [[ -f "$candidate" && ! -L "$candidate" && "$(stat -c '%u' "$candidate")" == "0" ]]; then
+        DOTNET_MONO_MSI="$candidate"
     fi
 done
 
@@ -56,7 +68,11 @@ PREFIX64="$TEMP_DIR/prefix-win64"
 PREFIX32="$TEMP_DIR/prefix-win32"
 TOTAL=0
 PASSED=0
+SKIPPED=0
 FAILED=0
+OPTIONAL_PASSED=0
+OPTIONAL_SKIPPED=0
+OPTIONAL_FAILED=0
 
 cleanup() {
     for prefix in "$PREFIX64" "$PREFIX32"; do
@@ -94,6 +110,64 @@ run_program() {
     return 0
 }
 
+run_optional_program() {
+    local label="$1"
+    local executable="$2"
+    local success_marker="$3"
+    local unavailable_marker="$4"
+    local prefix="$5"
+    local architecture="$6"
+    local output
+    TOTAL=$((TOTAL + 1))
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wine "$executable" 2>&1)"; then
+        printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" == *"$success_marker"* ]]; then
+        PASSED=$((PASSED + 1))
+        OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
+        printf 'PASS: %s\n' "$label"
+        return 0
+    fi
+    if [[ "$output" == *"$unavailable_marker"* ]]; then
+        SKIPPED=$((SKIPPED + 1))
+        OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+        printf 'SKIP: %s — %s\n' "$label" "$output"
+        return 0
+    fi
+    printf 'FAIL: %s did not report success or an explicit unsupported result\n%s\n' "$label" "$output" >&2
+    FAILED=$((FAILED + 1))
+    OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+    return 1
+}
+
+record_optional_skip() {
+    local label="$1"
+    local reason="$2"
+    TOTAL=$((TOTAL + 1))
+    SKIPPED=$((SKIPPED + 1))
+    OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+    printf 'SKIP: %s — %s\n' "$label" "$reason"
+}
+
+install_wine_mono() {
+    local label="$1"
+    local prefix="$2"
+    local architecture="$3"
+    local output
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 120s wine msiexec /i "$DOTNET_MONO_MSI" /qn /norestart 2>&1)"; then
+        printf 'FAIL: %s Wine Mono installation\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    printf 'Installed the packaged Wine Mono runtime in the temporary %s prefix.\n' "$label"
+    return 0
+}
+
 run_architecture() {
     local label="$1"
     local architecture="$2"
@@ -104,8 +178,9 @@ run_architecture() {
     mkdir -p -- "$prefix"
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wineboot --init 2>&1)"; then
         printf 'FAIL: %s Wine prefix initialization\n%s\n' "$label" "$output" >&2
-        FAILED=$((FAILED + 5))
-        TOTAL=$((TOTAL + 5))
+        FAILED=$((FAILED + 8))
+        TOTAL=$((TOTAL + 8))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 2))
         return 0
     fi
 
@@ -119,17 +194,36 @@ run_architecture() {
         "NEXAOS_WIN32_GDI_OK" "$prefix" "$architecture" || true
     run_program "$label Shell known folders/COM shortcut round-trip" "$FIXTURE_DIR/win32-shell-$suffix.exe" \
         "NEXAOS_WIN32_SHELL_COM_OK" "$prefix" "$architecture" || true
+    run_program "$label Direct3D 9 device/render/readback" "$FIXTURE_DIR/d3d9-$suffix.exe" \
+        "NEXAOS_D3D9_RENDER_READBACK_OK" "$prefix" "$architecture" || true
+    run_optional_program "$label Direct3D 11 device/render/readback" \
+        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_RENDER_READBACK_OK" \
+        "NEXAOS_D3D11_UNAVAILABLE" "$prefix" "$architecture" || true
+
+    if [[ -z "$DOTNET_MONO_MSI" ]]; then
+        record_optional_skip "$label .NET Framework managed application" \
+            "Wine Mono MSI is not installed; Debian's Wine package does not bundle that runtime"
+    elif install_wine_mono "$label" "$prefix" "$architecture"; then
+        run_optional_program "$label .NET Framework managed application" \
+            "$FIXTURE_DIR/dotnet-runtime-$suffix.exe" "NEXAOS_DOTNET_FRAMEWORK_OK" \
+            "NEXAOS_DOTNET_FRAMEWORK_UNAVAILABLE" "$prefix" "$architecture" || true
+    else
+        TOTAL=$((TOTAL + 1))
+    fi
 }
 
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 10 project-owned fixtures; no user-selected EXE files\n'
+printf 'Scope: 16 project-owned fixtures; no user-selected EXE files\n'
+printf 'Required: Win32 API/GUI/GDI/Shell and Direct3D 9 rendering in 32/64-bit prefixes\n'
+printf 'Optional: Direct3D 11 rendering and .NET Framework execution when runtime support exists\n'
 printf 'Environment: temporary Wine prefixes and private virtual X display\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
 run_architecture "32-bit" "win32" "x86" "$PREFIX32"
 
-printf 'RESULT: %d/%d passed; %d failed\n' "$PASSED" "$TOTAL" "$FAILED"
-if [[ "$FAILED" -ne 0 || "$PASSED" -ne 10 ]]; then
+printf 'RESULT: %d total; %d passed; %d skipped; %d failed\n' "$TOTAL" "$PASSED" "$SKIPPED" "$FAILED"
+printf 'OPTIONAL: %d passed; %d skipped; %d failed\n' "$OPTIONAL_PASSED" "$OPTIONAL_SKIPPED" "$OPTIONAL_FAILED"
+if [[ "$FAILED" -ne 0 || $((PASSED + SKIPPED)) -ne "$TOTAL" ]]; then
     exit 1
 fi

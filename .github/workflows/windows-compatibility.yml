@@ -50,6 +50,7 @@ jobs:
             wine64 \
             wine32:i386 \
             mingw-w64 \
+            mono-mcs \
             xvfb \
             xauth \
             xfonts-base

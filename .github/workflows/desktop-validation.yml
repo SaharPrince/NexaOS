@@ -11,6 +11,7 @@ on:
       - "scripts/tests/**"
       - "scripts/validate-desktop-config.py"
       - "engine/desktop-shell/**"
+      - "engine/windows-compat/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build-live-image.sh"
@@ -76,6 +77,9 @@ jobs:
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
           test -s engine/windows-compat/tests/fixtures/win32_gui_smoke.c
+          test -s engine/windows-compat/tests/fixtures/d3d9_smoke.c
+          test -s engine/windows-compat/tests/fixtures/d3d11_smoke.c
+          test -s engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'xvfb' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'xauth' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
