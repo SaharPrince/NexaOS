@@ -10,7 +10,7 @@
              Keywords="Installer"
              Description="NexaOS-owned Windows Installer compatibility fixture"
              Manufacturer="NexaOS Project"
-             InstallerVersion="100"
+             InstallerVersion="200"
              Languages="1033"
              Compressed="yes"
              SummaryCodepage="1252" />

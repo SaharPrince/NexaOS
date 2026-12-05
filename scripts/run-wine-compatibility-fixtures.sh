@@ -24,7 +24,7 @@ if [[ "$UNDER_XVFB" -eq 0 ]]; then
         printf 'The Compatibility Test Lab requires the xvfb and xauth packages.\n' >&2
         exit 2
     fi
-    exec xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" "$0" --xvfb-child
+    exec xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" bash "$0" --xvfb-child
 fi
 
 for command in wine wineboot wineserver timeout stat; do
