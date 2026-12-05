@@ -59,6 +59,18 @@ class WinePrefix:
     created_at: str
 
 
+@dataclass(frozen=True)
+class WinePrefixDiagnostics:
+    name: str
+    architecture: str
+    state: str
+    wine_version: str
+    size_bytes: int
+    scanned_entries: int
+    scan_truncated: bool
+    free_bytes: int
+
+
 class WinePrefixManager:
     """Operate only on directories explicitly marked as NexaOS-managed.
 
@@ -72,11 +84,13 @@ class WinePrefixManager:
         root: Path | None = None,
         wineboot_path: Path | None = None,
         wineserver_path: Path | None = None,
+        wine_path: Path | None = None,
         runner: Callable | None = None,
     ) -> None:
         self._custom_root = Path(root) if root is not None else None
         self._wineboot_path = Path(wineboot_path) if wineboot_path is not None else None
         self._wineserver_path = Path(wineserver_path) if wineserver_path is not None else None
+        self._wine_path = Path(wine_path) if wine_path is not None else None
         self._runner = runner
 
     @property
@@ -236,6 +250,14 @@ class WinePrefixManager:
         if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
             raise PrefixManagerError(
                 "Wine is not installed correctly: the system wineboot command is unavailable."
+            )
+        return candidate
+
+    def _resolve_wine(self) -> Path:
+        candidate = self._wine_path or Path("/usr/bin/wine")
+        if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise PrefixManagerError(
+                "Wine is not installed correctly: the system wine command is unavailable."
             )
         return candidate
 
@@ -412,6 +434,77 @@ class WinePrefixManager:
             os.close(root_fd)
         return tuple(prefixes)
 
+    @staticmethod
+    def _measure_prefix(path: Path, *, max_entries: int = 100_000, max_depth: int = 64) -> tuple[int, int, bool]:
+        """Measure regular files without following symlinks or unbounded traversal."""
+        total_bytes = 0
+        scanned = 0
+        truncated = False
+        pending: list[tuple[Path, int]] = [(path, 0)]
+        while pending:
+            directory, depth = pending.pop()
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        scanned += 1
+                        if scanned > max_entries:
+                            return total_bytes, max_entries, True
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except FileNotFoundError:
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            if depth >= max_depth:
+                                truncated = True
+                            else:
+                                pending.append((Path(entry.path), depth + 1))
+                        elif stat.S_ISREG(info.st_mode):
+                            total_bytes += info.st_size
+            except (PermissionError, FileNotFoundError, NotADirectoryError):
+                truncated = True
+        return total_bytes, scanned, truncated
+
+    def inspect(self, name: str) -> WinePrefixDiagnostics:
+        """Return bounded, read-only diagnostics for one managed prefix."""
+        name = self.validate_name(name)
+        selected = next((item for item in self.list_prefixes() if item.name == name), None)
+        if selected is None:
+            raise PrefixManagerError("That is not a valid NexaOS-managed Wine prefix.")
+        try:
+            size_bytes, scanned_entries, scan_truncated = self._measure_prefix(selected.path)
+        except OSError as error:
+            raise PrefixManagerError(f"Could not inspect the managed prefix: {error}") from error
+
+        wine_version = "Unavailable"
+        try:
+            wine = self._resolve_wine()
+            result = self._run_bounded_process(
+                [str(wine), "--version"],
+                prefix_path=selected.path,
+                architecture=selected.architecture,
+                timeout=10,
+            )
+            output = (result.stdout or "").strip()
+            if result.returncode == 0 and output and len(output) <= 160:
+                wine_version = output.splitlines()[0]
+        except (OSError, subprocess.TimeoutExpired, PrefixManagerError):
+            pass
+
+        try:
+            free_bytes = shutil.disk_usage(selected.path).free
+        except OSError as error:
+            raise PrefixManagerError(f"Could not inspect available storage: {error}") from error
+        return WinePrefixDiagnostics(
+            name=selected.name,
+            architecture=selected.architecture,
+            state=selected.state,
+            wine_version=wine_version,
+            size_bytes=size_bytes,
+            scanned_entries=scanned_entries,
+            scan_truncated=scan_truncated,
+            free_bytes=free_bytes,
+        )
+
     def _remove_directory(self, name: str) -> None:
         root_fd, _ = self._open_root(create=False)
         try:
@@ -504,16 +597,18 @@ class WinePrefixDialog(QDialog):
         self.create_button = QPushButton("Create")
         self.reset_button = QPushButton("Reset")
         self.remove_button = QPushButton("Remove")
+        self.details_button = QPushButton("Details")
         self.refresh_button = QPushButton("Refresh")
         self.close_button = QPushButton("Close")
         self.create_button.clicked.connect(self.create_prefix)
         self.reset_button.clicked.connect(self.reset_prefix)
         self.remove_button.clicked.connect(self.remove_prefix)
+        self.details_button.clicked.connect(self.inspect_prefix)
         self.refresh_button.clicked.connect(self.refresh)
         self.close_button.clicked.connect(self.accept)
         for button in (
             self.create_button, self.reset_button, self.remove_button,
-            self.refresh_button, self.close_button,
+            self.details_button, self.refresh_button, self.close_button,
         ):
             actions.addWidget(button)
         layout.addLayout(actions)
@@ -545,6 +640,7 @@ class WinePrefixDialog(QDialog):
         selected = self._selected_name() is not None and self._worker is None
         self.reset_button.setEnabled(selected)
         self.remove_button.setEnabled(selected)
+        self.details_button.setEnabled(selected)
 
     def _set_busy(self, busy: bool) -> None:
         for button in (
@@ -588,6 +684,38 @@ class WinePrefixDialog(QDialog):
             worker.deleteLater()
         self._set_busy(False)
         self.refresh()
+
+    @staticmethod
+    def _format_bytes(value: int) -> str:
+        units = ("B", "KiB", "MiB", "GiB", "TiB")
+        amount = float(value)
+        for unit in units:
+            if amount < 1024 or unit == units[-1]:
+                return f"{amount:.1f} {unit}"
+            amount /= 1024
+        return f"{amount:.1f} TiB"
+
+    def inspect_prefix(self) -> None:
+        name = self._selected_name()
+        if not name:
+            QMessageBox.information(self, "Select a prefix", "Select a managed prefix first.")
+            return
+
+        def inspect_selected() -> str:
+            details = self.manager.inspect(name)
+            scan_note = (
+                f"\nSize scan limited to {details.scanned_entries:,} entries."
+                if details.scan_truncated else ""
+            )
+            return (
+                f"Prefix: {details.name}\nArchitecture: {details.architecture}\n"
+                f"State: {details.state}\nWine runtime: {details.wine_version}\n"
+                f"Prefix size: {self._format_bytes(details.size_bytes)}\n"
+                f"Free storage: {self._format_bytes(details.free_bytes)}"
+                f"{scan_note}"
+            )
+
+        self._start_operation(inspect_selected)
 
     def create_prefix(self) -> None:
         name, accepted = QInputDialog.getText(

@@ -12,8 +12,9 @@ from nexaos_prefix_manager import PrefixManagerError, WinePrefixManager
 
 
 class FakeRunner:
-    def __init__(self, returncode: int = 0) -> None:
+    def __init__(self, returncode: int = 0, stdout: str = "") -> None:
         self.returncode = returncode
+        self.stdout = stdout
         self.raise_timeout = False
         self.calls: list[tuple[list[str], dict]] = []
 
@@ -21,7 +22,7 @@ class FakeRunner:
         self.calls.append((list(command), kwargs))
         if self.raise_timeout:
             raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-        return SimpleNamespace(returncode=self.returncode, stdout="")
+        return SimpleNamespace(returncode=self.returncode, stdout=self.stdout)
 
 
 class WinePrefixManagerTests(unittest.TestCase):
@@ -30,7 +31,8 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.root = Path(self.temporary.name) / "prefixes"
         self.wineboot = Path(self.temporary.name) / "wineboot"
         self.wineserver = Path(self.temporary.name) / "wineserver"
-        for executable in (self.wineboot, self.wineserver):
+        self.wine = Path(self.temporary.name) / "wine"
+        for executable in (self.wineboot, self.wineserver, self.wine):
             executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             executable.chmod(0o700)
         self.runner = FakeRunner()
@@ -38,6 +40,7 @@ class WinePrefixManagerTests(unittest.TestCase):
             root=self.root,
             wineboot_path=self.wineboot,
             wineserver_path=self.wineserver,
+            wine_path=self.wine,
             runner=self.runner,
         )
 
@@ -80,6 +83,35 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.manager.create("existing")
         with self.assertRaises(PrefixManagerError):
             self.manager.create("existing")
+
+    def test_inspect_reports_runtime_storage_and_managed_prefix_metadata(self) -> None:
+        prefix = self.manager.create("Inspect-Me", "win32")
+        payload = prefix.path / "drive_c" / "users" / "nexa" / "settings.dat"
+        payload.parent.mkdir(parents=True)
+        payload.write_bytes(b"nexaos-prefix-fixture")
+        external = Path(self.temporary.name) / "outside-data"
+        external.mkdir()
+        (external / "must-not-count.bin").write_bytes(b"outside")
+        (prefix.path / "external-link").symlink_to(external, target_is_directory=True)
+        self.runner.stdout = "wine-10.0 (Debian 10.0~repack-1)"
+        details = self.manager.inspect("Inspect-Me")
+        self.assertEqual(details.name, "Inspect-Me")
+        self.assertEqual(details.architecture, "win32")
+        self.assertEqual(details.state, "ready")
+        self.assertEqual(details.wine_version, "wine-10.0 (Debian 10.0~repack-1)")
+        self.assertEqual(details.size_bytes, len(b"nexaos-prefix-fixture"))
+        self.assertGreater(details.free_bytes, 0)
+        command, options = self.runner.calls[-1]
+        self.assertEqual(command, [str(self.wine), "--version"])
+        self.assertEqual(options["env"]["WINEPREFIX"], str(prefix.path))
+        self.assertEqual(options["timeout"], 10)
+        self.assertNotIn("DISPLAY", options["env"])
+
+    def test_inspect_rejects_unmanaged_prefix(self) -> None:
+        self.root.mkdir(mode=0o700)
+        (self.root / "unmanaged").mkdir()
+        with self.assertRaises(PrefixManagerError):
+            self.manager.inspect("unmanaged")
 
     def test_remove_refuses_unmanaged_directory_and_preserves_its_contents(self) -> None:
         self.root.mkdir(mode=0o700)
