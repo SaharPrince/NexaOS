@@ -43,7 +43,7 @@ class CompatibilityTestLabDialog(QDialog):
             "Direct3D 11 HLSL off-screen shader rendering, and Direct3D 12 "
             "command-queue/resource readback via VKD3D-Proton 3.2. "
             ".NET Framework, DXVK, and D3D12 run when supported "
-            "(VKD3D-Proton needs Vulkan 1.3 features and DXVK shared DXGI). "
+            "(VKD3D-Proton needs Vulkan 1.3+ plus device features and DXVK shared DXGI). "
             "Audio playback is not tested here. "
             "Tests use disposable Wine prefixes "
             "and a private virtual display; no external EXE files are accepted."
