@@ -35,7 +35,7 @@ def diagnostic(message: str) -> None:
 def safe_probe_output(output: str) -> str:
     """Reduce subprocess diagnostics to a bounded, single-line CI-safe summary."""
     normalized = " ".join(output.split())
-    return re.sub(r"[^A-Za-z0-9_.:/=+ -]", "_", normalized)[:160]
+    return re.sub(r"[^A-Za-z0-9_.:/=+ -]", "_", normalized)[:512]
 
 
 REPORT_DEVICE = Path("/dev/virtio-ports/org.nexaos.session-smoke")
