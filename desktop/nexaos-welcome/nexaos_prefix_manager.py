@@ -645,7 +645,7 @@ class WinePrefixDialog(QDialog):
     def _set_busy(self, busy: bool) -> None:
         for button in (
             self.create_button, self.reset_button, self.remove_button,
-            self.refresh_button, self.close_button,
+            self.details_button, self.refresh_button, self.close_button,
         ):
             button.setEnabled(not busy)
         if busy:
