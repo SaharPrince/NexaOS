@@ -303,7 +303,7 @@ run_dxvk_suite() {
         "$FIXTURE_DIR/d3d10-$suffix.exe" "NEXAOS_D3D10_RENDER_READBACK_OK" \
         "$prefix" "$architecture" "d3d10" "$log_directory" || true
     run_dxvk_program "$label Direct3D 11 via DXVK/Vulkan" \
-        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_RENDER_READBACK_OK" \
+        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_SHADER_SWAPCHAIN_READBACK_OK" \
         "$prefix" "$architecture" "d3d11" "$log_directory" || true
 }
 
@@ -360,7 +360,7 @@ run_architecture() {
         "$FIXTURE_DIR/d3d10-$suffix.exe" "NEXAOS_D3D10_RENDER_READBACK_OK" \
         "NEXAOS_D3D10_UNAVAILABLE" "$prefix" "$architecture" || true
     run_optional_program "$label Direct3D 11 device/render/readback" \
-        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_RENDER_READBACK_OK" \
+        "$FIXTURE_DIR/d3d11-$suffix.exe" "NEXAOS_D3D11_SHADER_SWAPCHAIN_READBACK_OK" \
         "NEXAOS_D3D11_UNAVAILABLE" "$prefix" "$architecture" || true
 
     if [[ -z "$DOTNET_MONO_MSI" ]]; then

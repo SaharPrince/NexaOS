@@ -50,7 +50,7 @@ and 64-bit Windows PE test programs with MinGW-w64 and managed assemblies with
 either compiler. The image builder and CI also download the Wine Mono 10.4.1
 installer and verify its pinned SHA-256 before staging it at
 `/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains the
-sixteen small test fixtures and this runtime installer, not the compiler
+twenty-two small test fixtures and this runtime installer, not the compiler
 toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed fixture
 list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
 on a private Xvfb display; it installs Wine Mono into those temporary prefixes
@@ -77,8 +77,12 @@ checks across the two architectures. The suite currently checks:
   verification, and presentation in both 32-bit and 64-bit Wine prefixes.
 - Direct3D 10 device creation, render-target clear, staging-resource copy,
   and pixel readback when the active Wine graphics backend exposes the capability.
-- Direct3D 11 device creation, render-target clear, staging-resource copy, and
-  pixel readback when Wine and the active graphics backend expose that capability.
+- Direct3D 11 device and DXGI swap-chain creation, runtime HLSL compilation
+  through `d3dcompiler_47.dll`, vertex/pixel shader creation and binding,
+  vertex-buffer/input-layout setup, triangle draw, staging-resource copy,
+  pixel verification, and swap-chain presentation. The fixture uses Shader
+  Model 4.0 to exercise a real programmable pipeline without implying
+  compatibility with every modern HLSL feature.
 - WinMM audio API discovery: waveform input/output device counts, device
   capability queries when devices exist, and multimedia timer capabilities.
   A zero input/output device count is accepted as a legitimate headless result;
@@ -101,7 +105,7 @@ checks across the two architectures. The suite currently checks:
   exercises selected .NET Framework 4.x APIs, not modern .NET 6/7/8+.
 - When `dxvk-setup` and a Vulkan 1.3-or-newer device are available, the runner
   installs Debian's packaged DXVK into the disposable prefix after baseline
-  WineD3D and .NET checks, then re-runs the D3D9 and D3D11 render/readback
+  WineD3D and .NET checks, then re-runs the D3D9, D3D10-core, and D3D11 shader/swap-chain render/readback
   fixtures. Each re-run must emit the fixture's pixel-verification marker and
   create the corresponding per-API DXVK log containing DXVK's startup marker.
   This prevents a WineD3D pass from being misreported as a DXVK pass. The
@@ -138,8 +142,8 @@ This test suite measures only the listed APIs and Wine build. A skipped .NET
 test means the pinned Wine Mono payload was unavailable and does not mean
 managed applications are supported. Passing the managed fixture is evidence
 only for the APIs it exercises, not all .NET Framework versions or modern .NET.
-The Direct3D tests cover only the explicit D3D9, D3D10-core, and D3D11 operations above.
-They do not prove D3D12, broad game compatibility, anti-cheat support, full
+The Direct3D tests cover only the explicit D3D9 and D3D10-core operations and the basic D3D11 Shader Model 4.0 pipeline above.
+The HLSL fixture does not cover all modern shader-language features. The tests do not prove D3D12, broad game compatibility, anti-cheat support, full
 audio playback/recording, or compatibility on physical GPUs. Those require
 separate project-owned fixtures and hardware-specific evidence.
 

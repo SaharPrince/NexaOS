@@ -23,6 +23,7 @@ class CompatibilityTestLabDialogTests(unittest.TestCase):
         self.assertIn("NexaOS-owned", dialog.status_label.text())
         self.assertIn("Direct3D 9", dialog.scope_label.text())
         self.assertIn("Direct3D 11", dialog.scope_label.text())
+        self.assertIn("HLSL shader/swap-chain", dialog.scope_label.text())
         self.assertIn(".NET Framework", dialog.scope_label.text())
         self.assertIn("DXVK", dialog.scope_label.text())
         self.assertIn("Vulkan 1.3+", dialog.scope_label.text())

@@ -39,7 +39,7 @@ class CompatibilityTestLabDialog(QDialog):
         self.scope_label = QLabel(
             "Run NexaOS-owned 32-bit and 64-bit tests for Win32 APIs, GUI "
             "controls, GDI, Shell/COM, WinMM audio-device discovery, OLE "
-            "Automation, Direct3D 9, Direct3D 10, and Direct3D 11 rendering. "
+            "Automation, Direct3D 9/10 rendering, and Direct3D 11 HLSL shader/swap-chain rendering. "
             ".NET Framework and DXVK-over-Vulkan checks run when supported "
             "(DXVK requires Vulkan 1.3+). Audio playback is not tested here. "
             "Tests use disposable Wine prefixes "
