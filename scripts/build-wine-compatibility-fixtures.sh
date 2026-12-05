@@ -21,6 +21,7 @@ API_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_api_smoke.c"
 GUI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gui_smoke.c"
 GDI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gdi_smoke.c"
 SHELL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_shell_smoke.c"
+WINSOCK_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winsock_loopback_smoke.c"
 D3D9_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d9_smoke.c"
 D3D10_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d10_smoke.c"
 D3D11_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/d3d11_smoke.c"
@@ -28,7 +29,7 @@ AUDIO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winmm_audio_smoke.c
 AUTOMATION_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_automation_smoke.c"
 DOTNET_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs"
 
-for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE"; do
+for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -46,6 +47,8 @@ x86_64-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$OUTPUT_DI
 i686-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$OUTPUT_DIR/win32-gdi-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$OUTPUT_DIR/win32-shell-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$OUTPUT_DIR/win32-shell-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$WINSOCK_SOURCE" -lws2_32 -o "$OUTPUT_DIR/winsock-loopback-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$WINSOCK_SOURCE" -lws2_32 -o "$OUTPUT_DIR/winsock-loopback-x86.exe"
 
 x86_64-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x86.exe"
@@ -66,6 +69,7 @@ for fixture in \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
+    winsock-loopback-x64.exe winsock-loopback-x86.exe \
     d3d9-x64.exe d3d9-x86.exe \
     d3d10-x64.exe d3d10-x86.exe \
     d3d11-x64.exe d3d11-x86.exe \

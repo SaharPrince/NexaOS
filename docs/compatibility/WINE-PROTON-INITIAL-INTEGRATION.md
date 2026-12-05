@@ -56,7 +56,7 @@ list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
 on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
 runner as an unprivileged user; the desktop lab invokes the same runner from
-the installed image. The twenty-two binaries produce twenty-eight runtime
+the installed image. The twenty-four binaries produce thirty runtime
 checks across the two architectures. The suite currently checks:
 
 - Basic executable startup and clean process exit.
@@ -64,6 +64,8 @@ checks across the two architectures. The suite currently checks:
 - HKCU registry key/value create, query, validation, and cleanup.
 - Thread creation and event-based synchronization.
 - Child-process creation and exit-status propagation.
+- WinSock 2.2 TCP socket creation, bind/listen/connect/accept, and two-way
+  payload verification over IPv4 loopback only; no external host is contacted.
 - GUI window creation, visibility, message-loop shutdown, standard edit and
   button controls, button notification delivery, and common-controls list-view
   column/item insertion and retrieval.
@@ -107,7 +109,7 @@ checks across the two architectures. The suite currently checks:
   exercises selected .NET Framework 4.x APIs, not modern .NET 6/7/8+.
 - When `dxvk-setup` and a Vulkan 1.3-or-newer device are available, the runner
   installs Debian's packaged DXVK into the disposable prefix after baseline
-  WineD3D and .NET checks, then re-runs the D3D9, D3D10-core, and D3D11 shader/swap-chain render/readback
+  WineD3D and .NET checks, then re-runs the D3D9, D3D10-core, and D3D11 off-screen render/readback
   fixtures. Each re-run must emit the fixture's pixel-verification marker and
   create the corresponding per-API DXVK log containing DXVK's startup marker.
   This prevents a WineD3D pass from being misreported as a DXVK pass. The
@@ -137,8 +139,9 @@ The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. On the desktop, the lab uses
 user-owned temporary prefixes and a private virtual X server, and removes its
 temporary cache when the run finishes. The fixtures use temporary files and a
-dedicated test registry key, make no network requests, and do not access
-personal data or third-party software.
+dedicated test registry key. The WinSock fixture communicates only over the
+IPv4 loopback interface and makes no external network requests. The fixtures
+do not access personal data or third-party software.
 
 This test suite measures only the listed APIs and Wine build. A skipped .NET
 test means the pinned Wine Mono payload was unavailable and does not mean
@@ -184,6 +187,7 @@ Implemented by this slice:
   available; CI requires these checks rather than allowing an implicit skip.
 - WinMM audio device discovery and multimedia timer API checks.
 - COM/OLE Automation VARIANT, BSTR, SAFEARRAY, and IStream round-trip checks.
+- WinSock 2.2 local-loopback TCP client/server round-trip checks in both architectures.
 
 Still required before normal Windows app launch:
 - Reviewed per-application process/filesystem isolation and descriptor hygiene.

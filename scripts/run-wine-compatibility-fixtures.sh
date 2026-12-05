@@ -72,6 +72,7 @@ for fixture in \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
+    winsock-loopback-x64.exe winsock-loopback-x86.exe \
     d3d9-x64.exe d3d9-x86.exe \
     d3d10-x64.exe d3d10-x86.exe \
     d3d11-x64.exe d3d11-x86.exe \
@@ -342,6 +343,9 @@ run_architecture() {
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
+    run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
+        "$FIXTURE_DIR/winsock-loopback-$suffix.exe" "NEXAOS_WINSOCK_LOOPBACK_OK" \
+        "$prefix" "$architecture" || true
     run_program "$label Win32 GUI controls/events/list-view" "$FIXTURE_DIR/win32-gui-$suffix.exe" \
         "NEXAOS_WIN32_GUI_CONTROLS_OK" "$prefix" "$architecture" || true
     run_program "$label GDI drawing/fonts/text/pixels" "$FIXTURE_DIR/win32-gdi-$suffix.exe" \
@@ -382,8 +386,8 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 22 project-owned fixture binaries; 28 runtime checks; no user-selected EXE files\n'
-printf 'Required: Win32 API/GUI/GDI/Shell, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
+printf 'Scope: 24 project-owned fixture binaries; 30 runtime checks; no user-selected EXE files\n'
+printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11, .NET Framework, and DXVK/Vulkan rendering when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
 printf 'Environment: temporary Wine prefixes and private virtual X display\n'
