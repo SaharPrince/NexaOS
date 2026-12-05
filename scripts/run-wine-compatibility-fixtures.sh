@@ -305,7 +305,24 @@ run_vkd3d_program() {
         return 0
     else
         printf 'FAIL: %s (Wine exit status %s)\n%s\n' "$label" "$run_status" "$output" >&2
-        [[ -s "$log_file" ]] && sed -n '1,160p' "$log_file" >&2 || true
+        if [[ -s "$log_file" ]]; then
+            printf 'VKD3D-Proton log (%s):\n' "$log_file" >&2
+            sed -n '1,160p' "$log_file" >&2
+        else
+            printf 'VKD3D-Proton did not create its log; retrying once with Wine loader/exception tracing.\n' >&2
+            local trace_output trace_status=0
+            trace_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+loaddll,+seh \
+                VKD3D_DEBUG=info VKD3D_LOG_FILE="$log_file.trace" VKD3D_SHADER_CACHE_PATH=0 \
+                timeout 45s wine "$executable" 2>&1)" || trace_status=$?
+            printf 'Diagnostic retry exit status: %s\n' "$trace_status" >&2
+            printf '%s\n' "$trace_output" | grep -Ei \
+                'd3d12|d3d12core|vkd3d|dxgi|err:module|err:seh|failed to load|not found|import_dll|status_c000' \
+                | tail -100 >&2 || true
+            if [[ -s "$log_file.trace" ]]; then
+                printf 'VKD3D-Proton diagnostic log (%s):\n' "$log_file.trace" >&2
+                sed -n '1,160p' "$log_file.trace" >&2
+            fi
+        fi
     fi
     FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
     return 1
@@ -343,7 +360,55 @@ run_vkd3d_suite() {
         printf 'FAIL: %s VKD3D-Proton prefix setup\n%s\n' "$label" "$setup_output" >&2
         TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1)); return 0
     fi
-    printf 'Installed VKD3D-Proton 3.2 into disposable %s prefix.\n' "$label"
+    printf 'VKD3D-Proton installer output for %s prefix:\n%s\n' "$label" "$setup_output"
+    local system32="$prefix/drive_c/windows/system32"
+    local syswow64="$prefix/drive_c/windows/syswow64"
+    local dll
+    for dll in "$system32/d3d12.dll" "$system32/d3d12core.dll"; do
+        if [[ ! -s "$dll" || -L "$dll" ]]; then
+            printf 'FAIL: VKD3D-Proton DLL missing in %s prefix: %s\n' "$label" "$dll" >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+    done
+    if [[ "$architecture" == "win64" ]]; then
+        for dll in "$syswow64/d3d12.dll" "$syswow64/d3d12core.dll"; do
+            if [[ ! -s "$dll" || -L "$dll" ]]; then
+                printf 'FAIL: VKD3D-Proton WoW64 DLL missing in %s prefix: %s\n' "$label" "$dll" >&2
+                TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+                return 0
+            fi
+        done
+        if ! x86_64-w64-mingw32-objdump -f "$system32/d3d12.dll" | grep -Fq 'i386:x86-64'; then
+            printf 'FAIL: system32/d3d12.dll is not an x86-64 PE image.\n' >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+        if ! i686-w64-mingw32-objdump -f "$syswow64/d3d12.dll" | grep -Fq 'i386'; then
+            printf 'FAIL: syswow64/d3d12.dll is not an x86 PE image.\n' >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+    else
+        if ! i686-w64-mingw32-objdump -f "$system32/d3d12.dll" | grep -Fq 'i386'; then
+            printf 'FAIL: win32 system32/d3d12.dll is not an x86 PE image.\n' >&2
+            TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+            return 0
+        fi
+    fi
+    local override_output
+    if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 20s wine reg query 'HKCU\Software\Wine\DllOverrides' /v d3d12 2>&1)"; then
+        printf 'FAIL: could not query d3d12 override in %s prefix:\n%s\n' "$label" "$override_output" >&2
+        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 0
+    fi
+    if ! grep -Eiq 'd3d12[[:space:]]+REG_SZ[[:space:]]+native' <<< "$override_output"; then
+        printf 'FAIL: d3d12 override is not native in %s prefix:\n%s\n' "$label" "$override_output" >&2
+        TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 0
+    fi
+    printf 'Verified VKD3D-Proton DLL files and native override in disposable %s prefix.\n' "$label"
     run_vkd3d_program "$label Direct3D 12 via VKD3D-Proton 3.2" "$FIXTURE_DIR/d3d12-vkd3d-$suffix.exe" "$prefix" "$architecture" "$log_directory" || true
 }
 
