@@ -257,14 +257,7 @@ class WinePrefixManager:
             )
         return candidate
 
-    def _resolve_winecfg(self) -> Path:
-        candidate = self._winecfg_path or Path("/usr/bin/winecfg")
-        if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
-            raise PrefixManagerError(
-                "Wine configuration is unavailable: the system winecfg tool is not installed."
-            )
-        return candidate
-
+    def _resolve_winecfg(self) -> Path:,        candidates = (,            (self._winecfg_path,),            if self._winecfg_path is not None,            else (Path("/usr/bin/winecfg"), Path("/usr/bin/winecfg-stable")),        ),        for candidate in candidates:,            if candidate.is_absolute() and candidate.is_file() and os.access(candidate, os.X_OK):,                return candidate,        raise PrefixManagerError(,            "Wine configuration is unavailable: the system winecfg tool is not installed.",        ),
     def _resolve_wine(self) -> Path:
         candidate = self._wine_path or Path("/usr/bin/wine")
         if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
@@ -843,7 +836,7 @@ class WinePrefixDialog(QDialog):
             QMessageBox.warning(self, "Wine Configuration", str(error)[:1800])
             return
         self.status_label.setText(
-            f"Wine configuration opened for '{name}'. Changes apply only to this prefix."
+            f"Wine configuration was started for '{name}'. Changes apply only to this prefix."
         )
 
     def create_prefix(self) -> None:
