@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage NexaOS-owned Wine prefixes without launching Windows applications."""
+"""Manage NexaOS-owned Wine prefixes without launching user-provided applications."""
 from __future__ import annotations
 
 import json
@@ -85,13 +85,17 @@ class WinePrefixManager:
         wineboot_path: Path | None = None,
         wineserver_path: Path | None = None,
         wine_path: Path | None = None,
+        winecfg_path: Path | None = None,
         runner: Callable | None = None,
+        launcher: Callable | None = None,
     ) -> None:
         self._custom_root = Path(root) if root is not None else None
         self._wineboot_path = Path(wineboot_path) if wineboot_path is not None else None
         self._wineserver_path = Path(wineserver_path) if wineserver_path is not None else None
         self._wine_path = Path(wine_path) if wine_path is not None else None
+        self._winecfg_path = Path(winecfg_path) if winecfg_path is not None else None
         self._runner = runner
+        self._launcher = launcher or subprocess.Popen
 
     @property
     def root_path(self) -> Path:
@@ -250,6 +254,14 @@ class WinePrefixManager:
         if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
             raise PrefixManagerError(
                 "Wine is not installed correctly: the system wineboot command is unavailable."
+            )
+        return candidate
+
+    def _resolve_winecfg(self) -> Path:
+        candidate = self._winecfg_path or Path("/usr/bin/winecfg")
+        if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise PrefixManagerError(
+                "Wine configuration is unavailable: the system winecfg tool is not installed."
             )
         return candidate
 
@@ -558,6 +570,48 @@ class WinePrefixManager:
                 os.close(prefix_fd)
             os.close(root_fd)
 
+    def open_configuration(self, name: str) -> None:
+        """Open the packaged Wine configuration UI for one ready NexaOS prefix."""
+        name = self.validate_name(name)
+        selected = next((item for item in self.list_prefixes() if item.name == name), None)
+        if selected is None:
+            raise PrefixManagerError("That is not a valid NexaOS-managed Wine prefix.")
+        if selected.state != "ready":
+            raise PrefixManagerError(
+                "This prefix is not ready. Repair or reset it before opening Wine configuration."
+            )
+
+        winecfg = self._resolve_winecfg()
+        environment = self._wine_environment(selected.path, selected.architecture)
+        # Winecfg needs the active desktop session to display its configuration tabs.
+        # Pass only the display/session variables it needs, not the entire desktop environment.
+        for key in (
+            "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "PULSE_SERVER",
+            "LANG", "LC_ALL", "LC_MESSAGES",
+        ):
+            value = os.environ.get(key)
+            if value:
+                environment[key] = value
+        if not environment.get("DISPLAY"):
+            raise PrefixManagerError(
+                "No graphical display is available. Open Wine configuration from the NexaOS desktop session."
+            )
+
+        try:
+            self._launcher(
+                [str(winecfg)],
+                cwd=str(Path.home()),
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except OSError as error:
+            raise PrefixManagerError(f"Could not open Wine configuration: {error}") from error
+
     def _remove_directory(self, name: str) -> None:
         root_fd, _ = self._open_root(create=False)
         try:
@@ -608,7 +662,7 @@ class _PrefixOperationWorker(QThread):
 
 
 class WinePrefixDialog(QDialog):
-    """Graphical manager for NexaOS-owned prefixes; it never launches an EXE."""
+    """Graphical manager for NexaOS-owned prefixes; user application launching stays disabled."""
 
     def __init__(self, parent=None, manager: WinePrefixManager | None = None) -> None:
         super().__init__(parent)
@@ -652,6 +706,7 @@ class WinePrefixDialog(QDialog):
         self.repair_button = QPushButton("Repair")
         self.remove_button = QPushButton("Remove")
         self.details_button = QPushButton("Details")
+        self.configure_button = QPushButton("Configure")
         self.refresh_button = QPushButton("Refresh")
         self.close_button = QPushButton("Close")
         self.create_button.clicked.connect(self.create_prefix)
@@ -659,11 +714,12 @@ class WinePrefixDialog(QDialog):
         self.repair_button.clicked.connect(self.repair_prefix)
         self.remove_button.clicked.connect(self.remove_prefix)
         self.details_button.clicked.connect(self.inspect_prefix)
+        self.configure_button.clicked.connect(self.configure_prefix)
         self.refresh_button.clicked.connect(self.refresh)
         self.close_button.clicked.connect(self.accept)
         for button in (
             self.create_button, self.reset_button, self.repair_button, self.remove_button,
-            self.details_button, self.refresh_button, self.close_button,
+            self.details_button, self.configure_button, self.refresh_button, self.close_button,
         ):
             actions.addWidget(button)
         layout.addLayout(actions)
@@ -697,11 +753,14 @@ class WinePrefixDialog(QDialog):
         self.repair_button.setEnabled(selected)
         self.remove_button.setEnabled(selected)
         self.details_button.setEnabled(selected)
+        row = self.table.currentRow()
+        state_item = self.table.item(row, 2) if row >= 0 else None
+        self.configure_button.setEnabled(selected and state_item is not None and state_item.text() == "ready")
 
     def _set_busy(self, busy: bool) -> None:
         for button in (
-            self.create_button, self.reset_button, self.remove_button,
-            self.details_button, self.refresh_button, self.close_button,
+            self.create_button, self.reset_button, self.repair_button, self.remove_button,
+            self.details_button, self.configure_button, self.refresh_button, self.close_button,
         ):
             button.setEnabled(not busy)
         if busy:
@@ -772,6 +831,20 @@ class WinePrefixDialog(QDialog):
             )
 
         self._start_operation(inspect_selected)
+
+    def configure_prefix(self) -> None:
+        name = self._selected_name()
+        if not name:
+            QMessageBox.information(self, "Select a prefix", "Select a ready managed prefix first.")
+            return
+        try:
+            self.manager.open_configuration(name)
+        except PrefixManagerError as error:
+            QMessageBox.warning(self, "Wine Configuration", str(error)[:1800])
+            return
+        self.status_label.setText(
+            f"Wine configuration opened for '{name}'. Changes apply only to this prefix."
+        )
 
     def create_prefix(self) -> None:
         name, accepted = QInputDialog.getText(

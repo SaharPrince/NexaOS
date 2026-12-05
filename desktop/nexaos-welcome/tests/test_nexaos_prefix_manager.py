@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,7 +35,9 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.wineboot = Path(self.temporary.name) / "wineboot"
         self.wineserver = Path(self.temporary.name) / "wineserver"
         self.wine = Path(self.temporary.name) / "wine"
-        for executable in (self.wineboot, self.wineserver, self.wine):
+        self.winecfg = Path(self.temporary.name) / "winecfg"
+        self.launch_calls: list[tuple[list[str], dict]] = []
+        for executable in (self.wineboot, self.wineserver, self.wine, self.winecfg):
             executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             executable.chmod(0o700)
         self.runner = FakeRunner()
@@ -43,8 +46,14 @@ class WinePrefixManagerTests(unittest.TestCase):
             wineboot_path=self.wineboot,
             wineserver_path=self.wineserver,
             wine_path=self.wine,
+            winecfg_path=self.winecfg,
             runner=self.runner,
+            launcher=self._record_launch,
         )
+
+    def _record_launch(self, command, **kwargs):
+        self.launch_calls.append((list(command), kwargs))
+        return SimpleNamespace(pid=1234)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -143,6 +152,61 @@ class WinePrefixManagerTests(unittest.TestCase):
         (self.root / "not-managed").mkdir()
         with self.assertRaises(PrefixManagerError):
             self.manager.repair("not-managed")
+
+    def test_open_configuration_uses_only_system_winecfg_and_selected_prefix(self) -> None:
+        prefix = self.manager.create("Configure-Me", "win32")
+        session = {
+            "DISPLAY": ":77",
+            "XAUTHORITY": "/tmp/nexaos-test-xauthority",
+            "XDG_RUNTIME_DIR": "/run/user/1000",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+            "PULSE_SERVER": "unix:/run/user/1000/pulse/native",
+            "SECRET_TEST_VALUE": "must-not-be-forwarded",
+        }
+        with patch.dict(os.environ, session, clear=True):
+            self.manager.open_configuration("Configure-Me")
+
+        self.assertEqual(len(self.launch_calls), 1)
+        command, options = self.launch_calls[0]
+        self.assertEqual(command, [str(self.winecfg)])
+        self.assertEqual(options["env"]["WINEPREFIX"], str(prefix.path))
+        self.assertEqual(options["env"]["WINEARCH"], "win32")
+        self.assertEqual(options["env"]["DISPLAY"], ":77")
+        self.assertEqual(options["env"]["XAUTHORITY"], "/tmp/nexaos-test-xauthority")
+        self.assertEqual(options["env"]["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/1000/bus")
+        self.assertNotIn("SECRET_TEST_VALUE", options["env"])
+        self.assertEqual(options["stdin"], subprocess.DEVNULL)
+        self.assertEqual(options["stdout"], subprocess.DEVNULL)
+        self.assertEqual(options["stderr"], subprocess.DEVNULL)
+        self.assertTrue(options["close_fds"])
+        self.assertTrue(options["start_new_session"])
+
+    def test_open_configuration_rejects_prefix_that_is_not_ready(self) -> None:
+        prefix = self.manager.create("Not-Ready")
+        marker_path = prefix.path / ".nexaos-prefix.json"
+        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        marker["state"] = "failed"
+        marker_path.write_text(json.dumps(marker), encoding="utf-8")
+
+        with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaises(PrefixManagerError):
+                self.manager.open_configuration("Not-Ready")
+        self.assertEqual(self.launch_calls, [])
+
+    def test_open_configuration_requires_a_graphical_session(self) -> None:
+        self.manager.create("No-Display")
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(PrefixManagerError, "No graphical display"):
+                self.manager.open_configuration("No-Display")
+        self.assertEqual(self.launch_calls, [])
+
+    def test_open_configuration_rejects_unmanaged_prefix(self) -> None:
+        self.root.mkdir(mode=0o700)
+        (self.root / "not-managed").mkdir()
+        with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaises(PrefixManagerError):
+                self.manager.open_configuration("not-managed")
+        self.assertEqual(self.launch_calls, [])
 
     def test_inspect_rejects_unmanaged_prefix(self) -> None:
         self.root.mkdir(mode=0o700)
