@@ -312,9 +312,17 @@ class WindowsAppRunnerTests(unittest.TestCase):
             path=self.prefix_path,
             created_at=self.prefix.created_at,
         )
+        app32 = self.app.__class__(
+            self.app.app_id,
+            self.app.name,
+            self.app.executable,
+            self.app.prefix_name,
+            "win32",
+            self.app.created_at,
+        )
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             with self.assertRaisesRegex(WindowsAppError, "requires a 64-bit"):
-                self.runner.launch_application(self.app, prefix32)
+                self.runner.launch_application(app32, prefix32)
         self.assertEqual(self.calls, [])
         self.assertEqual(self.compatibility_client.calls, [])
 
