@@ -168,6 +168,73 @@ class NexaRuntimeManagerTests(unittest.TestCase):
         self.assertFalse(report.changed_system)
         self.assertFalse(any(str(APT_GET) in command for command in runner.commands))
 
+    def test_pinned_vkd3d_and_umu_are_verified_before_inventory_use(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nexa-runtime-components-") as directory:
+            root = Path(directory) / "wine"
+            runtime = root / "vkd3d-proton" / "vkd3d-proton-3.2"
+            runtime.mkdir(parents=True)
+            for relative in (
+                "setup_vkd3d_proton.sh",
+                "x64/d3d12.dll",
+                "x64/d3d12core.dll",
+                "x86/d3d12.dll",
+                "x86/d3d12core.dll",
+            ):
+                payload = runtime / relative
+                payload.parent.mkdir(parents=True, exist_ok=True)
+                payload.write_bytes(b"verified component fixture")
+            (runtime / "setup_vkd3d_proton.sh").chmod(0o700)
+
+            umu = Path(directory) / "umu-run"
+            umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            umu.chmod(0o700)
+
+            def package_runner(command, **_kwargs):
+                if command[0] == str(DPKG_QUERY):
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="install ok installed\\t1.4.4-1\\tamd64",
+                        stderr="",
+                    )
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            manager = NexaRuntimeManager(
+                process_runner=package_runner,
+                trusted_program=lambda _path: True,
+                trusted_artifact=lambda path: path.exists() and not path.is_symlink(),
+                wine_root=root,
+                umu_executable=umu,
+            )
+            components = manager.inspect_upstream_components()
+            self.assertTrue(components.vkd3d_proton_available)
+            self.assertEqual(components.vkd3d_proton_version, "3.2")
+            self.assertTrue(components.umu_available)
+            self.assertEqual(components.umu_version, "1.4.4-1")
+            self.assertFalse(components.wine_mono_available)
+
+    def test_incomplete_vkd3d_payload_is_not_reported_available(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nexa-runtime-incomplete-") as directory:
+            root = Path(directory) / "wine"
+            runtime = root / "vkd3d-proton" / "vkd3d-proton-3.2"
+            runtime.mkdir(parents=True)
+            (runtime / "setup_vkd3d_proton.sh").write_text("#!/bin/sh\\n", encoding="utf-8")
+            (runtime / "setup_vkd3d_proton.sh").chmod(0o700)
+            umu = Path(directory) / "umu-run"
+            umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            umu.chmod(0o700)
+            manager = NexaRuntimeManager(
+                process_runner=lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=1, stdout="", stderr=""
+                ),
+                trusted_program=lambda _path: True,
+                trusted_artifact=lambda path: path.exists() and not path.is_symlink(),
+                wine_root=root,
+                umu_executable=umu,
+            )
+            components = manager.inspect_upstream_components()
+            self.assertFalse(components.vkd3d_proton_available)
+            self.assertFalse(components.umu_available)
+
     def test_unprivileged_repair_uses_pkexec_and_fixed_environment_wrapper(self) -> None:
         runner = FakePackageRunner(missing={"wine"})
         self.manager(runner, uid=1000).ensure_ready()
