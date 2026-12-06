@@ -19,7 +19,7 @@ PROTONPATH="$XDG_DATA_HOME/Steam/compatibilitytools.d/${PROTON_BUILD}-x86_64"
 STEAMRT_PATH="$XDG_DATA_HOME/umu/steamrt4"
 UMU_EXECUTABLE="/usr/bin/umu-run"
 
-for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir; do
+for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir chmod; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing UMU smoke-test dependency: %s\n' "$command" >&2
         exit 2
@@ -63,7 +63,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 FIXTURE_EXE="$TEMP_DIR/nexaos-umu-smoke-x64.exe"
-INIT_LOG="$TEMP_DIR/umu-prefix-init.log"
 LAUNCH_LOG="$TEMP_DIR/umu-proton-launch.log"
 WINEPREFIX="$TEMP_DIR/prefix"
 
@@ -89,59 +88,53 @@ printf 'UMU launcher version: %s\n' "$INSTALLED_VERSION"
 printf 'Pinned Proton build: %s\n' "$PROTON_BUILD"
 printf 'Pinned Steam Linux Runtime 4 build: %s\n' "$STEAMRT_BUILD_ID"
 printf 'UMU game ID: umu-default (GAMEID intentionally unset)\n'
-printf 'Initializing a private prefix with the pinned Proton build...\n'
+printf 'Launching the fixed NexaOS-owned x64 PE fixture as the first Proton operation...\n'
+printf 'This first launch must create the private prefix and execute the Windows fixture.\n'
 
-if timeout --signal=TERM --kill-after=30s 1200s \
-    "$UMU_EXECUTABLE" "" >"$INIT_LOG" 2>&1; then
-    printf 'PASS: UMU prefix initialization completed.\n'
-else
-    status=$?
-    printf 'FAIL: UMU prefix initialization exited with status %s.\n' "$status" >&2
-    tail -n 200 "$INIT_LOG" >&2 || true
-    exit 1
-fi
-
-if ! grep -Fq -- "PROTONPATH=$PROTONPATH" "$INIT_LOG"; then
-    printf 'FAIL: UMU did not report the explicitly pinned Proton path.\n' >&2
-    tail -n 160 "$INIT_LOG" >&2 || true
-    exit 1
-fi
-
-if ! grep -Fq -- "GAMEID=umu-default" "$INIT_LOG"; then
-    printf 'FAIL: UMU did not apply its documented generic default game ID.\n' >&2
-    tail -n 160 "$INIT_LOG" >&2 || true
-    exit 1
-fi
-
-if ! grep -Fq -- "steamrt4_platform_${STEAMRT_BUILD_ID}: mtree is OK" "$INIT_LOG"; then
-    printf 'FAIL: UMU did not validate the pinned Steam Linux Runtime platform.\n' >&2
-    tail -n 160 "$INIT_LOG" >&2 || true
-    exit 1
-fi
-
-if [[ ! -d "$WINEPREFIX/drive_c/windows" ]]; then
-    printf 'FAIL: UMU completed without creating the expected Windows prefix layout.\n' >&2
-    tail -n 160 "$INIT_LOG" >&2 || true
-    exit 1
-fi
-printf 'PASS: private prefix created and pinned runtime integrity verified.\n'
-
-printf 'Launching the fixed NexaOS-owned x64 PE fixture through UMU/Proton...\n'
-if timeout --signal=TERM --kill-after=30s 180s \
+# UMU's documented empty-executable prefix-init invocation returns a
+# ShellExecuteEx error with this Proton build even after doing prefix work.
+# Launch the real fixture first so prefix creation and Windows execution are
+# verified by the same Proton process rather than treating that error as pass.
+if timeout --signal=TERM --kill-after=30s 240s \
     "$UMU_EXECUTABLE" "$FIXTURE_EXE" >"$LAUNCH_LOG" 2>&1; then
-    :
+    printf 'PASS: UMU-managed Proton returned success for the x64 PE fixture.\n'
 else
     status=$?
-    printf 'FAIL: UMU/Proton PE launch exited with status %s.\n' "$status" >&2
+    printf 'FAIL: UMU-managed Proton launch exited with status %s.\n' "$status" >&2
+    tail -n 240 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+
+if ! grep -Fq -- "PROTONPATH=$PROTONPATH" "$LAUNCH_LOG"; then
+    printf 'FAIL: UMU did not report the explicitly pinned Proton path.\n' >&2
     tail -n 200 "$LAUNCH_LOG" >&2 || true
     exit 1
 fi
+
+if ! grep -Fq -- "GAMEID=umu-default" "$LAUNCH_LOG"; then
+    printf 'FAIL: UMU did not apply its documented generic default game ID.\n' >&2
+    tail -n 200 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+
+if ! grep -Fq -- "steamrt4_platform_${STEAMRT_BUILD_ID}: mtree is OK" "$LAUNCH_LOG"; then
+    printf 'FAIL: UMU did not validate the pinned Steam Linux Runtime platform.\n' >&2
+    tail -n 200 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+
+if [[ ! -d "$WINEPREFIX/pfx/drive_c/windows" ]]; then
+    printf 'FAIL: Proton did not create the expected WINEPREFIX/pfx Windows directory.\n' >&2
+    tail -n 200 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+printf 'PASS: private Proton prefix created at WINEPREFIX/pfx and Steam Runtime integrity verified.\n'
 
 if ! grep -Fq -- "$EXPECTED_MARKER" "$LAUNCH_LOG"; then
     printf 'FAIL: the Windows process did not emit its expected success marker.\n' >&2
-    tail -n 200 "$LAUNCH_LOG" >&2 || true
+    tail -n 240 "$LAUNCH_LOG" >&2 || true
     exit 1
 fi
 
 printf 'PASS: pinned UMU-managed Proton executed the x64 Windows process and returned its success marker.\n'
-printf 'RESULT: UMU prefix initialization and x64 PE execution passed.\n'
+printf 'RESULT: UMU-managed prefix creation and x64 PE execution passed.\n'
