@@ -340,10 +340,12 @@ class WindowsAppRunner:
             raise WindowsAppError("The system Wine runtime is missing or not executable.")
         return resolved
 
-    def _ensure_compatibility_plan(self, wine: Path) -> None:
-        """Require a ready NexaCompat plan before installing or launching an app."""
+    def _ensure_compatibility_plan(self) -> None:
+        """Require one canonical Windows-workload plan before install or launch."""
         try:
-            plan = self.compatibility_client.plan_desktop_application(wine)
+            plan = self.compatibility_client.plan_windows_workload(
+                anti_cheat="not_required"
+            )
         except NexaCompatError as error:
             raise WindowsAppError(f"NexaCompat could not verify the runtime: {error}") from error
         if (
@@ -440,7 +442,7 @@ class WindowsAppRunner:
             raise WindowsAppError("The registered application is no longer a regular Windows executable.")
         self.ensure_runtime_ready()
         wine = self._resolve_wine()
-        self._ensure_compatibility_plan(wine)
+        self._ensure_compatibility_plan()
         return self._start(
             self.build_application_command(wine, app),
             prefix,
