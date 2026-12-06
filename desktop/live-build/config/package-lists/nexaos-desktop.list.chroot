@@ -50,6 +50,10 @@ pcmanfm-qt-l10n
 # pkexec presents desktop authorization before NexaCompat repairs system packages.
 pkexec
 
+# Fixed runtime repair helper downloads only checksum-pinned upstream components.
+curl
+zstd
+
 # Windows compatibility baseline: Debian Wine supports amd64 and i386.
 # OpenGL dispatch loader is needed by Wine's 32-bit Wined3D Direct3D path.
 libgl1:i386
