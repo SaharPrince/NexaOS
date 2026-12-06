@@ -394,7 +394,7 @@ class WinePrefixManager:
             raise PrefixManagerError(f"Could not start the verified Wine Mono installer: {error}") from error
         if result.returncode != 0:
             output = (result.stdout or "").strip()[-1200:]
-            detail = f"\\n\\n{output}" if output else ""
+            detail = f"\n\n{output}" if output else ""
             raise PrefixManagerError(
                 f"The pinned Wine Mono runtime could not be installed (exit code {result.returncode}).{detail}"
             )
