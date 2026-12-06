@@ -12,7 +12,7 @@ interfaces, and system services; NexaCompat does not need separate product
 categories or user-facing game management.
 
 Users should not need to choose between separate Wine, Proton, DXVK, VKD3D,
-Winetricks, or Lutris workflows. Those mature upstream components remain
+Winetricks, or separate launcher workflows. Those mature upstream components remain
 replaceable internal execution adapters, while NexaCompat owns detection,
 selection, compatibility policy, provisioning, diagnostics, and evidence.
 
@@ -32,10 +32,10 @@ compatibility would duplicate decades of work and delay real compatibility.
    NexaOS UI.
 3. **Windows application runtime** — delegates Windows API compatibility to a
    Wine-family implementation behind a stable NexaCompat adapter.
-4. **Optional Proton handoff** — when an existing third-party game uses a
-   Proton-compatible execution path, NexaCompat can delegate to Steam-managed
-   Proton or UMU. This is runtime integration only; NexaOS does not implement
-   games, game content, game stores, or title-specific gameplay features.
+4. **Optional Proton handoff** — when a Windows workload requires Proton,
+   NexaCompat can delegate internally to a verified Steam-managed Proton tool
+   or UMU. This is runtime integration only; NexaOS does not implement games,
+   game content, game stores, game launchers, or title-specific gameplay features.
 5. **Graphics translation** — automatically chooses a verified available path:
    DXVK for Direct3D 9/10/11, VKD3D-Proton for Direct3D 12, or WineD3D where
    appropriate. GPU and driver capability checks are mandatory.
@@ -66,10 +66,9 @@ yet manage every upstream component: Wine Mono, VKD3D-Proton, UMU/Proton
 versions, architecture expansion, component rollback, and atomic runtime
 updates remain follow-up work.
 
-The runtime detector also discovers a complete Steam-managed Proton tool,
-UMU's `umu-run` entry point, and Lutris plus the Wine runtime. These are
-internal runtime handoffs for existing software, not NexaOS game-development
-features. Any per-title anti-cheat fact remains evidence-driven and defaults to
+The runtime detector verifies complete Steam-managed Proton tools and the
+exact installed UMU package version. These are internal execution handoffs
+for existing Windows workloads, not separate user-facing launcher products. Any per-title anti-cheat fact remains evidence-driven and defaults to
 `unknown` until a trusted source establishes the publisher's documented state.
 
 ## Runtime selection policy
