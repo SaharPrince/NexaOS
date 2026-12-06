@@ -28,6 +28,14 @@ class FakeRunner:
         return SimpleNamespace(returncode=code, stdout=self.stdout)
 
 
+class FakeMonoRuntimeManager:
+    def __init__(self, installer: Path) -> None:
+        self.installer = installer
+
+    def verified_wine_mono_payload(self) -> Path:
+        return self.installer
+
+
 class WinePrefixManagerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="nexaos-prefix-test-")
@@ -74,6 +82,53 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.assertEqual(options["env"]["WINEPREFIX"], str(prefix.path))
         self.assertEqual(options["env"]["WINEARCH"], "win64")
         self.assertNotIn("DISPLAY", options["env"])
+
+    def test_new_prefix_installs_the_verified_shared_wine_mono_runtime(self) -> None:
+        installer = Path(self.temporary.name) / "wine-mono-10.4.1-x86.msi"
+        installer.write_bytes(b"verified MSI fixture")
+        manager = WinePrefixManager(
+            root=self.root,
+            wineboot_path=self.wineboot,
+            wineserver_path=self.wineserver,
+            wine_path=self.wine,
+            winecfg_path=self.winecfg,
+            runner=self.runner,
+            launcher=self._record_launch,
+            runtime_manager=FakeMonoRuntimeManager(installer),
+        )
+
+        prefix = manager.create("Mono-Ready", "win32")
+
+        self.assertEqual(prefix.state, "ready")
+        self.assertEqual(len(self.runner.calls), 2)
+        command, options = self.runner.calls[1]
+        self.assertEqual(
+            command,
+            [str(self.wine), "msiexec", "/i", str(installer), "/qn", "/norestart"],
+        )
+        self.assertEqual(options["env"]["WINEPREFIX"], str(prefix.path))
+        self.assertEqual(options["env"]["WINEARCH"], "win32")
+        self.assertEqual(options["timeout"], 180)
+
+    def test_wine_mono_install_failure_marks_prefix_failed(self) -> None:
+        installer = Path(self.temporary.name) / "wine-mono-10.4.1-x86.msi"
+        installer.write_bytes(b"verified MSI fixture")
+        self.runner.fail_command = "/norestart"
+        manager = WinePrefixManager(
+            root=self.root,
+            wineboot_path=self.wineboot,
+            wineserver_path=self.wineserver,
+            wine_path=self.wine,
+            winecfg_path=self.winecfg,
+            runner=self.runner,
+            runtime_manager=FakeMonoRuntimeManager(installer),
+        )
+
+        with self.assertRaisesRegex(PrefixManagerError, "Wine Mono runtime could not be installed"):
+            manager.create("Mono-Failed")
+
+        self.assertEqual(manager.list_prefixes()[0].state, "failed")
+        self.assertTrue((self.root / "Mono-Failed" / ".nexaos-prefix.json").is_file())
 
     def test_lists_only_valid_managed_prefixes(self) -> None:
         created = self.manager.create("Game-Test", "win32")
