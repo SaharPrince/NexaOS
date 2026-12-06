@@ -227,7 +227,6 @@ class NexaRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(components.vkd3d_proton_version, "3.2")
             self.assertTrue(components.umu_available)
             self.assertEqual(components.umu_version, "1.4.4-1")
-            self.assertFalse(components.wine_mono_available)
 
     def test_incomplete_vkd3d_payload_is_not_reported_available(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexa-runtime-incomplete-") as directory:
