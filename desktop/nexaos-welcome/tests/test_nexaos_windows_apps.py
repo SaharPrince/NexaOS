@@ -12,6 +12,7 @@ from unittest.mock import patch
 from nexaos_prefix_manager import WinePrefix
 from nexaos_app_inspector import PeInspectionError, WindowsExecutableHints
 from nexaos_windows_apps import (
+    WindowsApp,
     WindowsAppAutoSetup,
     WindowsAppError,
     WindowsAppRegistry,
