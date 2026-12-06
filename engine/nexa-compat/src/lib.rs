@@ -113,13 +113,12 @@ impl RuntimeInventory {
     /// Select an internal backend and validate required graphics and anti-cheat
     /// prerequisites without starting any process.
     pub fn plan(&self, request: CompatibilityRequest) -> RuntimePlan {
-        let backend = self.select_backend();
-        let graphics = backend.and_then(|kind| {
-            self.backends
-                .iter()
-                .find(|candidate| candidate.kind == kind)
-                .and_then(|candidate| select_graphics(candidate, request.graphics))
-        });
+        // Select the first adapter that can satisfy this workload's declared
+        // graphics requirements. A Wine installation that lacks VKD3D must not
+        // prevent a capable UMU/Proton adapter from being selected.
+        let selected = self.select_backend(request.graphics);
+        let backend = selected.map(|(kind, _)| kind);
+        let graphics = selected.map(|(_, path)| path);
 
         let status = match request.anti_cheat {
             AntiCheatRequirement::KernelModeDriverRequired => {
@@ -149,19 +148,25 @@ impl RuntimeInventory {
         }
     }
 
-    fn select_backend(&self) -> Option<BackendKind> {
-        // All executable workloads share the same policy. Prefer general
-        // direct-executable adapters before store-specific integrations.
+    fn select_backend(
+        &self,
+        requirement: GraphicsRequirement,
+    ) -> Option<(BackendKind, GraphicsPath)> {
+        // Every adapter serves the same Windows workload. Prefer Wine when it
+        // satisfies the profile, then UMU/Proton, then the Steam handoff.
         const PREFERRED: &[BackendKind] = &[
             BackendKind::Wine,
             BackendKind::UmuProton,
             BackendKind::SteamProton,
         ];
 
-        PREFERRED.iter().copied().find(|kind| {
+        PREFERRED.iter().find_map(|kind| {
             self.backends
                 .iter()
-                .any(|candidate| candidate.kind == *kind)
+                .find(|candidate| candidate.kind == *kind)
+                .and_then(|candidate| {
+                    select_graphics(candidate, requirement).map(|path| (*kind, path))
+                })
         })
     }
 }
@@ -317,6 +322,33 @@ mod tests {
         ));
         assert_eq!(plan.graphics, Some(GraphicsPath::WineD3d));
         assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn direct3d12_uses_umu_when_wine_lacks_vkd3d() {
+        let wine = BackendAvailability::new(BackendKind::Wine).with_graphics(true, true, false);
+        let umu = BackendAvailability::new(BackendKind::UmuProton).with_graphics(true, true, true);
+        let plan = RuntimeInventory::new(vec![wine, umu]).plan(request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::Direct3d12,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.backend, Some(BackendKind::UmuProton));
+        assert_eq!(plan.graphics, Some(GraphicsPath::Vkd3dProton));
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn wine_remains_preferred_when_it_satisfies_graphics_requirements() {
+        let wine = ready_backend(BackendKind::Wine);
+        let umu = ready_backend(BackendKind::UmuProton);
+        let plan = RuntimeInventory::new(vec![umu, wine]).plan(request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::Direct3d12,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.backend, Some(BackendKind::Wine));
     }
 
     #[test]
