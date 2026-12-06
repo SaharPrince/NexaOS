@@ -34,19 +34,20 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Installer lifecycle | Owned MSI install, repair and uninstall fixtures |
 
 The Unicode file/mapping, Unicode environment, TLS, waitable timer, CNG
-SHA-256, DPAPI, and WinHTTP cases passed in both x86 and x64 Wine prefixes in
-the 44-test run for commit
-`0fd3e812368e70245d6c8c2b9d2b45acb98ea436`. The runner sets `C.UTF-8`
+SHA-256, DPAPI, WinHTTP, WinINet, and legacy CryptoAPI SHA-256 cases passed in
+both x86 and x64 Wine prefixes in the 48-test run for commit
+`959168182c8006204c7657f4cdc69ea58f7aad57`. The runner sets `C.UTF-8`
 explicitly so the Unicode path fixture exercises wide-character conversion
 under a deterministic UTF-8 locale.
 
 ## Baseline evidence and limitations
 
-The latest validated commit `0fd3e812368e70245d6c8c2b9d2b45acb98ea436`
-passed the real Wine 32-bit/64-bit smoke: **44 passed, 0 skipped, 0 failed**.
+The latest validated commit `959168182c8006204c7657f4cdc69ea58f7aad57`
+passed the real Wine 32-bit/64-bit smoke: **48 passed, 0 skipped, 0 failed**.
 This includes checksum-pinned 7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1,
 owned API fixtures, MSI lifecycle checks, Direct3D 9/10/11/12, DXVK, and
-VKD3D-Proton 3.2. DPAPI and WinHTTP local loopback passed in both architectures.
+VKD3D-Proton 3.2. DPAPI, WinHTTP, WinINet, and CryptoAPI SHA-256 passed in both
+architectures.
 
 The same commit passed desktop validation without building an ISO, Linux and
 Windows Rust tests, formatting, Clippy with warnings denied, external PE layout
