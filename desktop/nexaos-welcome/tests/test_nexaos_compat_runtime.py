@@ -96,6 +96,137 @@ class NexaCompatClientTests(unittest.TestCase):
         with self.assertRaises(NexaCompatError):
             self.client.plan_desktop_application(self.wine)
 
+
+    def test_discovers_steam_proton_only_with_a_complete_tool_manifest(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        steam = system / "steam"
+        steam.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        steam.chmod(0o700)
+        wine_system = system / "wine"
+        wine_system.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        wine_system.chmod(0o700)
+
+        steam_root = self.root / "home" / ".local" / "share" / "Steam"
+        proton = steam_root / "compatibilitytools.d" / "Proton-Test"
+        proton.mkdir(parents=True)
+        entrypoint = proton / "proton"
+        entrypoint.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        entrypoint.chmod(0o700)
+        (proton / "toolmanifest.vdf").write_text('"manifest" {}', encoding="utf-8")
+
+        inventory = NexaCompatClient.detect_runtime_inventory(
+            self.root / "home", str(system)
+        )
+        self.assertEqual(
+            [backend["kind"] for backend in inventory],
+            ["steam_proton", "wine"],
+        )
+
+    def test_steam_without_a_proton_tool_is_not_reported_as_game_ready(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        steam = system / "steam"
+        steam.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        steam.chmod(0o700)
+        inventory = NexaCompatClient.detect_runtime_inventory(
+            self.root / "home", str(system)
+        )
+        self.assertNotIn("steam_proton", [backend["kind"] for backend in inventory])
+
+    def test_detects_umu_and_lutris_as_internal_non_steam_adapters(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        for name in ("umu-run", "lutris", "wine"):
+            executable = system / name
+            executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            executable.chmod(0o700)
+        inventory = NexaCompatClient.detect_runtime_inventory(
+            self.root / "home", str(system)
+        )
+        self.assertEqual(
+            [backend["kind"] for backend in inventory],
+            ["wine", "umu_proton", "lutris"],
+        )
+
+    def test_steam_game_defaults_to_anti_cheat_verification_required(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        steam = system / "steam"
+        steam.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        steam.chmod(0o700)
+        wine_system = system / "wine"
+        wine_system.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        wine_system.chmod(0o700)
+        proton = self.root / "home" / ".steam" / "root" / "compatibilitytools.d" / "Proton-Test"
+        proton.mkdir(parents=True)
+        entrypoint = proton / "proton"
+        entrypoint.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        entrypoint.chmod(0o700)
+        (proton / "compatibilitytool.vdf").write_text('"manifest" {}', encoding="utf-8")
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(payload["request"]["anti_cheat"], "unknown")
+            self.assertIn("steam_proton", [b["kind"] for b in payload["inventory"]["backends"]])
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "needs_anti_cheat_verification",
+                        "backend": "steam_proton",
+                        "graphics": "none",
+                        "launch_permitted": False,
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_steam_game(
+            home=self.root / "home", system_path=str(system)
+        )
+        self.assertEqual(plan.status, "needs_anti_cheat_verification")
+        self.assertFalse(plan.launch_permitted)
+
+    def test_non_steam_planning_prefers_umu_over_lutris(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        for name in ("umu-run", "lutris", "wine"):
+            executable = system / name
+            executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            executable.chmod(0o700)
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(payload["request"]["workload"], "non_steam_game")
+            self.assertEqual(
+                [b["kind"] for b in payload["inventory"]["backends"]],
+                ["wine", "umu_proton", "lutris"],
+            )
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "ready",
+                        "backend": "umu_proton",
+                        "graphics": "none",
+                        "launch_permitted": True,
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_non_steam_game(
+            home=self.root / "home", anti_cheat="not_required",
+            system_path=str(system),
+        )
+        self.assertEqual(plan.backend, "umu_proton")
+        self.assertTrue(plan.launch_permitted)
+
     def test_timeout_fails_closed(self) -> None:
         def timeout(*_args, **_kwargs):
             raise subprocess.TimeoutExpired("nexa-compat", 5)

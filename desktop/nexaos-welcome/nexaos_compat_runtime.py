@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 from dataclasses import dataclass
@@ -76,29 +77,131 @@ class NexaCompatClient:
             and os.access(path, os.X_OK)
         )
 
-    def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:
-        """Plan a standard Windows desktop app using installed Wine capabilities."""
-        wine_path = Path(wine_executable)
-        wine_available = self._is_executable(wine_path)
-        backends = []
-        if wine_available:
-            backends.append(
-                {
-                    "kind": "wine",
-                    "wine_d3d_available": True,
-                    "dxvk_available": self._is_executable(Path("/usr/bin/dxvk-setup")),
-                    "vkd3d_proton_available": Path(
-                        "/usr/share/wine/vkd3d-proton"
-                    ).is_dir(),
-                }
+    @staticmethod
+    def _find_system_executable(names: tuple[str, ...], system_path: str) -> Path | None:
+        for name in names:
+            candidate = shutil.which(name, path=system_path)
+            if not candidate:
+                continue
+            try:
+                resolved = Path(candidate).resolve(strict=True)
+            except OSError:
+                continue
+            if NexaCompatClient._is_executable(resolved):
+                return resolved
+        return None
+
+    @staticmethod
+    def discover_proton_tools(home: Path) -> tuple[Path, ...]:
+        """Discover complete Steam-compatible Proton tools without executing them."""
+        roots = (
+            home / ".steam" / "root",
+            home / ".local" / "share" / "Steam",
+            home / ".var" / "app" / "com.valvesoftware.Steam"
+            / ".local" / "share" / "Steam",
+        )
+        discovered: dict[str, Path] = {}
+        for steam_root in roots:
+            candidate_groups = (
+                steam_root / "steamapps" / "common",
+                steam_root / "compatibilitytools.d",
             )
+            for parent in candidate_groups:
+                try:
+                    entries = sorted(parent.iterdir(), key=lambda item: item.name.casefold())
+                except OSError:
+                    continue
+                for directory in entries:
+                    try:
+                        info = directory.lstat()
+                    except OSError:
+                        continue
+                    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                        continue
+                    entrypoint = directory / "proton"
+                    manifest = (
+                        directory / "toolmanifest.vdf",
+                        directory / "compatibilitytool.vdf",
+                    )
+                    if (
+                        NexaCompatClient._is_executable(entrypoint)
+                        and any(item.is_file() and not item.is_symlink() for item in manifest)
+                    ):
+                        discovered[str(directory)] = directory
+        return tuple(sorted(discovered.values(), key=lambda item: str(item).casefold()))
+
+    @classmethod
+    def detect_runtime_inventory(
+        cls,
+        home: Path | None = None,
+        system_path: str = SYSTEM_PATH,
+    ) -> list[dict[str, object]]:
+        """Return only internal adapters whose host components are detected."""
+        user_home = Path(home) if home is not None else Path.home()
+        wine = cls._find_system_executable(("wine", "wine64"), system_path)
+        steam = cls._find_system_executable(("steam",), system_path)
+        umu = cls._find_system_executable(("umu-run",), system_path)
+        lutris = cls._find_system_executable(("lutris",), system_path)
+        proton_tools = cls.discover_proton_tools(user_home)
+
+        backends: list[dict[str, object]] = []
+        if wine is not None:
+            backends.append({
+                "kind": "wine",
+                "wine_d3d_available": True,
+                "dxvk_available": cls._is_executable(Path("/usr/bin/dxvk-setup")),
+                "vkd3d_proton_available": Path("/usr/share/wine/vkd3d-proton").is_dir(),
+            })
+        if steam is not None and proton_tools:
+            backends.append({
+                "kind": "steam_proton",
+                "wine_d3d_available": False,
+                "dxvk_available": False,
+                "vkd3d_proton_available": False,
+            })
+        if umu is not None:
+            backends.append({
+                "kind": "umu_proton",
+                "wine_d3d_available": False,
+                "dxvk_available": False,
+                "vkd3d_proton_available": False,
+            })
+        if lutris is not None and wine is not None:
+            backends.append({
+                "kind": "lutris",
+                "wine_d3d_available": True,
+                "dxvk_available": cls._is_executable(Path("/usr/bin/dxvk-setup")),
+                "vkd3d_proton_available": Path("/usr/share/wine/vkd3d-proton").is_dir(),
+            })
+        return backends
+
+    def _run_plan(
+        self,
+        workload: str,
+        graphics: str,
+        anti_cheat: str,
+        backends: list[dict[str, object]],
+    ) -> CompatibilityPlan:
+        allowed_workloads = {"desktop_application", "steam_game", "non_steam_game"}
+        allowed_graphics = {"none", "direct3d9_to11", "direct3d12"}
+        allowed_anti_cheat = {
+            "not_required",
+            "user_mode_linux_module_enabled",
+            "publisher_enablement_required",
+            "kernel_mode_driver_required",
+            "unknown",
+        }
+        if workload not in allowed_workloads or graphics not in allowed_graphics:
+            raise NexaCompatError("The requested NexaCompat workload or graphics requirement is invalid.")
+        if anti_cheat not in allowed_anti_cheat:
+            raise NexaCompatError("The requested anti-cheat requirement is invalid.")
 
         payload = {
             "protocol_version": 1,
             "request": {
-                "workload": "desktop_application",
-                "graphics": "none",
-                "anti_cheat": "not_required",
+                "workload": workload,
+                "graphics": graphics,
+                "anti_cheat": anti_cheat,
             },
             "inventory": {"backends": backends},
         }
@@ -151,3 +254,42 @@ class NexaCompatClient:
         ):
             raise NexaCompatError("The NexaCompat policy response contains invalid plan fields.")
         return CompatibilityPlan(status, backend, graphics, launch_permitted)
+
+    def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:
+        """Plan a standard Windows desktop app using the installed Wine runtime."""
+        wine_path = Path(wine_executable)
+        backends = []
+        if self._is_executable(wine_path):
+            backends.append({
+                "kind": "wine",
+                "wine_d3d_available": True,
+                "dxvk_available": self._is_executable(Path("/usr/bin/dxvk-setup")),
+                "vkd3d_proton_available": Path("/usr/share/wine/vkd3d-proton").is_dir(),
+            })
+        return self._run_plan(
+            "desktop_application", "none", "not_required", backends
+        )
+
+    def plan_steam_game(
+        self,
+        *,
+        home: Path | None = None,
+        anti_cheat: str = "unknown",
+        graphics: str = "none",
+        system_path: str = SYSTEM_PATH,
+    ) -> CompatibilityPlan:
+        """Plan a Steam title only when Steam and a complete Proton tool are detected."""
+        backends = self.detect_runtime_inventory(home, system_path)
+        return self._run_plan("steam_game", graphics, anti_cheat, backends)
+
+    def plan_non_steam_game(
+        self,
+        *,
+        home: Path | None = None,
+        anti_cheat: str = "unknown",
+        graphics: str = "none",
+        system_path: str = SYSTEM_PATH,
+    ) -> CompatibilityPlan:
+        """Plan a non-Steam title through UMU first, then the Lutris adapter."""
+        backends = self.detect_runtime_inventory(home, system_path)
+        return self._run_plan("non_steam_game", graphics, anti_cheat, backends)
