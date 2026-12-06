@@ -27,22 +27,47 @@ int main(int argc, char **argv) {
     window_search search;
     char command_line[32768];
     const char *document_name;
+    const char *application_arguments;
+    const char *application_basename;
+    static const char application_root[] = "C:\\NexaOSCompat\\real-apps\\";
+    static const char document_root[] = "C:\\NexaOSCompat\\";
+    int command_length;
     DWORD wait_result, exit_code = 1;
     unsigned int attempt;
 
-    if (argc != 3 || argv[1][0] == '\0' || argv[2][0] == '\0') {
-        fprintf(stderr, "Usage: real-app-window-smoke.exe <application> <document>\n");
+    if (argc != 4 || argv[1][0] == '\0' || argv[2][0] == '\0') {
+        fprintf(stderr, "Usage: real-app-window-smoke.exe <application> <document> <application-arguments>\n");
         return 2;
     }
     document_name = strrchr(argv[2], '\\');
     document_name = document_name ? document_name + 1 : argv[2];
     if (document_name[0] == '\0') return 2;
+    application_arguments = argv[3];
+    application_basename = strrchr(argv[1], '\\');
+    application_basename = application_basename ? application_basename + 1 : argv[1];
 
-    if (snprintf(command_line, sizeof(command_line), "\"%s\" -multiInst -nosession \"%s\"", argv[1], argv[2]) < 0) {
+    /* Only the fixed CI readers and fixture paths are valid inputs. */
+    if (strncmp(argv[1], application_root, sizeof(application_root) - 1) != 0 ||
+        strncmp(argv[2], document_root, sizeof(document_root) - 1) != 0 ||
+        (strcmp(application_basename, "Notepad++.exe") != 0 &&
+         strcmp(application_basename, "SumatraPDF.exe") != 0) ||
+        (application_arguments[0] != '\0' &&
+         strcmp(application_arguments, "-multiInst -nosession") != 0)) {
+        fprintf(stderr, "Only fixed NexaOS Notepad++/SumatraPDF smoke paths and arguments are accepted\n");
+        return 2;
+    }
+
+    if (application_arguments[0] != '\0') {
+        command_length = snprintf(command_line, sizeof(command_line),
+            "\"%s\" %s \"%s\"", argv[1], application_arguments, argv[2]);
+    } else {
+        command_length = snprintf(command_line, sizeof(command_line),
+            "\"%s\" \"%s\"", argv[1], argv[2]);
+    }
+    if (command_length < 0 || (size_t)command_length >= sizeof(command_line)) {
         fprintf(stderr, "Could not construct application command line\n");
         return 2;
     }
-    command_line[sizeof(command_line) - 1] = '\0';
     ZeroMemory(&startup, sizeof(startup));
     ZeroMemory(&process, sizeof(process));
     startup.cb = sizeof(startup);

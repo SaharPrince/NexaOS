@@ -47,7 +47,7 @@ remains disabled. No unknown installers are used as compatibility probes.
 
 ### Real Windows application smoke tests (CI-only)
 
-The Windows-compatibility workflow stages two real upstream applications after
+The Windows-compatibility workflow stages three real upstream applications after
 verifying pinned SHA-256 digests. These binaries are not included in the live
 image, desktop launcher, or user's Wine prefixes.
 
@@ -62,8 +62,14 @@ image, desktop launcher, or user's Wine prefixes.
   helper starts the installed editor, opens a known text document, verifies a
   visible window owned by that process whose title contains the document name,
   sends WM_CLOSE, and checks that the editor exits cleanly.
+- **SumatraPDF 3.6.1:** official x86 and x64 portable ZIP releases are
+  SHA-256-verified and extracted only inside the matching disposable Wine
+  prefixes. The runner disables update checks, opens a fixed one-page PDF
+  fixture, verifies a visible document window, sends WM_CLOSE, and checks for
+  clean shutdown. This tests document-open GUI behavior, not full PDF
+  rendering fidelity.
 
-These add four real-application checks: two applications across x86 and x64.
+These add six real-application checks: three applications across x86 and x64.
 All executions remain inside disposable Wine prefixes, Xvfb, and the
 unprivileged CI account. The fixed downloader accepts no caller-provided URL or
 executable path, and app payloads are not shipped in the ISO. This is
@@ -86,7 +92,11 @@ on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
 runner as an unprivileged user; the desktop lab invokes the same runner from
 the installed image. The twenty-six PE binaries and two MSI packages produce thirty-four runtime
-checks across the two architectures. The CI suite adds four real-app checks to the thirty-four project-owned runtime checks. The desktop runner, without CI-only app payloads, records four explicit skips for this layer while still running the thirty-four baseline checks. The suite currently checks:
+checks across the two architectures. The fixed one-page PDF is an input fixture
+for the SumatraPDF smoke test. The CI suite adds six real-app checks to the
+thirty-four project-owned runtime checks. The desktop runner, without CI-only app
+payloads, records six explicit skips for this layer while still running the
+thirty-four baseline checks. The suite currently checks:
 
 - Windows Installer lifecycle using two project-owned x86/x64 MSI packages.
   Each package contains only a fixed text marker file and has no custom actions
@@ -201,10 +211,11 @@ to the default desktop package list in this step; no ISO build is triggered.
 The GitHub Actions job runs these applications inside a disposable Debian
 Trixie container as an unprivileged CI user. On the desktop, the lab uses
 user-owned temporary prefixes and a private virtual X server, and removes its
-temporary cache when the run finishes. The fixtures use temporary files and a
-dedicated test registry key. The WinSock fixture communicates only over the
-IPv4 loopback interface and makes no external network requests. The fixtures
-do not access personal data or third-party software.
+temporary cache when the run finishes. The project-owned fixtures use temporary files and a dedicated test registry
+key. The WinSock fixture communicates only over the IPv4 loopback interface and
+makes no external network requests. The project-owned fixtures do not access
+personal data or third-party software; third-party application executions are
+limited to the fixed, checksum-pinned CI-only smoke tests described above.
 
 This test suite measures only the listed APIs and Wine build. A skipped .NET
 test means the pinned Wine Mono payload was unavailable and does not mean
@@ -251,6 +262,7 @@ Implemented by this slice:
   verification in isolated 32-bit and 64-bit prefixes when Vulkan 1.3+ is
   available; CI requires these checks rather than allowing an implicit skip.
 - WinMM audio device discovery and multimedia timer API checks.
+- CI-only x86/x64 real-application smoke checks for 7-Zip, Notepad++, and SumatraPDF.
 - COM/OLE Automation VARIANT, BSTR, SAFEARRAY, and IStream round-trip checks.
 - WinSock 2.2 local-loopback TCP client/server round-trip checks in both architectures.
 - Windows Installer install/uninstall lifecycle checks for project-owned x86/x64 MSI packages.

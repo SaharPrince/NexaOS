@@ -65,6 +65,7 @@ jobs:
             xvfb \
             xauth \
             xfonts-base \
+            unzip \
             dxvk \
             dxvk-wine32:i386 \
             dxvk-wine64:amd64 \

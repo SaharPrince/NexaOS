@@ -85,7 +85,8 @@ for fixture in \
     winmm-audio-x64.exe winmm-audio-x86.exe \
     com-automation-x64.exe com-automation-x86.exe \
     dotnet-runtime-x64.exe dotnet-runtime-x86.exe \
-    real-app-window-smoke-x64.exe real-app-window-smoke-x86.exe; do
+    real-app-window-smoke-x64.exe real-app-window-smoke-x86.exe \
+    compatibility-smoke.pdf; do
     path="$FIXTURE_DIR/$fixture"
     if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
         printf 'A required NexaOS-owned test fixture is missing or invalid: %s\n' "$fixture" >&2
@@ -381,7 +382,7 @@ run_real_app_notepadpp() {
         > "$prefix/drive_c/NexaOSCompat/NexaOS-Compatibility-Smoke.txt"
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s \
         wine "$FIXTURE_DIR/real-app-window-smoke-$suffix.exe" \
-        "$app_win_path" "C:\NexaOSCompat\NexaOS-Compatibility-Smoke.txt" 2>&1)"; then
+        "$app_win_path" "C:\NexaOSCompat\NexaOS-Compatibility-Smoke.txt" "-multiInst -nosession" 2>&1)"; then
         printf 'FAIL: %s Notepad++ GUI/document startup\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -394,20 +395,85 @@ run_real_app_notepadpp() {
     return 0
 }
 
+run_real_app_sumatra() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local archive target_dir app_path document_path app_win_path document_win_path output
+    local candidate app_candidate candidate_count=0
+    if [[ "$suffix" == "x64" ]]; then
+        archive="$REAL_APP_DIR/SumatraPDF-3.6.1-64.zip"
+    else
+        archive="$REAL_APP_DIR/SumatraPDF-3.6.1.zip"
+    fi
+    target_dir="$prefix/drive_c/NexaOSCompat/real-apps/sumatra-$suffix"
+    app_path="$target_dir/SumatraPDF.exe"
+    document_path="$target_dir/compatibility-smoke.pdf"
+    app_win_path="C:\NexaOSCompat\real-apps\sumatra-$suffix\SumatraPDF.exe"
+    document_win_path="C:\NexaOSCompat\real-apps\sumatra-$suffix\compatibility-smoke.pdf"
+
+    TOTAL=$((TOTAL + 1))
+    if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" ]]; then
+        printf 'FAIL: %s SumatraPDF 3.6.1 archive is missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    mkdir -p -- "$target_dir"
+    if ! unzip -tqq "$archive" >/dev/null 2>&1 || ! unzip -q "$archive" -d "$target_dir"; then
+        printf 'FAIL: %s SumatraPDF 3.6.1 archive extraction failed\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ ! -f "$app_path" ]]; then
+        while IFS= read -r candidate; do
+            app_candidate="$candidate"
+            candidate_count=$((candidate_count + 1))
+        done < <(find "$target_dir" -maxdepth 1 -type f -name 'SumatraPDF-*.exe' -print)
+        if [[ "$candidate_count" -ne 1 ]]; then
+            printf 'FAIL: %s SumatraPDF archive contained %s expected application executables\n' "$label" "$candidate_count" >&2
+            FAILED=$((FAILED + 1)); return 1
+        fi
+        mv -- "$app_candidate" "$app_path"
+    fi
+    if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s SumatraPDF executable is missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ ! -f "$FIXTURE_DIR/compatibility-smoke.pdf" || -L "$FIXTURE_DIR/compatibility-smoke.pdf" || ! -s "$FIXTURE_DIR/compatibility-smoke.pdf" ]]; then
+        printf 'FAIL: %s fixed PDF document fixture is missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+
+    # Portable settings disable update checks. Open only the fixed local fixture.
+    printf 'CheckForUpdates = false\n' > "$target_dir/SumatraPDF-settings.txt"
+    cp -- "$FIXTURE_DIR/compatibility-smoke.pdf" "$document_path"
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s \
+        wine "$FIXTURE_DIR/real-app-window-smoke-$suffix.exe" \
+        "$app_win_path" "$document_win_path" "" 2>&1)"; then
+        printf 'FAIL: %s SumatraPDF 3.6.1 PDF/document startup\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
+        printf 'FAIL: %s SumatraPDF PDF document window was not verified\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s SumatraPDF 3.6.1 portable/PDF GUI/document startup/shutdown\n' "$label"
+    return 0
+}
+
 run_real_app_suite() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     if [[ ! -d "$REAL_APP_DIR" || -L "$REAL_APP_DIR" ]]; then
         if [[ "$(printenv NEXAOS_REQUIRE_REAL_APPS 2>/dev/null || true)" == "1" ]]; then
             printf 'FAIL: required checksum-pinned real applications are not staged\n' >&2
-            TOTAL=$((TOTAL + 2)); FAILED=$((FAILED + 2))
+            TOTAL=$((TOTAL + 3)); FAILED=$((FAILED + 3))
         else
             record_optional_skip "$label 7-Zip real-app workflow" "CI-only app payload is not staged in the desktop image"
             record_optional_skip "$label Notepad++ real GUI workflow" "CI-only app payload is not staged in the desktop image"
+            record_optional_skip "$label SumatraPDF real GUI workflow" "CI-only app payload is not staged in the desktop image"
         fi
         return 0
     fi
     run_real_app_7zip "$label" "$prefix" "$architecture" "$suffix" || true
     run_real_app_notepadpp "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_sumatra "$label" "$prefix" "$architecture" "$suffix" || true
 }
 
 run_dxvk_program() {
@@ -803,7 +869,7 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 26 project-owned PE programs, 2 MSI packages, and 4 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 26 project-owned PE programs, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
