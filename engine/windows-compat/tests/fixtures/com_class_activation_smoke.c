@@ -32,12 +32,12 @@ struct NexaCompatProbe {
 };
 
 typedef struct ProbeObject {
-    NexaCompatProbe interface;
+    NexaCompatProbe iface;
     volatile LONG references;
 } ProbeObject;
 
 typedef struct ProbeFactory {
-    IClassFactory interface;
+    IClassFactory iface;
     volatile LONG references;
 } ProbeFactory;
 
@@ -156,12 +156,12 @@ static HRESULT STDMETHODCALLTYPE factory_create_instance(
     );
     if (instance == NULL) return E_OUTOFMEMORY;
 
-    instance->interface.lpVtbl = &probe_vtable;
+    instance->iface.lpVtbl = &probe_vtable;
     instance->references = 1;
-    HRESULT result = instance->interface.lpVtbl->QueryInterface(
-        &instance->interface, iid, object
+    HRESULT result = instance->iface.lpVtbl->QueryInterface(
+        &instance->iface, iid, object
     );
-    instance->interface.lpVtbl->Release(&instance->interface);
+    instance->iface.lpVtbl->Release(&instance->iface);
     return result;
 }
 
@@ -185,20 +185,20 @@ int main(void) {
     if (FAILED(result)) return report_hresult("CoInitializeEx", result);
 
     ProbeFactory factory;
-    factory.interface.lpVtbl = &factory_vtable;
+    factory.iface.lpVtbl = &factory_vtable;
     factory.references = 1;
 
     DWORD registration_cookie = 0;
     result = CoRegisterClassObject(
         &CLSID_NexaCompatProbe,
-        (IUnknown *)&factory.interface,
+        (IUnknown *)&factory.iface,
         CLSCTX_LOCAL_SERVER,
         REGCLS_MULTIPLEUSE,
         &registration_cookie
     );
     if (FAILED(result)) {
         CoUninitialize();
-        return report_hresult("CoRegisterClassObject");
+        return report_hresult("CoRegisterClassObject", result);
     }
     if (registration_cookie == 0) {
         CoRevokeClassObject(registration_cookie);
@@ -218,7 +218,7 @@ int main(void) {
     if (FAILED(result) || probe == NULL) {
         CoRevokeClassObject(registration_cookie);
         CoUninitialize();
-        return report_hresult("CoCreateInstance(custom class)");
+        return report_hresult("CoCreateInstance(custom class)", result);
     }
 
     LONG transformed = 0;
@@ -227,7 +227,7 @@ int main(void) {
         probe->lpVtbl->Release(probe);
         CoRevokeClassObject(registration_cookie);
         CoUninitialize();
-        return report_hresult("Custom COM interface method dispatch");
+        return report_hresult("Custom COM interface method dispatch", result);
     }
 
     IUnknown *unknown = NULL;
@@ -238,7 +238,7 @@ int main(void) {
         probe->lpVtbl->Release(probe);
         CoRevokeClassObject(registration_cookie);
         CoUninitialize();
-        return report_hresult("QueryInterface(IUnknown)");
+        return report_hresult("QueryInterface(IUnknown)", result);
     }
     unknown->lpVtbl->Release(unknown);
     probe->lpVtbl->Release(probe);
@@ -246,7 +246,7 @@ int main(void) {
     result = CoRevokeClassObject(registration_cookie);
     if (FAILED(result)) {
         CoUninitialize();
-        return report_hresult("CoRevokeClassObject");
+        return report_hresult("CoRevokeClassObject", result);
     }
 
     CoUninitialize();
