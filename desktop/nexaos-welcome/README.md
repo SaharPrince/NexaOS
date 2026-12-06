@@ -7,9 +7,9 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
-- A Windows Applications manager with automatic install/setup: before prefix creation or launch, NexaCompat verifies its fixed runtime manifest and repairs missing Wine/DXVK packages from configured signed Debian repositories after administrator authorization. It then creates a dedicated application prefix, runs the selected EXE/MSI installer through the internal runtime adapter, scans common install folders, registers the likely main executable, and can launch it. Manual prefix creation and EXE registration remain available as advanced recovery paths.
+- A Windows Applications manager exposed directly from Welcome. Its default flow selects an EXE/MSI installer, prepares the fixed Wine/DXVK runtime from configured signed Debian repositories when required, creates a dedicated prefix, installs verified Wine Mono when staged, discovers the installed executable, registers it, and offers one-click launch. Manual prefix operations remain available only as an advanced recovery function inside the manager.
 - Per-prefix Wine configuration, uninstaller, and upstream Winetricks component management.
-- NexaCompat's shared Windows-workload policy, runtime detector, and internal adapter inventory. Desktop installs and launches use the canonical `windows_application` plan; older workload labels are accepted only as compatibility aliases. Upstream Proton-related components remain replaceable internal adapters, not separate NexaOS launcher or game-library features.
+- NexaCompat's single Windows-workload policy and internal runtime inventory. The runtime status view reports verified Wine, DXVK/Vulkan packages, Wine Mono, VKD3D-Proton, and UMU components. Desktop installs and launches use the canonical `windows_application` plan; older workload labels are accepted only as compatibility aliases. There are no separate Steam/Lutris launcher controls, game-library UI, or anti-cheat game catalogue in Welcome.
 - A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
 - A headless self-test mode used by CI to construct the UI and verify the file browser and Compatibility Test Lab entry point.
 
@@ -38,7 +38,7 @@ Run the non-interactive UI smoke test on a system with PyQt6 installed:
 QT_QPA_PLATFORM=offscreen python3 desktop/nexaos-welcome/nexaos_welcome.py --self-test
 ```
 
-This is an early graphical integration slice, not a complete custom desktop shell, installer, or guarantee of broad Windows compatibility. Windows desktop programs are launched by the upstream Wine runtime; Steam-managed games use Proton and non-Steam game libraries can use Lutris.
+This is an early graphical integration slice, not a complete custom desktop shell, installer, or guarantee of broad Windows compatibility. Windows applications and games are treated as the same Windows workload. Wine, UMU/Proton, DXVK, and VKD3D-Proton are internal runtime components selected by NexaCompat.
 
 ## Planned desktop work
 
@@ -59,25 +59,11 @@ The NexaOS Task Manager is an on-demand Qt application opened from NexaOS Welcom
 
 ## Wine Prefix Manager
 
-NexaOS Welcome includes a Wine Prefix Manager for creating, listing, resetting,
-and removing only NexaOS-managed prefixes. Prefixes are stored in the logged-in
-user's private data directory, initialized with the system `wineboot` command,
-and identified by a validated ownership marker. Names are restricted to a
-single safe path component; directory traversal and symlinked prefix roots are
-rejected. Reset and removal stop the Wine server for that prefix before
-changing its data. These prefixes separate Wine configuration and files, but
-they are not a security sandbox. The Windows Applications manager launches
-registered programs in the selected prefix using the system Wine runtime.
+NexaOS creates and manages its application prefixes automatically as part of Windows program setup. Prefixes are stored in the logged-in user's private data directory, initialized with system `wineboot`, and identified by a validated ownership marker. Prefix data is not a security sandbox. Advanced prefix recovery remains available inside the Windows Applications manager.
 
 ## Wine and Proton compatibility
 
-The desktop image includes Debian Wine with 32-bit support, Winetricks, Steam,
-Lutris, and the required i386 graphics userspace packages. Steam downloads and
-updates Proton after the user enables Steam Play. NexaOS Welcome detects Wine,
-Steam, installed Proton tools, and Lutris; its Windows Applications manager
-registers and launches ordinary desktop applications through Wine. Use Steam
-for Steam games and Lutris for supported non-Steam game libraries instead of
-building duplicate store clients or game runners.
+The desktop image includes Debian Wine with 32-bit support, Winetricks, Steam's upstream client where required, and the required i386 graphics userspace packages. Wine Mono and VKD3D-Proton are staged from checksum-pinned upstream releases; UMU is packaged from a pinned Debian 13 release. NexaCompat verifies the staged Mono MSI, VKD3D-Proton payload, and installed UMU package version. Steam remains an upstream account/entitlement dependency for Steam-owned software, not a separate NexaOS game launcher. Lutris is not packaged or exposed.
 
 The image build compiles project-owned 32-bit and 64-bit PE fixtures and two
 minimal x86/x64 MSI packages on the build host; MinGW, Mono C#, and the Wixl MSI
