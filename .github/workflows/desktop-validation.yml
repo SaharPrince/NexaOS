@@ -23,6 +23,7 @@ on:
       - "scripts/fetch-vkd3d-proton-runtime.sh"
       - "scripts/fetch-umu-runtime.sh"
       - "scripts/nexaos-runtime-repair.sh"
+      - "scripts/test-nexa-inspect-smoke.py"
       - "scripts/smoke-boot-live-image.sh"
       - ".github/workflows/desktop-validation.yml"
       - ".github/workflows/desktop-image.yml"
@@ -80,7 +81,8 @@ jobs:
             desktop/nexaos-welcome/nexaos_compat_launchers.py \
             desktop/session-smoke/nexaos-session-smoke.py \
             scripts/check_live_session.py \
-            scripts/qemu_send_boot_key.py
+            scripts/qemu_send_boot_key.py \
+            scripts/test-nexa-inspect-smoke.py
           python3 scripts/validate-desktop-config.py
           python3 scripts/update-anti-cheat-catalogue.py --check
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
@@ -96,6 +98,7 @@ jobs:
           test -s scripts/fetch-vkd3d-proton-runtime.sh
           test -s scripts/fetch-umu-runtime.sh
           test -s scripts/nexaos-runtime-repair.sh
+          test -s scripts/test-nexa-inspect-smoke.py
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s desktop/nexaos-welcome/nexaos_compat_runtime.py
           test -s desktop/nexaos-welcome/nexaos_runtime_manager.py
@@ -147,6 +150,9 @@ jobs:
 
       - name: Smoke-test read-only PE inspector CLI
         run: target/release/nexa-inspect --help
+
+      - name: Run end-to-end PE32+ inspection smoke
+        run: python3 scripts/test-nexa-inspect-smoke.py "$GITHUB_WORKSPACE/target/release/nexa-inspect"
 
       - name: Smoke-test NexaCompat desktop application planning
         run: |
