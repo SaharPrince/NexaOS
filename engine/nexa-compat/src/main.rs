@@ -16,8 +16,7 @@ struct PlanInput {
 }
 
 fn handle(input: &[u8]) -> Result<Value, &'static str> {
-    let command: PlanInput =
-        serde_json::from_slice(input).map_err(|_| "invalid_request_json")?;
+    let command: PlanInput = serde_json::from_slice(input).map_err(|_| "invalid_request_json")?;
     if command.protocol_version != 1 {
         return Err("unsupported_protocol_version");
     }
