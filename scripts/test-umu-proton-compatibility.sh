@@ -63,6 +63,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 FIXTURE_EXE="$TEMP_DIR/nexaos-umu-smoke-x64.exe"
+FIXTURE_EXE_WINDOWS="Z:${FIXTURE_EXE//\//\\}"
 RESULT_FILE="$TEMP_DIR/nexaos-umu-smoke.result"
 RESULT_FILE_WINDOWS="Z:${RESULT_FILE//\//\\}"
 LAUNCH_LOG="$TEMP_DIR/umu-proton-launch.log"
@@ -78,6 +79,7 @@ x86_64-w64-mingw32-gcc -static -O2 -mwindows "$SOURCE_FILE" -o "$FIXTURE_EXE"
 # Use the exact locally installed Proton build and do not allow UMU to update
 # the pinned Steam Linux Runtime during this reproducible test.
 export WINEPREFIX PROTONPATH
+export STEAM_COMPAT_INSTALL_PATH="$TEMP_DIR"
 export NEXAOS_RESULT_FILE="$RESULT_FILE_WINDOWS"
 export PROTON_VERB=run
 export UMU_LOG=1
@@ -99,7 +101,8 @@ printf 'Pinned Steam Linux Runtime 4 build: %s\n' "$STEAMRT_BUILD_ID"
 printf 'UMU game ID: umu-default (GAMEID intentionally unset)\n'
 printf 'Proton verb: run (fresh private prefix; no prior session to wait for)\n'
 printf 'Fixture: x64 Windows GUI subsystem; completion marker uses Win32 file I/O.\n'
-printf 'Launching the fixed NexaOS-owned PE fixture as the first Proton operation...\n'
+printf 'Executable path: %s (Wine Z: mapping; bypasses Proton umu.exe shim).\n' "$FIXTURE_EXE_WINDOWS"
+printf 'Launching through Proton direct Windows-path execution...\n'
 printf 'This first launch must create the private prefix, write its marker, and exit.\n'
 
 # UMU defaults to waitforexitandrun, which runs wineserver -w before starting
@@ -125,7 +128,7 @@ DIAGNOSTIC_LOG="$TEMP_DIR/umu-process-diagnostics.log"
 MONITOR_PID=$!
 
 if timeout --signal=TERM --kill-after=30s 240s \
-    "$UMU_EXECUTABLE" "$FIXTURE_EXE" >"$LAUNCH_LOG" 2>&1; then
+    "$UMU_EXECUTABLE" "$FIXTURE_EXE_WINDOWS" >"$LAUNCH_LOG" 2>&1; then
     kill "$MONITOR_PID" 2>/dev/null || true
     wait "$MONITOR_PID" 2>/dev/null || true
     printf 'PASS: UMU-managed Proton returned success for the x64 PE fixture.\n'
@@ -170,6 +173,18 @@ if [[ ! -d "$WINEPREFIX/pfx/drive_c/windows" ]]; then
     exit 1
 fi
 printf 'PASS: private Proton prefix created at WINEPREFIX/pfx and Steam Runtime integrity verified.\n'
+
+if ! grep -Fq -- "Proton: Executable is inside wine prefix, launching normally." "$LAUNCH_LOG"; then
+    printf 'FAIL: Proton did not select its direct Windows-path execution branch.\n' >&2
+    tail -n 240 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+if grep -Fq -- "Proton: Executable a unix path, launching with /unix option." "$LAUNCH_LOG"; then
+    printf 'FAIL: Proton unexpectedly routed the Windows executable through its umu.exe Unix-path shim.\n' >&2
+    tail -n 240 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+printf 'PASS: Proton selected direct Windows-path execution without the umu.exe shim.\n'
 
 if [[ ! -s "$RESULT_FILE" ]] || ! grep -Fq -- "$EXPECTED_MARKER" "$RESULT_FILE"; then
     printf 'FAIL: the Windows process did not create its expected Win32 file-I/O success marker.\n' >&2

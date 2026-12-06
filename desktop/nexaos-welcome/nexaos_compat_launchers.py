@@ -26,6 +26,10 @@ _ALLOWED_STORES = {
 }
 _MAX_ARGUMENTS = 128
 _MAX_ARGUMENT_BYTES = 16 * 1024
+_WIN32_FORBIDDEN_PATH_CHARS = frozenset('<>:"|?*\\')
+_WIN32_RESERVED_PATH_NAMES = {
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CONERR$",
+}
 
 # Preserve desktop-session access without forwarding loader/interpreter overrides.
 _SESSION_ENV_KEYS = {
@@ -94,6 +98,40 @@ class UmuProtonAdapter:
         return resolved
 
     @staticmethod
+    def _umu_windows_path(path: Path) -> str:
+        """Map a host executable through Wine's default Z: drive.
+
+        Proton's Unix-path mode starts the target through umu.exe. That shim can
+        deadlock while waiting for input-idle on headless workloads, even after
+        the child has completed. Passing the equivalent Z: path selects
+        Proton's direct Wine launch path instead.
+        """
+        if not path.is_absolute():
+            raise NexaCompatError("The selected Windows executable path is not absolute.")
+
+        for component in path.parts[1:]:
+            if (
+                any(
+                    ord(character) < 32 or character in _WIN32_FORBIDDEN_PATH_CHARS
+                    for character in component
+                )
+                or component.endswith((" ", "."))
+            ):
+                raise NexaCompatError(
+                    "The selected executable path contains a component that Windows cannot address."
+                )
+            device_name = component.split(".", 1)[0].upper()
+            if (
+                device_name in _WIN32_RESERVED_PATH_NAMES
+                or re.fullmatch(r"(?:COM|LPT)[1-9]", device_name)
+            ):
+                raise NexaCompatError(
+                    "The selected executable path contains a reserved Windows device name."
+                )
+
+        return "Z:" + path.as_posix().replace("/", "\\")
+
+    @staticmethod
     def _validate_profile(profile: UmuWorkloadProfile) -> None:
         if not isinstance(profile.profile_id, str) or not _PROFILE_ID.fullmatch(profile.profile_id):
             raise NexaCompatError("The workload profile identifier is invalid.")
@@ -158,6 +196,7 @@ class UmuProtonAdapter:
             )
 
         executable = self._resolve_windows_executable(Path(profile.executable))
+        executable_argument = self._umu_windows_path(executable)
         prefix = self._prefix_for(profile.profile_id)
 
         environment = {
@@ -168,6 +207,9 @@ class UmuProtonAdapter:
         environment["HOME"] = str(self.home)
         environment["PATH"] = SYSTEM_PATH
         environment["WINEPREFIX"] = str(prefix)
+        # UMU preserves this host path for Proton game-drive setup while the
+        # executable argument selects Proton's direct Z: drive launch path.
+        environment["STEAM_COMPAT_INSTALL_PATH"] = str(executable.parent)
         # GAMEID is UMU's upstream environment variable. NexaCompat supplies an
         # internal workload identifier; users never configure it themselves.
         environment["GAMEID"] = profile.workload_id
@@ -183,7 +225,7 @@ class UmuProtonAdapter:
                 raise NexaCompatError("The selected Proton runtime is not a directory.")
             environment["PROTONPATH"] = str(proton_path)
 
-        command = [str(self.umu_executable), str(executable), *profile.arguments]
+        command = [str(self.umu_executable), executable_argument, *profile.arguments]
         try:
             return self._process_runner(
                 command,

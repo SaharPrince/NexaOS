@@ -56,8 +56,9 @@ class UmuProtonAdapterTests(unittest.TestCase):
     def test_launches_windows_workload_through_umu_with_separate_arguments(self) -> None:
         self.adapter.launch(self.profile, self.ready_plan)
         command, options = self.calls[0]
+        expected_windows_path = "Z:" + str(self.executable.resolve()).replace("/", "\\")
         self.assertEqual(command, [
-            str(self.runtime.resolve()), str(self.executable.resolve()),
+            str(self.runtime.resolve()), expected_windows_path,
             "-windowed", "--config", "user settings.ini",
         ])
         self.assertEqual(options["cwd"], str(self.executable.parent))
@@ -66,11 +67,24 @@ class UmuProtonAdapterTests(unittest.TestCase):
         prefix = Path(environment["WINEPREFIX"])
         self.assertTrue(prefix.is_dir())
         self.assertEqual(environment["GAMEID"], "umu-sample-workload")
+        self.assertEqual(environment["STEAM_COMPAT_INSTALL_PATH"], str(self.executable.parent))
         self.assertEqual(environment["STORE"], "gog")
         self.assertEqual(environment["HOME"], str(self.home))
         self.assertEqual(environment["PATH"], "/usr/bin:/usr/games:/bin")
         self.assertEqual(prefix.parent.name, "prefixes")
         self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
+
+    def test_rejects_paths_that_cannot_be_addressed_through_wines_z_drive(self) -> None:
+        invalid_directory = Path(self.temporary.name) / "invalid:name"
+        invalid_directory.mkdir()
+        executable = invalid_directory / "WindowsApp.exe"
+        executable.write_bytes(b"MZ-test-executable")
+        profile = UmuWorkloadProfile(
+            "invalid-path-workload", "umu-invalid-path", executable
+        )
+        with self.assertRaises(NexaCompatError):
+            self.adapter.launch(profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
 
     def test_custom_proton_path_is_resolved_and_passed_without_shell_parsing(self) -> None:
         proton = Path(self.temporary.name) / "UMU-Proton"
