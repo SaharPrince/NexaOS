@@ -20,6 +20,7 @@ on:
       - "scripts/run-wine-compatibility-fixtures.sh"
       - "scripts/test-wine-compatibility.sh"
       - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-umu-runtime.sh"
       - "scripts/smoke-boot-live-image.sh"
       - ".github/workflows/desktop-validation.yml"
       - ".github/workflows/desktop-image.yml"
@@ -58,6 +59,7 @@ jobs:
           bash -n scripts/build-wine-compatibility-fixtures.sh
           bash -n scripts/run-wine-compatibility-fixtures.sh
           bash -n scripts/fetch-wine-mono-runtime.sh
+          bash -n scripts/fetch-umu-runtime.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
           python3 -m py_compile \
@@ -69,6 +71,7 @@ jobs:
             desktop/nexaos-welcome/nexaos_anticheat_catalog.py \
             desktop/nexaos-welcome/nexaos_prefix_manager.py \
             desktop/nexaos-welcome/nexaos_compat_runtime.py \
+            desktop/nexaos-welcome/nexaos_compat_launchers.py \
             desktop/session-smoke/nexaos-session-smoke.py \
             scripts/check_live_session.py \
             scripts/qemu_send_boot_key.py
@@ -86,6 +89,8 @@ jobs:
           test -s scripts/fetch-wine-mono-runtime.sh
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s desktop/nexaos-welcome/nexaos_compat_runtime.py
+          test -s desktop/nexaos-welcome/nexaos_compat_launchers.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_compat_launchers.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_compat_runtime.py
           test -s desktop/nexaos-welcome/nexaos_windows_apps.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_windows_apps.py

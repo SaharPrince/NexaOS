@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from nexaos_compat_runtime import CompatibilityPlan, NexaCompatError
+from nexaos_compat_launchers import NonSteamGameProfile, UmuProtonAdapter
+
+
+class UmuProtonAdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="nexa-umu-adapter-")
+        self.home = Path(self.temporary.name) / "home"
+        self.home.mkdir()
+        self.runtime = Path(self.temporary.name) / "umu-run"
+        self.runtime.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.runtime.chmod(0o700)
+        self.game = Path(self.temporary.name) / "Game.exe"
+        self.game.write_bytes(b"MZ-test-executable")
+        self.calls: list[tuple[list[str], dict]] = []
+
+        def runner(command, **kwargs):
+            self.calls.append((list(command), kwargs))
+            return object()
+
+        self.adapter = UmuProtonAdapter(
+            home=self.home,
+            umu_executable=self.runtime,
+            process_runner=runner,
+        )
+        self.profile = NonSteamGameProfile(
+            profile_id="sample-game",
+            game_id="umu-sample-game",
+            executable=self.game,
+            arguments=("-windowed", "--config", "user settings.ini"),
+            store="gog",
+        )
+        self.ready_plan = CompatibilityPlan(
+            status="ready",
+            backend="umu_proton",
+            graphics="dxvk",
+            launch_permitted=True,
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_launches_through_umu_with_separate_arguments_and_private_prefix(self) -> None:
+        self.adapter.launch(self.profile, self.ready_plan)
+        command, options = self.calls[0]
+        self.assertEqual(command, [
+            str(self.runtime.resolve()), str(self.game.resolve()),
+            "-windowed", "--config", "user settings.ini",
+        ])
+        self.assertEqual(options["cwd"], str(self.game.parent))
+        self.assertTrue(options["close_fds"])
+        environment = options["env"]
+        prefix = Path(environment["WINEPREFIX"])
+        self.assertTrue(prefix.is_dir())
+        self.assertEqual(environment["GAMEID"], "umu-sample-game")
+        self.assertEqual(environment["STORE"], "gog")
+        self.assertEqual(environment["HOME"], str(self.home))
+        self.assertEqual(environment["PATH"], "/usr/bin:/usr/games:/bin")
+        self.assertEqual(prefix.parent.name, "prefixes")
+        self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
+
+    def test_custom_proton_path_is_resolved_and_passed_without_shell_parsing(self) -> None:
+        proton = Path(self.temporary.name) / "GE-Proton"
+        proton.mkdir()
+        profile = NonSteamGameProfile(
+            "sample-game", "umu-sample-game", self.game,
+            arguments=("argument with spaces",), proton_path=proton,
+        )
+        self.adapter.launch(profile, self.ready_plan)
+        command, options = self.calls[0]
+        self.assertEqual(command[-1], "argument with spaces")
+        self.assertEqual(options["env"]["PROTONPATH"], str(proton.resolve()))
+
+    def test_blocked_or_wrong_backend_plan_never_starts_a_process(self) -> None:
+        blocked = CompatibilityPlan(
+            "needs_anti_cheat_verification", "umu_proton", "none", False
+        )
+        wrong_backend = CompatibilityPlan("ready", "wine", "none", True)
+        for plan in (blocked, wrong_backend):
+            with self.subTest(plan=plan):
+                with self.assertRaises(NexaCompatError):
+                    self.adapter.launch(self.profile, plan)
+        self.assertEqual(self.calls, [])
+
+    def test_rejects_path_traversal_invalid_game_id_and_unsupported_store(self) -> None:
+        invalid_profiles = (
+            NonSteamGameProfile("../escape", "umu-game", self.game),
+            NonSteamGameProfile("sample-game", "../escape", self.game),
+            NonSteamGameProfile("sample-game", "umu-game", self.game, store="unknown"),
+        )
+        for profile in invalid_profiles:
+            with self.subTest(profile=profile):
+                with self.assertRaises(NexaCompatError):
+                    self.adapter.launch(profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
+
+    def test_rejects_missing_or_non_exe_game_targets(self) -> None:
+        missing = NonSteamGameProfile(
+            "missing-game", "umu-missing", self.game.with_name("missing.exe")
+        )
+        not_exe = Path(self.temporary.name) / "game.bin"
+        not_exe.write_bytes(b"game")
+        wrong_type = NonSteamGameProfile("wrong-type", "umu-wrong", not_exe)
+        for profile in (missing, wrong_type):
+            with self.subTest(profile=profile):
+                with self.assertRaises(NexaCompatError):
+                    self.adapter.launch(profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
+
+    def test_environment_drops_loader_and_python_overrides(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"LD_PRELOAD": "/tmp/untrusted.so", "PYTHONPATH": "/tmp/untrusted"},
+            clear=False,
+        ):
+            self.adapter.launch(self.profile, self.ready_plan)
+        environment = self.calls[0][1]["env"]
+        self.assertNotIn("LD_PRELOAD", environment)
+        self.assertNotIn("PYTHONPATH", environment)
+
+    def test_rejects_prefix_root_that_resolves_outside_home(self) -> None:
+        outside = Path(self.temporary.name) / "outside"
+        outside.mkdir()
+        (self.home / ".local").symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(NexaCompatError):
+            self.adapter.launch(self.profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
+
+    def test_rejects_excessive_or_invalid_argument_data(self) -> None:
+        too_many = NonSteamGameProfile(
+            "sample-game", "umu-game", self.game,
+            arguments=tuple("x" for _ in range(129)),
+        )
+        nul_argument = NonSteamGameProfile(
+            "sample-game", "umu-game", self.game, arguments=("bad\x00argument",)
+        )
+        for profile in (too_many, nul_argument):
+            with self.subTest(profile=profile):
+                with self.assertRaises(NexaCompatError):
+                    self.adapter.launch(profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

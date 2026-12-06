@@ -27,6 +27,11 @@ WINE_MONO_STAGED=0
 VKD3D_PROTON_DIRECTORY="$BUILD_DIR/config/includes.chroot/usr/share/wine/vkd3d-proton"
 VKD3D_PROTON_RUNTIME="$VKD3D_PROTON_DIRECTORY/vkd3d-proton-3.2"
 VKD3D_PROTON_STAGED=0
+UMU_PACKAGE_DIRECTORY="$BUILD_DIR/config/packages.chroot"
+UMU_PACKAGE_NAME="python3-umu-launcher_1.4.4-1_amd64_debian-13.deb"
+UMU_PACKAGE_DEST="$UMU_PACKAGE_DIRECTORY/$UMU_PACKAGE_NAME"
+UMU_PACKAGE_STAGED=0
+UMU_PACKAGE_DIRECTORY_STAGED=0
 cleanup_session_smoke() {
     if [[ "$SESSION_SMOKE_SCRIPT_STAGED" == "1" ]]; then
         rm -f -- "$SESSION_SMOKE_SCRIPT_DEST"
@@ -61,10 +66,16 @@ cleanup_session_smoke() {
         sudo rm -rf -- "$VKD3D_PROTON_RUNTIME"
         rmdir -- "$VKD3D_PROTON_DIRECTORY" 2>/dev/null || true
     fi
+    if [[ "$UMU_PACKAGE_STAGED" == "1" ]]; then
+        rm -f -- "$UMU_PACKAGE_DEST"
+    fi
+    if [[ "$UMU_PACKAGE_DIRECTORY_STAGED" == "1" ]]; then
+        rmdir -- "$UMU_PACKAGE_DIRECTORY" 2>/dev/null || true
+    fi
 }
 trap cleanup_session_smoke EXIT
 
-for command in lb sudo find sha256sum cargo curl zstd; do
+for command in lb sudo find sha256sum cargo curl zstd dpkg-deb; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Required command not found: %s\n' "$command" >&2
         exit 1
@@ -78,7 +89,7 @@ fi
 
 python3 "$ROOT_DIR/scripts/update-anti-cheat-catalogue.py" --check
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_windows_apps.py; do
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
@@ -144,8 +155,26 @@ install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compat_runtime.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compat_runtime.py"
 install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compat_launchers.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compat_launchers.py"
+install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_windows_apps.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_windows_apps.py"
+
+# UMU is not in Debian 13 main; stage its pinned upstream Debian 13 package.
+# live-build installs local .deb files from config/packages.chroot.
+if [[ -e "$UMU_PACKAGE_DEST" || -L "$UMU_PACKAGE_DEST" ]]; then
+    printf "Refusing to overwrite an existing UMU package staging file.\n" >&2
+    exit 1
+fi
+if [[ ! -d "$UMU_PACKAGE_DIRECTORY" ]]; then
+    UMU_PACKAGE_DIRECTORY_STAGED=1
+fi
+install -d -m 0755 "$UMU_PACKAGE_DIRECTORY"
+UMU_PACKAGE_STAGED=1
+bash "$ROOT_DIR/scripts/fetch-umu-runtime.sh" "$UMU_PACKAGE_DIRECTORY"
+sudo chown root:root -- "$UMU_PACKAGE_DEST"
+sudo chmod 0644 -- "$UMU_PACKAGE_DEST"
 # Build the NexaCompat policy CLI and the existing preview-only desktop controller.
 (
     cd "$ROOT_DIR"
