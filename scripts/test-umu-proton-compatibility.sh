@@ -10,7 +10,7 @@ EXPECTED_MARKER="NEXAOS_WINE_COMPAT_OK"
 UMU_VERSION="1.4.4-1"
 UMU_EXECUTABLE="/usr/bin/umu-run"
 
-for command in dpkg-query timeout mktemp rm x86_64-w64-mingw32-gcc grep; do
+for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing UMU smoke-test dependency: %s\n' "$command" >&2
         exit 2
@@ -64,7 +64,7 @@ mkdir -p -- "$HOME/.cache"
 
 printf 'UMU launcher version: %s\n' "$INSTALLED_VERSION"
 printf 'Initializing a private prefix with the UMU-managed Proton default...\n'
-if timeout --foreground --signal=TERM --kill-after=30s 1200s \
+if timeout --signal=TERM --kill-after=30s 1200s \
     "$UMU_EXECUTABLE" "" >"$INIT_LOG" 2>&1; then
     printf 'PASS: UMU managed-Proton prefix initialization completed.\n'
 else
@@ -82,7 +82,7 @@ fi
 printf 'PASS: private UMU prefix contains the Windows system directory.\n'
 
 printf 'Launching the fixed NexaOS-owned x64 PE fixture through UMU/Proton...\n'
-if timeout --foreground --signal=TERM --kill-after=30s 180s \
+if timeout --signal=TERM --kill-after=30s 180s \
     "$UMU_EXECUTABLE" "$FIXTURE_EXE" >"$LAUNCH_LOG" 2>&1; then
     :
 else
