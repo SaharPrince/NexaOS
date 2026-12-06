@@ -271,13 +271,9 @@ mod tests {
             ready_backend(BackendKind::Lutris),
             ready_backend(BackendKind::UmuProton),
         ]);
-        assert_eq!(
-            with_umu.plan(request).backend,
-            Some(BackendKind::UmuProton)
-        );
+        assert_eq!(with_umu.plan(request).backend, Some(BackendKind::UmuProton));
 
-        let with_lutris_only =
-            RuntimeInventory::new(vec![ready_backend(BackendKind::Lutris)]);
+        let with_lutris_only = RuntimeInventory::new(vec![ready_backend(BackendKind::Lutris)]);
         assert_eq!(
             with_lutris_only.plan(request).backend,
             Some(BackendKind::Lutris)
@@ -286,8 +282,7 @@ mod tests {
 
     #[test]
     fn direct3d_9_to_11_prefers_dxvk_and_falls_back_to_wined3d() {
-        let dxvk = BackendAvailability::new(BackendKind::Wine)
-            .with_graphics(true, true, false);
+        let dxvk = BackendAvailability::new(BackendKind::Wine).with_graphics(true, true, false);
         let plan = RuntimeInventory::new(vec![dxvk]).plan(request(
             WorkloadKind::DesktopApplication,
             GraphicsRequirement::Direct3d9To11,
@@ -296,8 +291,7 @@ mod tests {
         assert_eq!(plan.graphics, Some(GraphicsPath::Dxvk));
         assert!(plan.launch_permitted);
 
-        let wined3d = BackendAvailability::new(BackendKind::Wine)
-            .with_graphics(true, false, false);
+        let wined3d = BackendAvailability::new(BackendKind::Wine).with_graphics(true, false, false);
         let plan = RuntimeInventory::new(vec![wined3d]).plan(request(
             WorkloadKind::DesktopApplication,
             GraphicsRequirement::Direct3d9To11,
@@ -309,8 +303,8 @@ mod tests {
 
     #[test]
     fn direct3d_12_requires_vkd3d_proton() {
-        let backend = BackendAvailability::new(BackendKind::SteamProton)
-            .with_graphics(true, true, false);
+        let backend =
+            BackendAvailability::new(BackendKind::SteamProton).with_graphics(true, true, false);
         let plan = RuntimeInventory::new(vec![backend]).plan(request(
             WorkloadKind::SteamGame,
             GraphicsRequirement::Direct3d12,
