@@ -133,6 +133,8 @@ class NexaAppInspectorTests(unittest.TestCase):
         )
         with self.assertRaises(PeInspectionError):
             inspector.inspect(linked)
+        with self.assertRaisesRegex(PeInspectionError, "absolute file path"):
+            inspector.inspect(Path("relative.exe"))
 
         with self.executable.open("wb") as payload:
             payload.truncate(512 * 1024 * 1024 + 1)
