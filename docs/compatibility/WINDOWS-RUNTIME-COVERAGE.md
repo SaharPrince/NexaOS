@@ -28,33 +28,37 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | GDI | Drawing, fonts, text and pixel readback |
 | Shell | Known-folder APIs and shell-link save/load round-trip |
 | COM/OLE | Automation variants, BSTR conversion, SAFEARRAY, IStream read/write/seek, shell COM objects |
-| Networking | Winsock 2.2 local TCP client/server round-trip |
+| Networking | Winsock 2.2 local TCP client/server round-trip; named-pipe duplex byte-mode IPC, state discovery, data round-trip and disconnect (new fixture pending CI) |
 | Multimedia | WinMM audio-device capability discovery and multimedia timer APIs |
 | Graphics | Direct3D 9/10/11/12 device/render/readback; DXVK and VKD3D-Proton paths where available |
 | Managed runtime | .NET Framework smoke application through the installed Wine-compatible runtime |
 | Installer lifecycle | Owned MSI install, repair and uninstall fixtures |
 
 The Unicode file/mapping, Unicode environment, TLS, waitable timer, CNG
-SHA-256, DPAPI, WinHTTP, WinINet, and legacy CryptoAPI SHA-256 cases passed in
-both x86 and x64 Wine prefixes in the 48-test run for commit
-`959168182c8006204c7657f4cdc69ea58f7aad57`. The runner sets `C.UTF-8`
-explicitly so the Unicode path fixture exercises wide-character conversion
-under a deterministic UTF-8 locale.
+SHA-256, DPAPI, WinHTTP, WinINet, legacy CryptoAPI SHA-256, and offline
+certificate-chain/SSL hostname-policy cases passed in both x86 and x64 Wine
+prefixes on commit `1c313ba2355d1f25651efb9e654eb8f1a235d31f`.
+The Wine job reported **50 passed, 0 skipped, 0 failed** in run
+https://github.com/SaharPrince/NexaOS/actions/runs/47635394523.
+The runner sets `C.UTF-8` explicitly so the Unicode path fixture exercises
+wide-character conversion under a deterministic UTF-8 locale.
 
 The offline certificate-chain and SSL hostname-policy fixture uses only an
-embedded public test root in a private in-memory store; it does not alter the
-host trust store or open a network connection. It is a certificate-policy
-test, not a Schannel TLS handshake, and remains pending fresh Wine x86/x64 CI
-execution.
+embedded test root in a private in-memory store; it does not alter the host
+trust store or open a network connection. It is a certificate-policy test,
+not a Schannel TLS handshake.
+
+The duplex named-pipe IPC fixture has now been added to the x86/x64 suite.
+Its result remains pending the new CI run.
 
 ## Baseline evidence and limitations
 
-The latest validated commit `959168182c8006204c7657f4cdc69ea58f7aad57`
-passed the real Wine 32-bit/64-bit smoke: **48 passed, 0 skipped, 0 failed**.
-This includes checksum-pinned 7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1,
-owned API fixtures, MSI lifecycle checks, Direct3D 9/10/11/12, DXVK, and
-VKD3D-Proton 3.2. DPAPI, WinHTTP, WinINet, and CryptoAPI SHA-256 passed in both
-architectures.
+The latest fully validated commit is
+`1c313ba2355d1f25651efb9e654eb8f1a235d31f`. Its real Wine 32-bit/64-bit
+smoke passed **50/50 checks**, including checksum-pinned 7-Zip 26.06,
+Notepad++ 8.9.9.1, SumatraPDF 3.6.1, owned Win32/API, DPAPI, WinHTTP, WinINet,
+CryptoAPI and certificate-policy fixtures, MSI lifecycle checks, Direct3D
+9/10/11/12, DXVK, and VKD3D-Proton 3.2.
 
 The same commit passed desktop validation without building an ISO, Linux and
 Windows Rust tests, formatting, Clippy with warnings denied, external PE layout

@@ -98,6 +98,7 @@ jobs:
           grep -Fxq 'lutris' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
+          test -s engine/windows-compat/tests/fixtures/named_pipe_ipc_smoke.c
           test -s engine/windows-compat/tests/fixtures/dpapi_smoke.c
           test -s engine/windows-compat/tests/fixtures/winhttp_loopback_smoke.c
           test -s engine/windows-compat/tests/fixtures/wininet_loopback_smoke.c
