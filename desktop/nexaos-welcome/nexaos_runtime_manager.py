@@ -279,7 +279,7 @@ class NexaRuntimeManager:
             package = self._run([
                 str(DPKG_QUERY),
                 "-W",
-                "-f=\${Status}\\t\${Version}\\t\${Architecture}",
+                "-f=${Status}\t${Version}\t${Architecture}",
                 UMU_PACKAGE_NAME,
             ], timeout=30.0)
         except RuntimeProvisionError:
