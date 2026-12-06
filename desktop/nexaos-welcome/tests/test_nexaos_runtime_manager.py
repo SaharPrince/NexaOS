@@ -235,6 +235,7 @@ class NexaRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(components.vkd3d_proton_version, "3.2")
             self.assertTrue(components.umu_available)
             self.assertEqual(components.umu_version, "1.4.4-1")
+            self.assertEqual(manager.verified_umu_executable(), umu)
 
     def test_incomplete_vkd3d_payload_is_not_reported_available(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexa-runtime-incomplete-") as directory:
@@ -271,6 +272,36 @@ class NexaRuntimeManagerTests(unittest.TestCase):
         manager._installed_packages = lambda: REQUIRED_PACKAGES
 
         self.assertTrue(manager.host_supports_dxvk())
+
+    def test_umu_graphics_requires_vulkan_but_not_the_debian_dxvk_packages(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nexa-umu-vulkan-") as directory:
+            root = Path(directory) / "wine"
+            root.mkdir()
+            umu = Path(directory) / "umu-run"
+            umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            umu.chmod(0o700)
+
+            def package_runner(command, **_kwargs):
+                if command[0] == str(DPKG_QUERY):
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="install ok installed\\t1.4.4-1\\tamd64",
+                        stderr="",
+                    )
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            manager = NexaRuntimeManager(
+                process_runner=package_runner,
+                trusted_program=lambda _path: True,
+                trusted_artifact=lambda path: path.exists() and not path.is_symlink(),
+                wine_root=root,
+                umu_executable=umu,
+            )
+            manager.host_supports_vulkan_13 = lambda: True
+            self.assertTrue(manager.host_supports_umu_graphics())
+
+            manager.host_supports_vulkan_13 = lambda: False
+            self.assertFalse(manager.host_supports_umu_graphics())
 
     def test_vulkan_versions_below_13_do_not_enable_dxvk(self) -> None:
         manager = NexaRuntimeManager(
