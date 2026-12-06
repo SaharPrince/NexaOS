@@ -13,6 +13,7 @@ on:
       - "scripts/fetch-vkd3d-proton-runtime.sh"
       - "scripts/fetch-real-app-compatibility-fixtures.sh"
       - "scripts/fetch-umu-runtime.sh"
+      - "scripts/fetch-umu-proton-test-runtimes.sh"
       - "scripts/test-umu-proton-compatibility.sh"
       - ".github/workflows/windows-compatibility.yml"
   pull_request:
@@ -25,6 +26,7 @@ on:
       - "scripts/fetch-vkd3d-proton-runtime.sh"
       - "scripts/fetch-real-app-compatibility-fixtures.sh"
       - "scripts/fetch-umu-runtime.sh"
+      - "scripts/fetch-umu-proton-test-runtimes.sh"
       - "scripts/test-umu-proton-compatibility.sh"
       - ".github/workflows/windows-compatibility.yml"
   workflow_dispatch:
@@ -169,11 +171,27 @@ jobs:
           sudo install -o nexaos-umu -g nexaos-umu -m 0700 \
             "$GITHUB_WORKSPACE/scripts/test-umu-proton-compatibility.sh" \
             "$staged_root/scripts/test-umu-proton-compatibility.sh"
+          sudo install -o nexaos-umu -g nexaos-umu -m 0700 \
+            "$GITHUB_WORKSPACE/scripts/fetch-umu-proton-test-runtimes.sh" \
+            "$staged_root/scripts/fetch-umu-proton-test-runtimes.sh"
           sudo install -o nexaos-umu -g nexaos-umu -m 0644 \
             "$GITHUB_WORKSPACE/engine/windows-compat/tests/fixtures/hello.c" \
             "$staged_root/engine/windows-compat/tests/fixtures/hello.c"
           sudo -u nexaos-umu -- test -r "$staged_root/scripts/test-umu-proton-compatibility.sh"
+          sudo -u nexaos-umu -- test -r "$staged_root/scripts/fetch-umu-proton-test-runtimes.sh"
           sudo -u nexaos-umu -- test -r "$staged_root/engine/windows-compat/tests/fixtures/hello.c"
+
+      - name: Fetch pinned Proton and Steam Linux Runtime as the isolated test user
+        run: |
+          sudo -u nexaos-umu -- env -i \
+            HOME=/home/nexaos-umu \
+            PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+            LANG=C.UTF-8 \
+            LC_ALL=C.UTF-8 \
+            XDG_CONFIG_HOME=/home/nexaos-umu/.config \
+            XDG_CACHE_HOME=/home/nexaos-umu/.cache \
+            XDG_DATA_HOME=/home/nexaos-umu/.local/share \
+            bash -c 'cd "$HOME/nexaos-smoke" && exec bash "$HOME/nexaos-smoke/scripts/fetch-umu-proton-test-runtimes.sh"'
 
       - name: Run real UMU-managed Proton prefix and PE execution smoke as an unprivileged user
         run: |
