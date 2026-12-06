@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 import tempfile
 import unittest
@@ -220,7 +221,12 @@ class NexaRuntimeManagerTests(unittest.TestCase):
                 components = manager.inspect_upstream_components()
                 self.assertTrue(components.wine_mono_available)
                 self.assertEqual(components.wine_mono_version, "10.4.1")
-                mono_payload.write_bytes(b"tampered Wine Mono payload")
+                original = mono_payload.stat()
+                mono_payload.write_bytes(b"X" * len(mono_bytes))
+                os.utime(
+                    mono_payload,
+                    ns=(original.st_atime_ns, original.st_mtime_ns),
+                )
                 corrupted = manager.inspect_upstream_components()
                 self.assertFalse(corrupted.wine_mono_available)
             self.assertTrue(components.vkd3d_proton_available)
