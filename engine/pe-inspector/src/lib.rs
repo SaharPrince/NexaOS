@@ -616,16 +616,12 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
                 return Err(PeError::Invalid("CLR metadata root is truncated"));
             }
 
-            let (metadata_offset, _) =
-                map_rva_range(metadata_rva, metadata_size as usize)?;
+            let (metadata_offset, _) = map_rva_range(metadata_rva, metadata_size as usize)?;
             if bytes(d, metadata_offset, 4, "CLR metadata signature")? != b"BSJB" {
                 return Err(PeError::Invalid("invalid CLR metadata signature"));
             }
-            let version_length = u32at(
-                d,
-                metadata_offset + 12,
-                "CLR metadata version length",
-            )? as usize;
+            let version_length =
+                u32at(d, metadata_offset + 12, "CLR metadata version length")? as usize;
             if version_length == 0
                 || version_length > MAX_CLR_VERSION_BYTES
                 || !version_length.is_multiple_of(4)
