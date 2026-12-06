@@ -7,7 +7,8 @@ creating a private Wine or Proton fork:
 
 - Debian 13 Trixie's packaged Wine runtime, with amd64 and i386 loaders.
 - Winetricks for user-requested, per-prefix runtime components.
-- Debian's Steam installer and Steam device integration.
+- Debian's Steam installer and Steam device integration; Steam manages the Proton versions it downloads.
+- Debian's Lutris client for supported non-Steam game libraries and upstream runner integrations.
 - Mesa Vulkan libraries for both architectures where available.
 - Proton is acquired, selected, and updated by the official Steam client. NexaOS
   does not bundle or silently replace Valve's Proton distribution.
@@ -22,12 +23,28 @@ Steam library.
 
 ## Desktop integration
 
-NexaOS Welcome includes a Windows Compatibility view. It detects the installed
-Wine and Steam launchers and looks for Proton installations in Steam's standard
-per-user locations, including `compatibilitytools.d`. It can open only the
-package-managed Steam client. The separate Compatibility Test Lab runs only
-the fixed NexaOS-owned fixture suite and does not accept arbitrary executable
-paths.
+NexaOS Welcome includes a Windows Compatibility view. It detects Wine, Steam,
+Lutris, and Proton installations in Steam's standard per-user locations,
+including `compatibilitytools.d`. It can open only the package-managed Steam
+and Lutris clients.
+
+The Windows Applications manager registers installed `.exe`/`.com` programs
+against a selected NexaOS-managed Wine prefix, launches those programs through
+the system Wine runtime, starts `.exe`/`.msi` installers, and opens Wine's
+uninstaller. It passes paths as individual process arguments and never builds
+shell command strings. Users can create separate 32-bit and 64-bit prefixes;
+Wine's normal WoW64 behavior allows many 32-bit applications to run in a 64-bit
+prefix. A prefix is not a security sandbox: Windows applications currently run
+with the logged-in Linux user's permissions. Per-application filesystem and
+process isolation remains a later security-hardening milestone.
+
+Steam downloads and updates Proton for Steam-managed games. Lutris is the
+upstream game-library manager for supported non-Steam sources and runner
+configurations. NexaOS does not fork either project or replace their installers,
+store clients, update mechanisms, or game-specific configuration logic.
+
+The separate Compatibility Test Lab still runs only the fixed NexaOS-owned
+fixture suite and does not accept arbitrary executable paths.
 
 The Wine Prefix Manager creates, lists, configures, repairs, resets, and removes
 NexaOS-managed 32-bit and 64-bit prefixes under a private per-user data directory.
@@ -39,9 +56,10 @@ only the system Wine configuration utility, not user-provided Windows applicatio
 The Compatibility Test Lab has no file picker and runs only the twenty-six
 project-owned PE fixture binaries and two fixed, project-owned MSI packages
 through the fixed runner.
-Compatibility packaging and testing can progress independently of general
-application launch; normal desktop launch of arbitrary Windows programs
-remains disabled. No unknown installers are used as compatibility probes.
+The fixed Compatibility Test Lab remains separate from the normal Windows
+Applications manager. CI uses only fixed, checksum-pinned real-app fixtures;
+desktop users choose their own installers and applications explicitly in the
+Windows Applications manager.
 
 ## Repeatable Wine validation
 
@@ -274,10 +292,12 @@ Implemented by this slice:
 - WinSock 2.2 local-loopback TCP client/server round-trip checks in both architectures.
 - Windows Installer install/uninstall lifecycle checks for project-owned x86/x64 MSI packages.
 
-Still required before normal Windows app launch:
-- Reviewed per-application process/filesystem isolation and descriptor hygiene.
+Still required for mature production hardening and broader compatibility:
+- Per-application process/filesystem isolation and descriptor hygiene.
 - Runtime verification of namespaces, mounts, seccomp, Landlock, and resource
-  controls.
-- Application lifecycle, prefix ownership, per-app data boundaries, logs, and
-  failure cleanup.
-- Proton/game testing on physical GPUs and supported driver combinations.
+  controls, without breaking Wine/Proton behavior or publisher requirements.
+- Application lifecycle, prefix ownership, per-app data boundaries, diagnostics,
+  crash recovery, and failure cleanup.
+- Proton and game testing on physical GPUs and supported driver combinations.
+- Publisher-approved anti-cheat integration and per-title verification. No
+  community catalogue result or desktop launch test substitutes for that evidence.

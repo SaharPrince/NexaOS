@@ -27,6 +27,7 @@ class CompatibilitySnapshot:
     wine: RuntimeInfo
     steam: RuntimeInfo
     proton: RuntimeInfo
+    lutris: RuntimeInfo
 
 
 def _find_system_executable(names: tuple[str, ...], system_path: str) -> str | None:
@@ -73,11 +74,13 @@ def detect_compatibility(
     user_home = home if home is not None else Path.home()
     wine = _find_system_executable(("wine", "wine64"), system_path)
     steam = _find_system_executable(("steam",), system_path)
+    lutris = _find_system_executable(("lutris",), system_path)
     proton_tools = discover_proton_tools(user_home)
     return CompatibilitySnapshot(
         wine=RuntimeInfo(installed=wine is not None, executable=wine),
         steam=RuntimeInfo(installed=steam is not None, executable=steam),
         proton=RuntimeInfo(installed=bool(proton_tools), installations=proton_tools),
+        lutris=RuntimeInfo(installed=lutris is not None, executable=lutris),
     )
 
 
@@ -96,19 +99,23 @@ class CompatibilityDialog(QDialog):
         self.wine_label = QLabel()
         self.steam_label = QLabel()
         self.proton_label = QLabel()
+        self.lutris_label = QLabel()
         self.detail_label = QLabel()
         self.detail_label.setWordWrap(True)
-        for label in (self.wine_label, self.steam_label, self.proton_label, self.detail_label):
+        for label in (self.wine_label, self.steam_label, self.proton_label, self.lutris_label, self.detail_label):
             layout.addWidget(label)
         actions = QHBoxLayout()
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.refresh)
         self.open_steam_button = QPushButton("Open Steam")
         self.open_steam_button.clicked.connect(self.open_steam)
+        self.open_lutris_button = QPushButton("Open Lutris")
+        self.open_lutris_button.clicked.connect(self.open_lutris)
         close_button = QPushButton("Close")
         close_button.clicked.connect(self.accept)
         actions.addWidget(self.refresh_button)
         actions.addWidget(self.open_steam_button)
+        actions.addWidget(self.open_lutris_button)
         actions.addStretch(1)
         actions.addWidget(close_button)
         layout.addLayout(actions)
@@ -116,7 +123,9 @@ class CompatibilityDialog(QDialog):
 
     def refresh(self) -> None:
         self.snapshot = detect_compatibility(self.home)
-        wine, steam, proton = self.snapshot.wine, self.snapshot.steam, self.snapshot.proton
+        wine, steam, proton, lutris = (
+            self.snapshot.wine, self.snapshot.steam, self.snapshot.proton, self.snapshot.lutris
+        )
         self.wine_label.setText(
             f"Wine: {'Installed' if wine.installed else 'Not installed'}"
             + (f" — {wine.executable}" if wine.executable else "")
@@ -128,6 +137,10 @@ class CompatibilityDialog(QDialog):
         self.proton_label.setText(
             f"Proton: {len(proton.installations)} installed compatibility tool(s)"
             if proton.installed else "Proton: No local Steam compatibility tool detected"
+        )
+        self.lutris_label.setText(
+            f"Lutris: Installed — {lutris.executable}"
+            if lutris.installed else "Lutris: Not installed (used for non-Steam game libraries)"
         )
         if proton.installations:
             names = "\n".join(f"• {Path(item).name}" for item in proton.installations)
@@ -146,6 +159,20 @@ class CompatibilityDialog(QDialog):
                 "independently for Windows desktop applications."
             )
         self.open_steam_button.setEnabled(steam.installed)
+        self.open_lutris_button.setEnabled(lutris.installed)
+
+    def open_lutris(self) -> None:
+        """Start only the package-managed Lutris game library client."""
+        executable = self.snapshot.lutris.executable
+        if not executable:
+            QMessageBox.information(self, "Lutris unavailable", "Lutris is not installed.")
+            return
+        try:
+            subprocess.Popen(
+                [executable], cwd=str(self.home), close_fds=True, start_new_session=True
+            )
+        except OSError as error:
+            QMessageBox.warning(self, "Could not open Lutris", str(error))
 
     def open_steam(self) -> None:
         """Start only the fixed, package-managed Steam client."""

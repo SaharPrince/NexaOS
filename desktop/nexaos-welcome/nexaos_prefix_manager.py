@@ -667,7 +667,7 @@ class _PrefixOperationWorker(QThread):
 
 
 class WinePrefixDialog(QDialog):
-    """Graphical manager for NexaOS-owned prefixes; user application launching stays disabled."""
+    """Graphical manager for NexaOS-owned prefixes used by the Windows Apps manager."""
 
     def __init__(self, parent=None, manager: WinePrefixManager | None = None) -> None:
         super().__init__(parent)
@@ -683,9 +683,8 @@ class WinePrefixDialog(QDialog):
 
         explanation = QLabel(
             "Create separate Wine configurations for different applications. "
-            "Prefixes are data/configuration boundaries, not security sandboxes. "
-            "Windows application launching remains disabled until NexaOS supervisor "
-            "isolation is integrated."
+            "Prefixes separate Windows settings and application data, but are not "
+            "security sandboxes. Registered apps run with your normal user permissions."
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)

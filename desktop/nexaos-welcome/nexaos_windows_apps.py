@@ -1,0 +1,732 @@
+#!/usr/bin/env python3
+"""Register and launch Windows desktop applications through the system Wine runtime.
+
+The compatibility path is upstream Wine; this module provides NexaOS desktop
+registration, per-prefix selection, and direct process hand-off. A Wine prefix
+is a configuration boundary, not a security sandbox.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import subprocess
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+from nexaos_prefix_manager import (
+    WinePrefix,
+    WinePrefixDialog,
+    WinePrefixManager,
+    PrefixManagerError,
+)
+
+_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\Z")
+_PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}\Z")
+_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
+_APP_EXTENSIONS = {".exe", ".com"}
+_INSTALLER_EXTENSIONS = {".exe", ".msi"}
+_MAX_REGISTRY_BYTES = 256 * 1024
+_SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
+
+
+class WindowsAppError(RuntimeError):
+    """A user-displayable Windows application manager error."""
+
+
+@dataclass(frozen=True)
+class WindowsApp:
+    app_id: str
+    name: str
+    executable: str
+    prefix_name: str
+    architecture: str
+    created_at: str
+
+
+class WindowsAppRegistry:
+    """Store shortcuts for applications in user-owned NexaOS Wine prefixes."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        default_root = (
+            Path.home().resolve()
+            / ".local" / "share" / "nexaos" / "windows-apps"
+        )
+        self.root = Path(root) if root is not None else default_root
+        self.database_name = "applications.json"
+
+    @staticmethod
+    def validate_name(name: str) -> str:
+        if not isinstance(name, str):
+            raise WindowsAppError("The application name must be text.")
+        normalized = name.strip()
+        if not _NAME_RE.fullmatch(normalized) or not any(c.isalnum() for c in normalized):
+            raise WindowsAppError(
+                "Use a name between 1 and 64 characters. Avoid control characters."
+            )
+        return normalized
+
+    @staticmethod
+    def validate_prefix_name(name: str) -> str:
+        if not isinstance(name, str) or not _PREFIX_RE.fullmatch(name):
+            raise WindowsAppError("The selected Wine prefix name is invalid.")
+        return name
+
+    @staticmethod
+    def _verify_owned_directory(path: Path) -> None:
+        try:
+            info = path.lstat()
+        except OSError as error:
+            raise WindowsAppError(f"Could not access the Windows application registry: {error}") from error
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise WindowsAppError("The Windows application registry path is not a real directory.")
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise WindowsAppError("The Windows application registry directory must be owned by you and private.")
+
+    def _ensure_root(self) -> Path:
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as error:
+            raise WindowsAppError(f"Could not create the Windows application registry: {error}") from error
+        self._verify_owned_directory(self.root)
+        return self.root
+
+    @staticmethod
+    def _record_to_app(record: object) -> WindowsApp:
+        if not isinstance(record, dict):
+            raise WindowsAppError("The Windows application registry contains an invalid record.")
+        app_id = record.get("app_id")
+        name = record.get("name")
+        executable = record.get("executable")
+        prefix_name = record.get("prefix_name")
+        architecture = record.get("architecture")
+        created_at = record.get("created_at")
+        if not isinstance(app_id, str) or not _ID_RE.fullmatch(app_id):
+            raise WindowsAppError("The Windows application registry contains an invalid application ID.")
+        name = WindowsAppRegistry.validate_name(name)
+        if not isinstance(executable, str) or not Path(executable).is_absolute():
+            raise WindowsAppError("The Windows application registry contains an invalid executable path.")
+        path = Path(executable)
+        if path.suffix.lower() not in _APP_EXTENSIONS:
+            raise WindowsAppError("The Windows application registry contains an unsupported file type.")
+        prefix_name = WindowsAppRegistry.validate_prefix_name(prefix_name)
+        if architecture not in ("win32", "win64"):
+            raise WindowsAppError("The Windows application registry contains an invalid architecture.")
+        if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
+            raise WindowsAppError("The Windows application registry contains an invalid timestamp.")
+        return WindowsApp(app_id, name, executable, prefix_name, architecture, created_at)
+
+    def list_applications(self) -> tuple[WindowsApp, ...]:
+        if not self.root.exists():
+            return ()
+        self._verify_owned_directory(self.root)
+        database = self.root / self.database_name
+        try:
+            fd = os.open(
+                database,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            )
+        except FileNotFoundError:
+            return ()
+        except OSError as error:
+            raise WindowsAppError(f"Could not read the Windows application registry: {error}") from error
+        try:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+                or info.st_size > _MAX_REGISTRY_BYTES
+            ):
+                raise WindowsAppError("The Windows application registry file has unsafe type, ownership, permissions, or size.")
+            chunks: list[bytes] = []
+            remaining = _MAX_REGISTRY_BYTES + 1
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            raw = b"".join(chunks)
+        finally:
+            os.close(fd)
+        if len(raw) > _MAX_REGISTRY_BYTES:
+            raise WindowsAppError("The Windows application registry is too large to read safely.")
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise WindowsAppError("The Windows application registry is not valid JSON.") from error
+        if not isinstance(decoded, list) or len(decoded) > 1000:
+            raise WindowsAppError("The Windows application registry has an invalid top-level structure.")
+        applications = tuple(self._record_to_app(item) for item in decoded)
+        ids = [app.app_id for app in applications]
+        if len(ids) != len(set(ids)):
+            raise WindowsAppError("The Windows application registry contains duplicate application IDs.")
+        return tuple(sorted(applications, key=lambda app: (app.name.casefold(), app.app_id)))
+
+    def _write_applications(self, applications: tuple[WindowsApp, ...]) -> None:
+        root = self._ensure_root()
+        database = root / self.database_name
+        encoded = json.dumps(
+            [app.__dict__ for app in applications],
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        ).encode("utf-8")
+        if len(encoded) > _MAX_REGISTRY_BYTES:
+            raise WindowsAppError("The Windows application list is full; remove unused shortcuts first.")
+        temporary_name = f".applications.{uuid.uuid4().hex}.tmp"
+        directory_fd = os.open(
+            root,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+        try:
+            flags = (
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+            )
+            file_fd = os.open(temporary_name, flags, 0o600, dir_fd=directory_fd)
+            try:
+                view = memoryview(encoded)
+                while view:
+                    written = os.write(file_fd, view)
+                    if written <= 0:
+                        raise OSError("short write while updating application registry")
+                    view = view[written:]
+                os.fsync(file_fd)
+            finally:
+                os.close(file_fd)
+            os.replace(
+                temporary_name,
+                self.database_name,
+                src_dir_fd=directory_fd,
+                dst_dir_fd=directory_fd,
+            )
+            os.fsync(directory_fd)
+        except OSError as error:
+            raise WindowsAppError(f"Could not save the Windows application list: {error}") from error
+        finally:
+            try:
+                os.unlink(temporary_name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
+            os.close(directory_fd)
+
+    def add_application(
+        self,
+        name: str,
+        executable: Path | str,
+        prefix_name: str,
+        architecture: str,
+    ) -> WindowsApp:
+        normalized_name = self.validate_name(name)
+        normalized_prefix = self.validate_prefix_name(prefix_name)
+        if architecture not in ("win32", "win64"):
+            raise WindowsAppError("Choose a 32-bit or 64-bit Wine prefix.")
+        selected = Path(executable).expanduser()
+        if not selected.is_absolute():
+            raise WindowsAppError("Choose an application using an absolute file path.")
+        try:
+            info = selected.lstat()
+        except OSError as error:
+            raise WindowsAppError(f"The selected Windows application is unavailable: {error}") from error
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            raise WindowsAppError("Choose a non-empty regular Windows application file, not a symbolic link.")
+        resolved = selected.resolve(strict=True)
+        if resolved.suffix.lower() not in _APP_EXTENSIONS:
+            raise WindowsAppError("Choose a Windows .exe or .com application.")
+        applications = self.list_applications()
+        for app in applications:
+            if app.executable == str(resolved) and app.prefix_name == normalized_prefix:
+                raise WindowsAppError("That application is already registered for this Wine prefix.")
+        app = WindowsApp(
+            app_id=uuid.uuid4().hex,
+            name=normalized_name,
+            executable=str(resolved),
+            prefix_name=normalized_prefix,
+            architecture=architecture,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        self._write_applications((*applications, app))
+        return app
+
+    def get_application(self, app_id: str) -> WindowsApp:
+        if not isinstance(app_id, str) or not _ID_RE.fullmatch(app_id):
+            raise WindowsAppError("Select a valid registered Windows application.")
+        selected = next((app for app in self.list_applications() if app.app_id == app_id), None)
+        if selected is None:
+            raise WindowsAppError("That Windows application shortcut no longer exists.")
+        return selected
+
+    def remove_application(self, app_id: str) -> None:
+        selected = self.get_application(app_id)
+        applications = self.list_applications()
+        self._write_applications(tuple(app for app in applications if app.app_id != selected.app_id))
+
+
+class WindowsAppRunner:
+    """Start registered programs with Wine in a selected NexaOS-managed prefix."""
+
+    SESSION_ENVIRONMENT = (
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "DESKTOP_SESSION",
+        "PULSE_SERVER",
+        "PIPEWIRE_REMOTE",
+        "LANG",
+        "LC_ALL",
+        "LC_MESSAGES",
+    )
+
+    def __init__(
+        self,
+        wine_path: Path | None = None,
+        launcher: Callable | None = None,
+    ) -> None:
+        self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
+        self._launcher = launcher or subprocess.Popen
+
+    def _resolve_wine(self) -> Path:
+        candidate = self.wine_path
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError as error:
+            raise WindowsAppError(f"Wine is not installed: {error}") from error
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise WindowsAppError("The system Wine runtime is missing or not executable.")
+        return resolved
+
+    @staticmethod
+    def _validate_prefix(prefix: WinePrefix) -> Path:
+        if prefix.state != "ready" or prefix.architecture not in ("win32", "win64"):
+            raise WindowsAppError("Select a ready 32-bit or 64-bit NexaOS Wine prefix.")
+        path = Path(prefix.path)
+        try:
+            info = path.lstat()
+        except OSError as error:
+            raise WindowsAppError(f"The selected Wine prefix is unavailable: {error}") from error
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise WindowsAppError("The selected Wine prefix is not a real directory.")
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise WindowsAppError("The selected Wine prefix is not a private directory owned by this user.")
+        return path
+
+    @classmethod
+    def build_environment(cls, prefix: WinePrefix) -> dict[str, str]:
+        prefix_path = cls._validate_prefix(prefix)
+        environment = {
+            "HOME": str(Path.home()),
+            "PATH": _SYSTEM_PATH,
+            "WINEPREFIX": str(prefix_path),
+            "WINEARCH": prefix.architecture,
+            "WINEDEBUG": "-all",
+        }
+        for key in cls.SESSION_ENVIRONMENT:
+            value = os.environ.get(key)
+            if value:
+                environment[key] = value
+        return environment
+
+    @staticmethod
+    def build_application_command(wine: Path, app: WindowsApp) -> list[str]:
+        return [str(wine), app.executable]
+
+    @staticmethod
+    def build_installer_command(wine: Path, installer: Path) -> list[str]:
+        extension = installer.suffix.lower()
+        if extension == ".msi":
+            return [str(wine), "msiexec", "/i", str(installer)]
+        if extension == ".exe":
+            return [str(wine), str(installer)]
+        raise WindowsAppError("Choose a Windows .exe or .msi installer.")
+
+    def _start(
+        self,
+        command: list[str],
+        prefix: WinePrefix,
+        *,
+        working_directory: Path,
+    ):
+        prefix_path = self._validate_prefix(prefix)
+        if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            raise WindowsAppError("No graphical desktop session is available to display the Windows application.")
+        try:
+            return self._launcher(
+                command,
+                cwd=str(working_directory),
+                env=self.build_environment(prefix),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except OSError as error:
+            raise WindowsAppError(f"Could not start the Wine application: {error}") from error
+
+    def launch_application(self, app: WindowsApp, prefix: WinePrefix):
+        if app.prefix_name != prefix.name or app.architecture != prefix.architecture:
+            raise WindowsAppError("This application shortcut belongs to a different Wine prefix.")
+        executable = Path(app.executable)
+        try:
+            info = executable.lstat()
+        except OSError as error:
+            raise WindowsAppError(f"The registered application is unavailable: {error}") from error
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or executable.suffix.lower() not in _APP_EXTENSIONS:
+            raise WindowsAppError("The registered application is no longer a regular Windows executable.")
+        wine = self._resolve_wine()
+        return self._start(
+            self.build_application_command(wine, app),
+            prefix,
+            working_directory=executable.parent,
+        )
+
+    def install_program(self, installer: Path | str, prefix: WinePrefix):
+        selected = Path(installer).expanduser()
+        try:
+            info = selected.lstat()
+        except OSError as error:
+            raise WindowsAppError(f"The selected installer is unavailable: {error}") from error
+        if not selected.is_absolute() or stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            raise WindowsAppError("Choose a non-empty installer file using an absolute path.")
+        selected = selected.resolve(strict=True)
+        wine = self._resolve_wine()
+        command = self.build_installer_command(wine, selected)
+        return self._start(command, prefix, working_directory=selected.parent)
+
+    def open_wine_tool(self, tool: str, prefix: WinePrefix):
+        if tool not in ("uninstaller", "winecfg"):
+            raise WindowsAppError("That Wine maintenance tool is not supported.")
+        wine = self._resolve_wine()
+        command = [str(wine), tool]
+        return self._start(command, prefix, working_directory=Path.home())
+
+
+class WindowsAppManagerDialog(QDialog):
+    """Register and launch Windows apps through Wine in managed prefixes."""
+
+    def __init__(
+        self,
+        parent=None,
+        registry: WindowsAppRegistry | None = None,
+        prefix_manager: WinePrefixManager | None = None,
+        runner: WindowsAppRunner | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.registry = registry or WindowsAppRegistry()
+        self.prefix_manager = prefix_manager or WinePrefixManager()
+        self.runner = runner or WindowsAppRunner()
+        self._active_processes: list[subprocess.Popen] = []
+        self.setWindowTitle("Windows Applications")
+        self.setMinimumSize(820, 500)
+        self.resize(980, 620)
+
+        layout = QVBoxLayout(self)
+        heading = QLabel("Windows Applications")
+        heading.setStyleSheet("font-size: 22px; font-weight: 700;")
+        layout.addWidget(heading)
+
+        warning = QLabel(
+            "Applications run through upstream Wine using your logged-in user account. "
+            "Wine prefixes keep app settings separate, but are not security sandboxes. "
+            "Only install software from sources you trust."
+        )
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+
+        prefix_row = QHBoxLayout()
+        prefix_row.addWidget(QLabel("Wine prefix:"))
+        self.prefix_combo = QComboBox()
+        self.prefix_combo.currentIndexChanged.connect(self._selection_changed)
+        prefix_row.addWidget(self.prefix_combo, 1)
+        self.manage_prefixes_button = QPushButton("Manage prefixes…")
+        self.manage_prefixes_button.clicked.connect(self.manage_prefixes)
+        prefix_row.addWidget(self.manage_prefixes_button)
+        layout.addLayout(prefix_row)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(("Application", "Prefix", "Architecture", "Executable"))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSortingEnabled(False)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        layout.addWidget(self.table, 1)
+
+        self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        actions = QHBoxLayout()
+        self.add_button = QPushButton("Add installed app…")
+        self.install_button = QPushButton("Install EXE/MSI…")
+        self.run_button = QPushButton("Launch")
+        self.uninstall_button = QPushButton("Wine uninstaller…")
+        self.remove_button = QPushButton("Remove shortcut")
+        self.refresh_button = QPushButton("Refresh")
+        self.close_button = QPushButton("Close")
+        self.add_button.clicked.connect(self.add_application)
+        self.install_button.clicked.connect(self.install_program)
+        self.run_button.clicked.connect(self.launch_selected)
+        self.uninstall_button.clicked.connect(self.open_uninstaller)
+        self.remove_button.clicked.connect(self.remove_selected)
+        self.refresh_button.clicked.connect(self.refresh)
+        self.close_button.clicked.connect(self.accept)
+        for button in (
+            self.add_button, self.install_button, self.run_button,
+            self.uninstall_button, self.remove_button, self.refresh_button,
+            self.close_button,
+        ):
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        self.refresh()
+
+    def _current_prefix(self) -> WinePrefix | None:
+        name = self.prefix_combo.currentData()
+        if not name:
+            return None
+        return next(
+            (
+                prefix for prefix in self.prefix_manager.list_prefixes()
+                if prefix.name == name and prefix.state == "ready"
+            ),
+            None,
+        )
+
+    def _selected_application(self) -> WindowsApp | None:
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        item = self.table.item(row, 0)
+        app_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not isinstance(app_id, str):
+            return None
+        try:
+            return self.registry.get_application(app_id)
+        except WindowsAppError:
+            return None
+
+    def refresh(self) -> None:
+        try:
+            prefixes = tuple(
+                prefix for prefix in self.prefix_manager.list_prefixes()
+                if prefix.state == "ready"
+            )
+            applications = self.registry.list_applications()
+        except (WindowsAppError, PrefixManagerError, OSError) as error:
+            self.status_label.setText(str(error)[:1200])
+            self.prefix_combo.clear()
+            self.table.setRowCount(0)
+            self._selection_changed()
+            return
+
+        previous = self.prefix_combo.currentData()
+        self.prefix_combo.blockSignals(True)
+        self.prefix_combo.clear()
+        for prefix in prefixes:
+            self.prefix_combo.addItem(
+                f"{prefix.name} ({prefix.architecture})",
+                prefix.name,
+            )
+        previous_index = self.prefix_combo.findData(previous)
+        if previous_index >= 0:
+            self.prefix_combo.setCurrentIndex(previous_index)
+        self.prefix_combo.blockSignals(False)
+
+        self.table.setRowCount(len(applications))
+        for row, app in enumerate(applications):
+            name_item = QTableWidgetItem(app.name)
+            name_item.setData(Qt.ItemDataRole.UserRole, app.app_id)
+            self.table.setItem(row, 0, name_item)
+            self.table.setItem(row, 1, QTableWidgetItem(app.prefix_name))
+            self.table.setItem(row, 2, QTableWidgetItem(app.architecture))
+            path = Path(app.executable)
+            path_text = str(path) if path.is_file() else f"{path} (missing)"
+            self.table.setItem(row, 3, QTableWidgetItem(path_text))
+
+        self.status_label.setText(
+            f"{len(applications)} registered app(s); {len(prefixes)} ready Wine prefix(es). "
+            "Install a program into the selected prefix, then add its installed EXE."
+        )
+        self._selection_changed()
+
+    def _selection_changed(self, *_args) -> None:
+        has_prefix = self._current_prefix() is not None
+        has_app = self._selected_application() is not None
+        self.add_button.setEnabled(has_prefix)
+        self.install_button.setEnabled(has_prefix)
+        self.run_button.setEnabled(has_app)
+        self.uninstall_button.setEnabled(has_prefix)
+        self.remove_button.setEnabled(has_app)
+
+    def _record_process(self, process) -> None:
+        self._active_processes = [
+            current for current in self._active_processes
+            if current.poll() is None
+        ]
+        self._active_processes.append(process)
+
+    def add_application(self) -> None:
+        prefix = self._current_prefix()
+        if prefix is None:
+            QMessageBox.information(
+                self, "Create a Wine prefix",
+                "Create a ready Wine prefix before adding a Windows application.",
+            )
+            return
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose an installed Windows application",
+            str(Path.home()),
+            "Windows applications (*.exe *.com);;All files (*)",
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        name, accepted = QInputDialog.getText(
+            self, "Add Windows application", "Application name:", text=path.stem[:64]
+        )
+        if not accepted:
+            return
+        try:
+            app = self.registry.add_application(name, path, prefix.name, prefix.architecture)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Could not add application", str(error))
+            return
+        self.refresh()
+        QMessageBox.information(self, "Windows Applications", f"'{app.name}' was added.")
+
+    def install_program(self) -> None:
+        prefix = self._current_prefix()
+        if prefix is None:
+            QMessageBox.information(
+                self, "Create a Wine prefix",
+                "Create a ready Wine prefix before installing a Windows application.",
+            )
+            return
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose a Windows installer",
+            str(Path.home()),
+            "Windows installers (*.exe *.msi);;All files (*)",
+        )
+        if not selected:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Run Windows installer",
+            "This installer will run through Wine with your current user permissions. "
+            "Only continue with software from a source you trust. "
+            "The installer will use the selected Wine prefix.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            process = self.runner.install_program(Path(selected), prefix)
+            self._record_process(process)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Installer could not start", str(error))
+            return
+        self.status_label.setText(
+            f"Installer started in '{prefix.name}'. After it finishes, add the installed EXE to your app list."
+        )
+
+    def launch_selected(self) -> None:
+        app = self._selected_application()
+        if app is None:
+            QMessageBox.information(self, "Select an application", "Select a registered application first.")
+            return
+        prefix = next(
+            (
+                item for item in self.prefix_manager.list_prefixes()
+                if item.name == app.prefix_name and item.state == "ready"
+            ),
+            None,
+        )
+        if prefix is None:
+            QMessageBox.warning(self, "Wine prefix unavailable", "Repair or recreate the prefix for this application.")
+            return
+        try:
+            process = self.runner.launch_application(app, prefix)
+            self._record_process(process)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Application could not start", str(error))
+            return
+        self.status_label.setText(f"Started '{app.name}' using Wine prefix '{prefix.name}'.")
+
+    def open_uninstaller(self) -> None:
+        prefix = self._current_prefix()
+        if prefix is None:
+            return
+        try:
+            process = self.runner.open_wine_tool("uninstaller", prefix)
+            self._record_process(process)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Wine uninstaller unavailable", str(error))
+
+    def remove_selected(self) -> None:
+        app = self._selected_application()
+        if app is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Remove application shortcut",
+            f"Remove '{app.name}' from the NexaOS list? Its installed files and Wine prefix will not be deleted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.registry.remove_application(app.app_id)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Could not remove shortcut", str(error))
+            return
+        self.refresh()
+
+    def manage_prefixes(self) -> None:
+        dialog = WinePrefixDialog(self, manager=self.prefix_manager)
+        dialog.exec()
+        self.refresh()
+
+
+__all__ = [
+    "WindowsApp",
+    "WindowsAppError",
+    "WindowsAppRegistry",
+    "WindowsAppRunner",
+    "WindowsAppManagerDialog",
+]

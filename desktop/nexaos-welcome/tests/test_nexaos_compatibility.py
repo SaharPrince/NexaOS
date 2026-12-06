@@ -11,16 +11,19 @@ class CompatibilityDiscoveryTests(unittest.TestCase):
     def test_detects_wine_and_steam_from_system_program_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexaos-compat-bin-") as temporary:
             root = Path(temporary)
-            wine, steam = root / "wine", root / "steam"
+            wine, steam, lutris = root / "wine", root / "steam", root / "lutris"
             wine.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             steam.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             wine.chmod(0o755)
             steam.chmod(0o755)
+            lutris.chmod(0o755)
             snapshot = detect_compatibility(home=root, system_path=str(root))
             self.assertTrue(snapshot.wine.installed)
             self.assertEqual(snapshot.wine.executable, str(wine))
             self.assertTrue(snapshot.steam.installed)
             self.assertEqual(snapshot.steam.executable, str(steam))
+            self.assertTrue(snapshot.lutris.installed)
+            self.assertEqual(snapshot.lutris.executable, str(lutris))
             self.assertFalse(snapshot.proton.installed)
 
     def test_discovers_steam_managed_and_custom_proton_tools(self) -> None:
@@ -44,6 +47,8 @@ class CompatibilityDiscoveryTests(unittest.TestCase):
             (incomplete / "proton").write_text("not executable", encoding="utf-8")
             (incomplete / "toolmanifest.vdf").write_text('"version" "test"\n', encoding="utf-8")
             self.assertEqual(discover_proton_tools(home), ())
+            snapshot = detect_compatibility(home=home, system_path=str(home))
+            self.assertFalse(snapshot.lutris.installed)
 
 
 if __name__ == "__main__":

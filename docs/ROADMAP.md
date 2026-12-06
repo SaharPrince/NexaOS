@@ -2,7 +2,7 @@
 
 ## Product contract
 
-NexaOS is intended to be a complete, customizable, Windows-familiar operating system built on Linux, with its own Rust-first Windows compatibility engine.
+NexaOS is intended to be a complete, customizable, Windows-familiar operating system built on Linux, integrating maintained upstream compatibility runtimes such as Wine and Proton, with Rust-first NexaOS application, desktop, and lifecycle management.
 
 The project has five co-equal product requirements:
 
@@ -20,13 +20,14 @@ Anti-cheat is a first-class compatibility workstream, but only through provider/
 
 ## Current state and sequencing
 
-This roadmap is based on the repository state reviewed on 2026-11-25.
+This roadmap reflects the repository direction as of December 6, 2026.
 
-- **NCE-005 — PE evidence:** the inspection and non-executing image-preparation pipeline has synthetic and compiler-produced fixture coverage plus benchmark evidence. The remaining representative-corpus and evidence-based compatibility decisions are still open.
-- **NCE-006 — desktop:** the repository has a Debian/LXQt preview, Welcome hub, Rust preview-only desktop controller, and merged read-only Task Manager. In addition to the Task Manager's unit/UI tests and ISO/QEMU boot checks, PR #28 passed a 10-check interactive QEMU desktop-session validation with zero failures; PR #29 clarified the separate upstream QPS and NexaOS Task Manager boundaries. This is not proof of physical-hardware compatibility or low-memory performance; physical-device measurements and the remaining desktop acceptance items remain open. Real PE execution remains disabled.
-- **NCE-007 — security and privacy:** PR #12 has been merged. The threat model, security invariants, privacy requirements, and implementation gates are documented on `main`; they are design requirements, not implemented runtime protections.
+- **NCE-005 — PE evidence:** the Rust inspection and non-executing image-preparation pipeline has synthetic, compiler-produced, and pinned real-PE fixture coverage. Its remaining evidence decisions are useful for future NCE work but do not block the upstream Wine/Proton compatibility path.
+- **NCE-006 — desktop:** the Debian/LXQt preview includes the Welcome hub, read-only NexaOS Task Manager, Wine Prefix Manager, Windows Applications manager, Steam/Proton discovery, and Lutris integration. The desktop still needs broader interactive and physical-device validation.
+- **NCE-007 — security and privacy:** the threat model and design requirements are documented. Full per-app isolation and privacy hardening are still future work; current Wine applications run as the logged-in user and a Wine prefix is not a sandbox.
+- **Compatibility-first direction:** reuse upstream Wine for desktop applications, Steam-managed Proton for Steam games, and Lutris for supported non-Steam libraries. Build NexaOS-specific integration and test real application workflows instead of rebuilding the Windows API surface.
 
-Work may proceed in parallel only where dependencies are respected. In particular, no real Windows application execution is enabled until the required NCE-007 design and implementation gates are accepted and tested.
+Compatibility development proceeds first on the upstream runtime path. The custom NCE PE loader remains data-only until its own execution and security design is approved. Later hardening must not bypass publisher controls, anti-cheat, DRM, or host integrity requirements.
 
 ## Milestones
 
@@ -44,22 +45,22 @@ Acceptance criteria:
 
 ### Gate 1 — Validate the desktop foundation (NCE-006)
 
-**Purpose:** turn the current preview into a usable and measurable desktop foundation while keeping the Windows launcher preview-only.
+**Purpose:** turn the current preview into a usable desktop that can manage upstream Wine applications and supported game launchers.
 
 Acceptance criteria:
 - The live image boots to a usable desktop session in automated VM testing, with assertions for session readiness rather than merely a nonblank framebuffer.
 - Keyboard, pointer, panel, application menu, file manager, settings, notifications, window management, and logout/shutdown paths have smoke or integration coverage.
-- The welcome app and preview launcher never execute selected PE files or build shell commands from user-controlled paths.
+- The file browser never launches files. The dedicated Windows Applications manager passes explicitly selected executable and installer paths as individual Wine process arguments; it never constructs shell command strings.
 - File-manager enumeration and file operations have explicit path, symlink, permission, and error-handling tests.
 - A physical-device test record covers at least one representative low-memory machine and one graphics/device configuration; untested hardware limitations are documented.
 - A graphical task manager provides read-only process/performance monitoring. Future application-management actions are restricted to explicitly registered NexaOS-managed application instances, with OS-enforced protection for system, session, and security components; no general-purpose process killer or broad privileged helper is allowed. Any future startup controls are limited to user-owned autostart entries and cannot modify system services or security components.
 - Desktop customization has a user-facing settings design for themes, icons, wallpaper, panel/taskbar layout, shortcuts, window behavior, and optional widgets/components.
 - The default experience stays efficient, while optional customization remains available without loading every optional component at startup.
-- No desktop milestone claims Windows application execution.
+- Compatibility claims are tied to exact applications, builds, Wine/Proton versions, and tested workflows; opening a window alone is not a compatibility pass.
 
 ### Gate 2 — Complete the NCE-007 security and privacy design
 
-**Purpose:** establish the threat model, data flows, isolation boundaries, broker permissions, credential boundaries, and update/recovery model before executable runtime work.
+**Purpose:** complete the deeper isolation, privacy, and recovery hardening after broad application and game compatibility has been established. These requirements apply to the future production security model and custom NCE execution path; they do not prevent the current upstream Wine integration from being used as an ordinary unprivileged user.
 
 Acceptance criteria:
 - NCE-007A documents protected assets, attacker capabilities, trust boundaries, sensitive data flows, assumptions, and residual risks.
@@ -67,7 +68,7 @@ Acceptance criteria:
 - NCE-007C defines bounded, authenticated IPC with message limits, timeouts, cancellation, replay handling, and broker crash behavior.
 - NCE-007D proves by synthetic secret-canary tests that browser cookies, password stores, MFA material, keyrings, SSH/API keys, game sessions, and secrets do not leak into app prefixes, arguments, environment, logs, crash reports, or telemetry.
 - Telemetry is off by default; optional diagnostics are opt-in, minimized, redacted, bounded, and revocable.
-- Isolation setup fails closed. No unsandboxed fallback is available.
+- The future production sandbox fails closed. No unsandboxed fallback is allowed for the custom NCE execution path. Current Wine-launched programs remain explicitly documented as running with the user's normal permissions until this hardening work is complete.
 - Linux mechanisms are selected against a documented supported kernel baseline and tested in the actual target environment; enabling one primitive alone is not accepted as proof of a secure sandbox.
 - NCE-007E runtime execution remains a separate design/review gate. No real PE execution is authorized merely by completing the design document.
 - NCE-007F defines authenticated updates, rollback protection, interrupted-update recovery, and trust-root handling.
@@ -104,11 +105,11 @@ Acceptance criteria:
 - Compare idle and active resource measurements against NXP-001 baselines.
 - No feature is removed merely to meet a resource target; improve implementation or document an evidence-based trade-off.
 
-### Gate 5 — First secure Windows user-mode execution slice (NCE-008)
+### Gate 5 — Custom NCE execution slice (future NCE-008)
 
-**Purpose:** move from data-only PE preparation to the smallest controlled, testable Windows application execution path.
+**Purpose:** decide whether NexaOS needs its own PE execution path beyond the upstream Wine integration, and if so, implement only evidence-backed gaps. This is not a prerequisite for ordinary Wine or Proton application execution.
 
-This gate is blocked until NCE-007A through NCE-007D are reviewed and accepted, and NCE-007E receives a separate implementation approval.
+A custom NCE execution path remains blocked until its threat model, execution design, and required security gates are reviewed. Do not duplicate Wine's existing loader or Windows API implementations just to claim that NexaOS has its own loader.
 
 Acceptance criteria:
 - A separate implementation plan specifies loader, executable memory, process lifecycle, dependency policy, and rollback/cleanup behavior.
@@ -120,22 +121,22 @@ Acceptance criteria:
 - End-to-end tests verify process exit, signals, memory cleanup, file boundaries, and host responsiveness.
 - Real-world application compatibility claims remain absent until separate application/version tests pass.
 
-### Gate 6 — Expand Windows API and application compatibility (NCE-009)
+### Gate 6 — Expand real application and API coverage (NCE-009)
 
-**Purpose:** grow the compatibility engine from the first vertical slice based on actual application requirements.
+**Purpose:** grow practical Windows compatibility by testing upstream Wine/Proton against real applications and games, then fill only proven gaps with NexaOS-specific integration or upstream contributions.
 
 Acceptance criteria:
-- Maintain a versioned API-coverage matrix tied to test programs and observed application requirements.
-- Implement process/thread lifecycle, virtual memory, synchronization, file semantics, registry behavior, environment/command-line rules, DLL loading, and required Win32/NT user-mode behavior in independently testable slices.
-- Each API slice includes positive, negative, malformed-input, concurrency, and resource-limit tests where applicable.
-- DLL search and dependency resolution are deterministic, provenance-aware, and confined to approved application/runtime locations.
-- Use reproducible test applications and appropriately licensed compatibility fixtures.
-- Track application install, launch, core workflow, update, crash, and uninstall separately; opening a window is not a compatibility pass.
-- Add compatibility coverage without bypassing application licensing, security controls, or publisher restrictions.
+- Maintain a versioned application/API coverage matrix tied to exact test applications, builds, and observed failures.
+- Prefer upstream Wine, Proton, DXVK, VKD3D-Proton, Winetricks, and established game-library managers over private reimplementations.
+- Classify failures before changing code: application bug, Wine API gap, missing redistributable, installer behavior, graphics driver/translation issue, launcher issue, or publisher/anti-cheat restriction.
+- Contribute general compatibility fixes upstream where practical; keep NexaOS patches small, documented, and license-compliant.
+- Track installation, activation, core workflow, saving, updating, crash recovery, and uninstall separately.
+- Add reproducible real-app tests and appropriately licensed test fixtures; do not use a synthetic API stub as proof of a real application's compatibility.
+- Use the custom NCE engine only for capabilities that cannot reasonably be supplied by the maintained upstream runtime.
 
 ### Gate 7 — Graphics, gaming, devices, and approved anti-cheat (NCE-010)
 
-**Purpose:** extend the runtime to demanding graphics and game workloads while preserving system integrity.
+**Purpose:** expand Wine/Proton gaming coverage across real hardware, graphics backends, launchers, and publisher-approved anti-cheat paths.
 
 Acceptance criteria:
 - Document supported graphics APIs, translation layers, driver combinations, and hardware capabilities.
@@ -170,9 +171,9 @@ Acceptance criteria:
 
 ## Immediate next actions
 
-1. Complete the remaining NCE-006 desktop acceptance work: physical-device resource measurements on a documented low-memory machine, hardware/display validation, and any session workflows not covered by the 10-check QEMU run.
-2. Finish the remaining high-value NCE-005 evidence decisions, prioritizing verifiable real-world PE samples for the unresolved section-layout and metadata cases.
-3. Convert the merged NCE-007 design into separately reviewed implementation milestones, starting with an unprivileged NCE-007B isolation prototype; keep Windows executable launch disabled until the required gates pass.
-4. Establish NXP-001 whole-OS performance baselines before setting numerical resource budgets.
-5. Apply the secure-transparency review to public documentation, source changes, and release artifacts.
-6. Start later runtime milestones only when their dependencies and acceptance criteria are met.
+1. Expand the Windows Applications manager and upstream Wine integration; test additional genuine Windows desktop applications in both architectures.
+2. Expand game coverage through Steam/Proton and Lutris using official launchers and publisher-supported configurations; test graphics and input on physical hardware.
+3. Prioritize real anti-cheat targets only where providers and publishers document support. Fortnite's EAC Linux v2 beta is the first current physical-device target; a CI fixture cannot impersonate EAC attestation or prove an online game works.
+4. Build an evidence-driven failure matrix and contribute general Wine/Proton fixes upstream where practical. Do not duplicate Windows APIs without a demonstrated reason.
+5. After broad compatibility is established, complete per-app isolation, privacy/account protection, update trust, and recovery hardening before making production security claims.
+6. Optimize whole-OS resource usage after compatibility behavior is stable, using measured baselines rather than removing features.

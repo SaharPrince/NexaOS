@@ -1,8 +1,10 @@
 # NexaOS
 
 NexaOS is an experimental Linux-based operating system project focused on running
-Windows user applications and games through an independently developed
-compatibility engine, without requiring a Windows virtual machine for normal use.
+Windows user applications and games through integrated upstream compatibility
+runtimes—primarily Wine and Valve Proton—without requiring a Windows virtual
+machine for normal use. NexaOS develops the desktop integration, application
+management, compatibility evidence, and operating-system experience around them.
 
 **Long-term ambition:** make Nexa a practical OS choice for people who depend on
 Windows software and PC gaming—including multiplayer titles with anti-cheat—while
@@ -10,10 +12,13 @@ protecting the host system, personal information, and online accounts. This is a
 development target, not a claim of current compatibility or a guarantee that every
 third-party application will work.
 
-**Implementation status: early development.** Nexa currently has a Rust PE
-inspection and non-executing image-preparation foundation. It is not yet a
-general-purpose Windows application runtime or installable desktop OS. Compatibility,
-performance, hardware support, and low-memory targets remain goals—not guarantees.
+**Implementation status: early development.** The Debian/LXQt preview integrates
+Wine for registered Windows desktop applications, Steam-managed Proton for Steam
+games, and Lutris for supported non-Steam game libraries. It also has a Rust PE
+inspection and non-executing image-preparation foundation. The current runtime
+integration is not universal compatibility or a release-ready installable OS;
+application, anti-cheat, hardware, performance, and low-memory coverage remain
+version- and device-specific.
 
 ## Five co-equal product pillars
 
@@ -45,9 +50,11 @@ Linux provides the kernel, hardware-driver ecosystem, process and memory managem
 filesystems, networking, and isolation primitives. Rust is the primary language for
 new system-critical components because it combines low-level control with memory
 safety guarantees in safe code. Use mature existing components or C/C++ interop
-where that is safer or more compatible than rewriting them. Linux and Rust are a
-strong foundation, not automatic Windows compatibility: the Windows APIs and
-runtime behavior still need to be implemented and tested.
+where that is safer or more compatible than rewriting them. Linux and Rust are a strong foundation, not automatic Windows compatibility.
+NexaOS will reuse maintained Windows API implementations and compatibility
+runtimes such as Wine and Proton rather than reimplementing the whole Windows
+API surface. New Rust code focuses on integration, lifecycle, diagnostics,
+compatibility data, and system features that upstream projects do not provide.
 
 ## Anti-cheat and account-safety requirements
 
@@ -68,22 +75,26 @@ something NexaOS may force by bypassing protections.
 
 ## Current engineering status
 
-The repository contains the NCE PE inspection, bounded image-layout planning,
-non-executable image population, explicit-catalogue import modelling, relocation
-planning/application, and transactional image-preparation foundations. These
-produce data only: they do not launch Windows applications, load Windows DLLs,
-create executable mappings, or transfer control to PE entry points.
+The Rust NCE PE inspection and image-preparation components remain data-only:
+they do not launch Windows applications, load Windows DLLs, create executable
+mappings, or transfer control to PE entry points. Separately, the desktop preview
+uses upstream Wine to launch registered Windows applications and Steam/Lutris to
+manage supported game workloads. That Wine path runs with the current user's
+permissions; managed prefixes are not security sandboxes.
 
 - **NCE-005** covers PE corpus, compatibility evidence, and resource measurements
   for the existing non-executing preparation pipeline. Its remaining evidence-based
   compatibility decisions are still open.
 - **NCE-006** covers the desktop and application-entry experience. The repository
-  has a Debian/LXQt preview, a welcome application, and a Rust preview-only desktop
-  model/controller. This is not yet a fully validated interactive desktop or a
-  real Windows application launcher.
+  has a Debian/LXQt preview, Welcome hub, Wine Prefix Manager, Windows Applications
+  manager, Steam/Proton discovery, Lutris integration, and the read-only Task Manager.
+  It is an early upstream-runtime integration, not broad application or game
+  compatibility certification.
 - **NCE-007** defines the security and privacy gate before real Windows execution.
   Its requirements are documented in [docs/milestones/NCE-007.md](docs/milestones/NCE-007.md);
-  proposed controls must not be mistaken for implemented runtime protections.
+  proposed controls must not be mistaken for implemented runtime protections. The
+  current Wine integration runs as the logged-in user and does not yet isolate each
+  Windows application from that user's files.
 
 The detailed, dependency-aware plan and measurable acceptance criteria are in
 [docs/ROADMAP.md](docs/ROADMAP.md).

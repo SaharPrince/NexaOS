@@ -2,8 +2,8 @@
 """NexaOS Welcome: a lightweight LXQt-facing desktop hub.
 
 This application provides a home-confined file browser, desktop settings,
-Wine management, and a test lab limited to NexaOS-owned Windows fixtures.
-It never provides a general-purpose Windows executable picker.
+Wine prefix and Windows application management, and a compatibility test lab.
+Windows programs are launched through upstream Wine using explicit app entries.
 """
 from __future__ import annotations
 

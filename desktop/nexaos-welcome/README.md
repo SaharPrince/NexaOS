@@ -7,6 +7,8 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
+- A Windows Applications manager for registering installed `.exe`/`.com` programs, installing `.exe`/`.msi` packages, launching through Wine, and opening Wine's uninstaller.
+- Wine prefix management, Steam/Proton discovery, and Lutris integration for supported non-Steam game libraries.
 - A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
 - A headless self-test mode used by CI to construct the UI and verify the file browser and Compatibility Test Lab entry point.
 
@@ -14,10 +16,11 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 
 - Settings utilities are started only through a fixed allowlist of absolute system executable paths and passed as argument arrays to subprocess.Popen.
 - The built-in browser starts in the logged-in user's canonical home folder and refuses navigation outside that root. It walks directories with descriptor-relative O_NOFOLLOW opens, does not follow symbolic links, and caps each visible listing at 1,000 entries.
-- No shell is invoked and user-provided filenames are never used to construct a command.
+- No shell is invoked; application paths and installer paths are passed as separate process arguments.
 - The browser does not open, modify, rename, delete, copy, move, or execute existing files. Double-clicking a folder navigates; selecting a regular file only shows a status message; a .exe selection uses the preview-only Rust controller.
 - The sole write operation is creating a new child folder in the current directory. The name must be one valid path component; creation is descriptor-relative, does not follow symbolic links, and never overwrites an existing item.
 - The Compatibility Test Lab has no file picker or caller-supplied executable or installer path. It runs only NexaOS-owned PE fixtures and two fixed MSI packages from a system fixture directory.
+- The Windows Applications manager has its own explicit file picker and launches user-selected programs through Wine. Those programs run with the logged-in user's normal Linux permissions; a Wine prefix is not a sandbox. Only run installers and applications from sources you trust. Per-application isolation is a later hardening milestone.
 - No file association is registered for .exe files.
 - The Python browser calls a fixed, unprivileged Rust controller helper using bounded JSON, a structured argument array, closed inherited file descriptors, and a short timeout. The helper remains preview-only and never starts a process.
 - Lab runs use disposable Wine prefixes under `/tmp`, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.
@@ -33,7 +36,7 @@ Run the non-interactive UI smoke test on a system with PyQt6 installed:
 QT_QPA_PLATFORM=offscreen python3 desktop/nexaos-welcome/nexaos_welcome.py --self-test
 ```
 
-This is an early graphical integration slice, not a complete custom desktop shell, installer, Windows compatibility runtime, or executable launcher.
+This is an early graphical integration slice, not a complete custom desktop shell, installer, or guarantee of broad Windows compatibility. Windows desktop programs are launched by the upstream Wine runtime; Steam-managed games use Proton and non-Steam game libraries can use Lutris.
 
 ## Planned desktop work
 
@@ -61,15 +64,18 @@ and identified by a validated ownership marker. Names are restricted to a
 single safe path component; directory traversal and symlinked prefix roots are
 rejected. Reset and removal stop the Wine server for that prefix before
 changing its data. These prefixes separate Wine configuration and files, but
-they are not a security sandbox. Arbitrary Windows application launching stays
-disabled until the supervisor execution boundary is integrated.
+they are not a security sandbox. The Windows Applications manager launches
+registered programs in the selected prefix using the system Wine runtime.
 
 ## Wine and Proton compatibility
 
 The desktop image includes Debian Wine with 32-bit support, Winetricks, Steam,
-and the required i386 graphics userspace packages. Steam downloads Proton after
-the user enables Steam Play. NexaOS Welcome includes a read-only compatibility
-status panel for Wine, Steam, and locally installed Proton tools.
+Lutris, and the required i386 graphics userspace packages. Steam downloads and
+updates Proton after the user enables Steam Play. NexaOS Welcome detects Wine,
+Steam, installed Proton tools, and Lutris; its Windows Applications manager
+registers and launches ordinary desktop applications through Wine. Use Steam
+for Steam games and Lutris for supported non-Steam game libraries instead of
+building duplicate store clients or game runners.
 
 The image build compiles project-owned 32-bit and 64-bit PE fixtures and two
 minimal x86/x64 MSI packages on the build host; MinGW, Mono C#, and the Wixl MSI

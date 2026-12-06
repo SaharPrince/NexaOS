@@ -83,6 +83,9 @@ jobs:
           test -s scripts/run-wine-compatibility-fixtures.sh
           test -s scripts/fetch-wine-mono-runtime.sh
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
+          test -s desktop/nexaos-welcome/nexaos_windows_apps.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_windows_apps.py
+          grep -Fxq 'lutris' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
           test -s engine/windows-compat/tests/fixtures/win32_gui_smoke.c
