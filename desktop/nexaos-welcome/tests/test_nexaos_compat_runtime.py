@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
+from nexaos_runtime_manager import UpstreamRuntimeComponents
 
 
 class NexaCompatClientTests(unittest.TestCase):
@@ -142,7 +143,9 @@ class NexaCompatClientTests(unittest.TestCase):
             executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
             executable.chmod(0o700)
         inventory = NexaCompatClient.detect_runtime_inventory(
-            self.root / "home", str(system)
+            self.root / "home",
+            str(system),
+            UpstreamRuntimeComponents(None, None, "1.4.4-1"),
         )
         self.assertEqual(
             [backend["kind"] for backend in inventory],
@@ -223,6 +226,7 @@ class NexaCompatClientTests(unittest.TestCase):
         plan = client.plan_non_steam_game(
             home=self.root / "home", anti_cheat="not_required",
             system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
         )
         self.assertEqual(plan.backend, "umu_proton")
         self.assertTrue(plan.launch_permitted)
@@ -261,6 +265,7 @@ class NexaCompatClientTests(unittest.TestCase):
             home=self.root / "home",
             anti_cheat="not_required",
             system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
         )
         self.assertEqual(plan.backend, "wine")
         self.assertTrue(plan.launch_permitted)
