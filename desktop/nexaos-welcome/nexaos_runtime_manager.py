@@ -120,6 +120,9 @@ class NexaRuntimeManager:
             ) from error
 
     def _root_command(self, command: list[str], *, timeout: float | None = None):
+        if not command or not Path(command[0]).is_absolute():
+            raise RuntimeProvisionError("A privileged package command was not an absolute system path.")
+        self._require_program(Path(command[0]))
         if self._effective_uid() == 0:
             return self._run(command, timeout=timeout)
         self._require_program(PKEXEC)
