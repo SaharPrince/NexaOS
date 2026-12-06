@@ -171,11 +171,16 @@ class NexaCompatClient:
                 "vkd3d_proton_available": False,
             })
         if umu is not None and components.umu_available:
+            # UMU manages its own Proton distribution, including DXVK and
+            # VKD3D-Proton. Do not confuse the verified launcher package with
+            # a usable graphics device: require Vulkan on the host first.
+            host_vulkan = getattr(manager, "host_supports_vulkan_13", None)
+            proton_graphics = bool(host_vulkan()) if callable(host_vulkan) else False
             backends.append({
                 "kind": "umu_proton",
-                "wine_d3d_available": False,
-                "dxvk_available": False,
-                "vkd3d_proton_available": False,
+                "wine_d3d_available": True,
+                "dxvk_available": proton_graphics,
+                "vkd3d_proton_available": proton_graphics,
             })
         return backends
 
@@ -275,16 +280,17 @@ class NexaCompatClient:
 
         Steam-managed URI launch and third-party library launchers are excluded
         because neither can directly execute an arbitrary selected EXE/MSI.
-        Only backends with a complete desktop install/launch adapter are sent to
-        the policy core. UMU is detected and repaired, but is not advertised as
-        launchable until its dedicated prefix and installer lifecycle is wired.
+        Wine is preferred when it satisfies the graphics requirement; verified
+        UMU is the fallback when its Proton graphics stack can satisfy it.
+        UMU uses the selected NexaOS prefix via its documented WINEPREFIX
+        interface and initializes Proton before the first workload launch.
         """
         inventory = self.detect_runtime_inventory(
             home, system_path, runtime_components, runtime_manager
         )
         direct_backends = [
             backend for backend in inventory
-            if backend["kind"] == "wine"
+            if backend["kind"] in {"wine", "umu_proton"}
         ]
         return self._run_plan(
             "windows_application", graphics, anti_cheat, direct_backends
