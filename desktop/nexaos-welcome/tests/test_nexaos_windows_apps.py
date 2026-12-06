@@ -366,18 +366,34 @@ class WindowsAppRunnerTests(unittest.TestCase):
 
         self.assertEqual(
             self.runtime_initializations[0][0],
-            [str(self.umu.resolve()), ""],
+            [
+                str(self.umu.resolve()),
+                r"C:\windows\system32\cmd.exe",
+                "/c",
+                "exit",
+                "0",
+            ],
         )
         prep_env = self.runtime_initializations[0][1]["env"]
         self.assertEqual(prep_env["WINEPREFIX"], str(self.prefix_path))
         self.assertEqual(prep_env["GAMEID"], "0")
-        self.assertEqual(prep_env["PROTON_VERB"], "waitforexitandrun")
+        self.assertEqual(prep_env["PROTON_VERB"], "run")
+        self.assertEqual(
+            prep_env["STEAM_COMPAT_INSTALL_PATH"],
+            str(self.prefix_path / "drive_c"),
+        )
         self.assertNotIn("LD_PRELOAD", prep_env)
 
         command, options = self.calls[0]
-        self.assertEqual(command, [str(self.umu.resolve()), str(self.app_path)])
+        expected_windows_path = "Z:" + str(self.app_path).replace("/", "\\")
+        self.assertEqual(command, [str(self.umu.resolve()), expected_windows_path])
         self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
         self.assertEqual(options["env"]["GAMEID"], "0")
+        self.assertEqual(options["env"]["PROTON_VERB"], "run")
+        self.assertEqual(
+            options["env"]["STEAM_COMPAT_INSTALL_PATH"],
+            str(self.app_path.parent),
+        )
         self.assertNotIn("WINEARCH", options["env"])
 
     def test_umu_runtime_initialization_failure_blocks_application_launch(self) -> None:
@@ -405,14 +421,60 @@ class WindowsAppRunnerTests(unittest.TestCase):
 
         self.assertEqual(
             self.runtime_initializations[0][0],
-            [str(self.umu.resolve()), ""],
+            [
+                str(self.umu.resolve()),
+                r"C:\windows\system32\cmd.exe",
+                "/c",
+                "exit",
+                "0",
+            ],
         )
         command, options = self.calls[0]
+        expected_msi_path = "Z:" + str(self.msi_path).replace("/", "\\")
         self.assertEqual(
             command,
-            [str(self.umu.resolve()), "msiexec", "/i", str(self.msi_path)],
+            [str(self.umu.resolve()), "msiexec", "/i", expected_msi_path],
         )
         self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["PROTON_VERB"], "run")
+        self.assertEqual(
+            options["env"]["STEAM_COMPAT_INSTALL_PATH"],
+            str(self.msi_path.parent),
+        )
+
+    def test_umu_exe_installer_uses_a_wine_z_drive_path(self) -> None:
+        self.runner.compatibility_client = FakeCompatibilityClient(
+            status="ready",
+            backend="umu_proton",
+            launch_permitted=True,
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.install_program(self.app_path, self.prefix)
+
+        command, options = self.calls[0]
+        expected_windows_path = "Z:" + str(self.app_path).replace("/", "\\")
+        self.assertEqual(command, [str(self.umu.resolve()), expected_windows_path])
+        self.assertEqual(options["env"]["PROTON_VERB"], "run")
+        self.assertEqual(
+            options["env"]["STEAM_COMPAT_INSTALL_PATH"],
+            str(self.app_path.parent),
+        )
+
+    def test_umu_rejects_host_paths_that_windows_cannot_address(self) -> None:
+        invalid_directory = self.root / "invalid:name"
+        invalid_directory.mkdir()
+        invalid_executable = invalid_directory / "bad.exe"
+        invalid_executable.write_bytes(b"fixture")
+        invalid_app = WindowsApp(
+            self.app.app_id,
+            "Invalid Path",
+            str(invalid_executable),
+            self.prefix.name,
+            self.prefix.architecture,
+            self.app.created_at,
+        )
+        with self.assertRaisesRegex(WindowsAppError, "cannot be represented safely"):
+            WindowsAppRunner.build_umu_application_command(self.umu, invalid_app)
 
     def test_direct3d12_launch_is_blocked_when_selected_prefix_is_unconfigured(self) -> None:
         self.runner.app_inspector = FakeAppInspector(

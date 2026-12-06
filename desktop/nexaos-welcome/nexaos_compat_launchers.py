@@ -31,6 +31,40 @@ _WIN32_RESERVED_PATH_NAMES = {
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CONERR$",
 }
 
+
+def wine_z_path_for_host_executable(path: Path | str) -> str:
+    """Translate an absolute host path through Wine's standard Z: drive.
+
+    Do not pass a host Unix path to UMU/Proton: Proton routes that form through
+    its umu.exe shim. A Windows Z: path selects the direct Wine process path.
+    """
+    selected = Path(path)
+    if not selected.is_absolute():
+        raise NexaCompatError("The selected Windows executable path is not absolute.")
+
+    for component in selected.parts[1:]:
+        if (
+            any(
+                ord(character) < 32 or character in _WIN32_FORBIDDEN_PATH_CHARS
+                for character in component
+            )
+            or component.endswith((" ", "."))
+        ):
+            raise NexaCompatError(
+                "The selected executable path contains a component that Windows cannot address."
+            )
+        device_name = component.split(".", 1)[0].upper()
+        if (
+            device_name in _WIN32_RESERVED_PATH_NAMES
+            or re.fullmatch(r"(?:COM|LPT)[1-9]", device_name)
+        ):
+            raise NexaCompatError(
+                "The selected executable path contains a reserved Windows device name."
+            )
+
+    return "Z:" + selected.as_posix().replace("/", "\\")
+
+
 # Preserve desktop-session access without forwarding loader/interpreter overrides.
 _SESSION_ENV_KEYS = {
     "HOME", "USER", "LOGNAME", "LANG", "PATH", "DISPLAY", "WAYLAND_DISPLAY",
@@ -99,37 +133,7 @@ class UmuProtonAdapter:
 
     @staticmethod
     def _umu_windows_path(path: Path) -> str:
-        """Map a host executable through Wine's default Z: drive.
-
-        Proton's Unix-path mode starts the target through umu.exe. That shim can
-        deadlock while waiting for input-idle on headless workloads, even after
-        the child has completed. Passing the equivalent Z: path selects
-        Proton's direct Wine launch path instead.
-        """
-        if not path.is_absolute():
-            raise NexaCompatError("The selected Windows executable path is not absolute.")
-
-        for component in path.parts[1:]:
-            if (
-                any(
-                    ord(character) < 32 or character in _WIN32_FORBIDDEN_PATH_CHARS
-                    for character in component
-                )
-                or component.endswith((" ", "."))
-            ):
-                raise NexaCompatError(
-                    "The selected executable path contains a component that Windows cannot address."
-                )
-            device_name = component.split(".", 1)[0].upper()
-            if (
-                device_name in _WIN32_RESERVED_PATH_NAMES
-                or re.fullmatch(r"(?:COM|LPT)[1-9]", device_name)
-            ):
-                raise NexaCompatError(
-                    "The selected executable path contains a reserved Windows device name."
-                )
-
-        return "Z:" + path.as_posix().replace("/", "\\")
+        return wine_z_path_for_host_executable(path)
 
     @staticmethod
     def _validate_profile(profile: UmuWorkloadProfile) -> None:

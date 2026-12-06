@@ -42,6 +42,7 @@ from nexaos_prefix_manager import (
     PrefixManagerError,
 )
 from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
+from nexaos_compat_launchers import wine_z_path_for_host_executable
 from nexaos_app_inspector import NexaAppInspector, PeInspectionError
 from nexaos_runtime_manager import NexaRuntimeManager, RuntimeProvisionError
 
@@ -417,7 +418,12 @@ class WindowsAppRunner:
         return environment
 
     @classmethod
-    def build_umu_environment(cls, prefix: WinePrefix) -> dict[str, str]:
+    def build_umu_environment(
+        cls,
+        prefix: WinePrefix,
+        *,
+        install_directory: Path | str | None = None,
+    ) -> dict[str, str]:
         """Build a narrow UMU environment pinned to one private NexaOS prefix."""
         prefix_path = cls._validate_prefix(prefix)
         environment = {
@@ -426,8 +432,11 @@ class WindowsAppRunner:
             "WINEPREFIX": str(prefix_path),
             # Unknown workloads receive no title-specific Proton fixes.
             "GAMEID": "0",
-            "PROTON_VERB": "waitforexitandrun",
+            # Direct launches avoid waiting for an unrelated wineserver session.
+            "PROTON_VERB": "run",
         }
+        if install_directory is not None:
+            environment["STEAM_COMPAT_INSTALL_PATH"] = str(Path(install_directory))
         for key in cls.SESSION_ENVIRONMENT:
             value = os.environ.get(key)
             if value:
@@ -448,24 +457,51 @@ class WindowsAppRunner:
         raise WindowsAppError("Choose a Windows .exe or .msi installer.")
 
     @staticmethod
-    def build_umu_application_command(umu: Path, app: WindowsApp) -> list[str]:
-        return [str(umu), app.executable]
+    def _umu_executable_argument(path: Path) -> str:
+        try:
+            return wine_z_path_for_host_executable(path)
+        except NexaCompatError as error:
+            raise WindowsAppError(
+                "The selected Windows file path cannot be represented safely through Wine's Z: drive."
+            ) from error
 
-    @staticmethod
-    def build_umu_installer_command(umu: Path, installer: Path) -> list[str]:
+    @classmethod
+    def build_umu_application_command(cls, umu: Path, app: WindowsApp) -> list[str]:
+        windows_path = cls._umu_executable_argument(Path(app.executable))
+        return [str(umu), windows_path]
+
+    @classmethod
+    def build_umu_installer_command(cls, umu: Path, installer: Path) -> list[str]:
         extension = installer.suffix.lower()
         if extension == ".msi":
-            return [str(umu), "msiexec", "/i", str(installer)]
+            windows_path = cls._umu_executable_argument(installer)
+            return [str(umu), "msiexec", "/i", windows_path]
         if extension == ".exe":
-            return [str(umu), str(installer)]
+            windows_path = cls._umu_executable_argument(installer)
+            return [str(umu), windows_path]
         raise WindowsAppError("Choose a Windows .exe or .msi installer.")
 
     def _prepare_umu_prefix(self, umu: Path, prefix: WinePrefix) -> None:
         """Let UMU provision Proton and initialize this exact prefix."""
-        environment = self.build_umu_environment(prefix)
+        prefix_path = self._validate_prefix(prefix)
+        environment = self.build_umu_environment(
+            prefix,
+            install_directory=prefix_path / "drive_c",
+        )
+        # Initialize Proton through a real Windows command inside the prefix.
+        # UMU's empty-executable mode reports ShellExecuteEx failure even though
+        # it has already created some prefix files, so it is not a valid
+        # success condition for NexaCompat runtime preparation.
+        command = [
+            str(umu),
+            r"C:\windows\system32\cmd.exe",
+            "/c",
+            "exit",
+            "0",
+        ]
         try:
             result = self._runtime_initializer(
-                [str(umu), ""],
+                command,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -563,7 +599,10 @@ class WindowsAppRunner:
             umu = self._resolve_umu()
             self._prepare_umu_prefix(umu, prefix)
             command = self.build_umu_application_command(umu, app)
-            environment = self.build_umu_environment(prefix)
+            environment = self.build_umu_environment(
+                prefix,
+                install_directory=executable.parent,
+            )
         else:
             raise WindowsAppError(
                 "NexaCompat selected an execution backend that has no desktop adapter."
@@ -609,7 +648,10 @@ class WindowsAppRunner:
             umu = self._resolve_umu()
             self._prepare_umu_prefix(umu, prefix)
             command = self.build_umu_installer_command(umu, selected)
-            environment = self.build_umu_environment(prefix)
+            environment = self.build_umu_environment(
+                prefix,
+                install_directory=selected.parent,
+            )
         else:
             raise WindowsAppError(
                 "NexaCompat selected an execution backend that has no installer adapter."
