@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from nexaos_prefix_manager import WinePrefix
+from nexaos_app_inspector import PeInspectionError, WindowsExecutableHints
 from nexaos_windows_apps import (
     WindowsAppAutoSetup,
     WindowsAppError,
@@ -135,17 +136,36 @@ class FakeCompatibilityClient:
         self.launch_permitted = launch_permitted
         self.wine_executable = wine_executable
         self.calls: list[Path] = []
+        self.graphics_calls: list[str] = []
 
-    def plan_windows_workload(self, *, anti_cheat: str):
+    def plan_windows_workload(self, *, anti_cheat: str, graphics: str = "none"):
         self.asserted_anti_cheat = anti_cheat
+        self.graphics_calls.append(graphics)
         if self.wine_executable is not None:
             self.calls.append(self.wine_executable)
         return SimpleNamespace(
             status=self.status,
             backend=self.backend,
-            graphics="none",
+            graphics=graphics,
             launch_permitted=self.launch_permitted,
         )
+
+
+class FakeAppInspector:
+    def __init__(self, hints=None, error: Exception | None = None) -> None:
+        self.hints = hints or WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=(),
+        )
+        self.error = error
+        self.paths: list[Path] = []
+
+    def inspect(self, executable: Path):
+        self.paths.append(Path(executable))
+        if self.error is not None:
+            raise self.error
+        return self.hints
 
 
 class WindowsAppRunnerTests(unittest.TestCase):
@@ -174,12 +194,14 @@ class WindowsAppRunnerTests(unittest.TestCase):
             wine_executable=self.wine.resolve()
         )
         self.runtime_manager = FakeRuntimeManager()
+        self.app_inspector = FakeAppInspector()
         self.runner = WindowsAppRunner(
             self.wine,
             winetricks_path=self.winetricks,
             launcher=launcher,
             compatibility_client=self.compatibility_client,
             runtime_manager=self.runtime_manager,
+            app_inspector=self.app_inspector,
         )
         self.prefix = WinePrefix(
             name="desktop-apps",
@@ -247,6 +269,8 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertTrue(options["close_fds"])
         self.assertTrue(options["start_new_session"])
         self.assertEqual(self.compatibility_client.calls, [self.wine.resolve()])
+        self.assertEqual(self.compatibility_client.graphics_calls, ["none"])
+        self.assertEqual(self.app_inspector.paths, [self.app_path])
         self.assertEqual(self.runtime_manager.calls, 1)
 
     def test_blocked_nexa_compat_plan_prevents_application_launch(self) -> None:
@@ -261,11 +285,48 @@ class WindowsAppRunnerTests(unittest.TestCase):
             launcher=lambda *_args, **_kwargs: self.fail("blocked app was launched"),
             compatibility_client=blocked_client,
             runtime_manager=FakeRuntimeManager(),
+            app_inspector=FakeAppInspector(),
         )
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             with self.assertRaisesRegex(WindowsAppError, "anti-cheat requirements"):
                 runner.launch_application(self.app, self.prefix)
         self.assertEqual(blocked_client.calls, [self.wine.resolve()])
+
+    def test_static_direct3d12_import_requests_vkd3d_compatibility_plan(self) -> None:
+        self.runner.app_inspector = FakeAppInspector(
+            WindowsExecutableHints(
+                architecture="x64",
+                graphics_requirement="direct3d12",
+                imported_libraries=("d3d12.dll", "dxgi.dll"),
+            )
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(self.app, self.prefix)
+        self.assertEqual(self.compatibility_client.graphics_calls, ["direct3d12"])
+
+    def test_x64_executable_is_rejected_by_a_32_bit_prefix(self) -> None:
+        prefix32 = WinePrefix(
+            name=self.prefix.name,
+            architecture="win32",
+            state="ready",
+            path=self.prefix_path,
+            created_at=self.prefix.created_at,
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "requires a 64-bit"):
+                self.runner.launch_application(self.app, prefix32)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.compatibility_client.calls, [])
+
+    def test_inspection_failure_prevents_unprofiled_executable_launch(self) -> None:
+        self.runner.app_inspector = FakeAppInspector(
+            error=PeInspectionError("fixture inspection failure")
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "could not safely inspect"):
+                self.runner.launch_application(self.app, self.prefix)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.compatibility_client.calls, [])
 
     def test_installs_selected_msi_in_the_chosen_prefix(self) -> None:
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
