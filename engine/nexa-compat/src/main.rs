@@ -69,7 +69,7 @@ mod tests {
         let input = json!({
             "protocol_version": 1,
             "request": {
-                "workload": "desktop_application",
+                "workload": "windows_application",
                 "graphics": "none",
                 "anti_cheat": "not_required"
             },
@@ -94,7 +94,7 @@ mod tests {
         let input = json!({
             "protocol_version": 1,
             "request": {
-                "workload": "desktop_application",
+                "workload": "windows_application",
                 "graphics": "none",
                 "anti_cheat": "not_required"
             },
