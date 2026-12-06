@@ -23,7 +23,7 @@ Anti-cheat is a first-class compatibility workstream, but only through provider/
 This roadmap reflects the repository direction as of December 6, 2026.
 
 - **NCE-005 — PE evidence:** the Rust inspection and non-executing image-preparation pipeline has synthetic, compiler-produced, and pinned real-PE fixture coverage. Its remaining evidence decisions are useful for future NCE work but do not block the upstream Wine/Proton compatibility path.
-- **NCE-006 — desktop:** the Debian/LXQt preview includes the Welcome hub, read-only NexaOS Task Manager, Wine Prefix Manager, Windows Applications manager, Steam/Proton discovery, and Lutris integration. The desktop still needs broader interactive and physical-device validation.
+- **NCE-006 — desktop:** the Debian/LXQt preview includes the Welcome hub, read-only NexaOS Task Manager, one Windows Applications manager, and a NexaCompat runtime status view. The desktop still needs broader interactive and physical-device validation.
 - **NCE-007 — security and privacy:** the threat model and design requirements are documented. Full per-app isolation and privacy hardening are still future work; current Wine applications run as the logged-in user and a Wine prefix is not a sandbox.
 - **Compatibility-first direction:** reuse upstream Wine/Proton, DXVK, VKD3D-Proton, and established Windows runtime components. NexaOS builds the compatibility control plane, integration, diagnostics, and broad API test coverage. Third-party games may be compatibility workloads, but NexaOS does not develop games, distribute game content, or build game-specific features.
 
@@ -71,7 +71,7 @@ Acceptance criteria:
 
 ### Gate 1 — Validate the desktop foundation (NCE-006)
 
-**Purpose:** turn the current preview into a usable desktop that can manage upstream Wine applications and supported game launchers.
+**Purpose:** turn the current preview into a usable desktop with one integrated Windows Applications experience and automatic internal runtime management.
 
 Acceptance criteria:
 - The live image boots to a usable desktop session in automated VM testing, with assertions for session readiness rather than merely a nonblank framebuffer.
@@ -153,7 +153,7 @@ Acceptance criteria:
 
 Acceptance criteria:
 - Maintain a versioned application/API coverage matrix tied to exact test applications, builds, and observed failures.
-- Prefer upstream Wine, Proton, DXVK, VKD3D-Proton, Winetricks, and established game-library managers over private reimplementations.
+- Prefer upstream Wine, Proton/UMU, DXVK, VKD3D-Proton, and established Windows runtime components over private reimplementations. Do not add separate NexaOS game launchers, game libraries, or game-store features.
 - Classify failures before changing code: application bug, Wine API gap, missing redistributable, installer behavior, graphics driver/translation issue, launcher issue, or publisher/anti-cheat restriction.
 - Contribute general compatibility fixes upstream where practical; keep NexaOS patches small, documented, and license-compliant.
 - Track installation, activation, core workflow, saving, updating, crash recovery, and uninstall separately.
