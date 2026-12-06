@@ -42,6 +42,7 @@ from nexaos_prefix_manager import (
     PrefixManagerError,
 )
 from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
+from nexaos_runtime_manager import NexaRuntimeManager, RuntimeProvisionError
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\Z")
 _PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}\Z")
@@ -311,6 +312,7 @@ class WindowsAppRunner:
         winetricks_path: Path | None = None,
         launcher: Callable | None = None,
         compatibility_client: NexaCompatClient | None = None,
+        runtime_manager: NexaRuntimeManager | None = None,
     ) -> None:
         self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
         self.winetricks_path = (
@@ -319,6 +321,14 @@ class WindowsAppRunner:
         )
         self._launcher = launcher or subprocess.Popen
         self.compatibility_client = compatibility_client or NexaCompatClient()
+        self.runtime_manager = runtime_manager or NexaRuntimeManager()
+
+    def ensure_runtime_ready(self) -> None:
+        """Repair the fixed system runtime before a prefix or app is launched."""
+        try:
+            self.runtime_manager.ensure_ready()
+        except RuntimeProvisionError as error:
+            raise WindowsAppError(f"NexaOS could not prepare the Windows runtime: {error}") from error
 
     def _resolve_wine(self) -> Path:
         candidate = self.wine_path
@@ -428,6 +438,7 @@ class WindowsAppRunner:
             raise WindowsAppError(f"The registered application is unavailable: {error}") from error
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or executable.suffix.lower() not in _APP_EXTENSIONS:
             raise WindowsAppError("The registered application is no longer a regular Windows executable.")
+        self.ensure_runtime_ready()
         wine = self._resolve_wine()
         self._ensure_compatibility_plan(wine)
         return self._start(
@@ -445,6 +456,7 @@ class WindowsAppRunner:
         if not selected.is_absolute() or stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
             raise WindowsAppError("Choose a non-empty installer file using an absolute path.")
         selected = selected.resolve(strict=True)
+        self.ensure_runtime_ready()
         wine = self._resolve_wine()
         self._ensure_compatibility_plan(wine)
         command = self.build_installer_command(wine, selected)
@@ -657,6 +669,10 @@ class WindowsAppAutoSetup:
         if architecture not in ("win32", "win64"):
             raise WindowsAppError("Choose a supported 32-bit or 64-bit application architecture.")
 
+        # Runtime repair must happen before WinePrefixManager invokes wineboot.
+        ensure_runtime = getattr(self.runner, "ensure_runtime_ready", None)
+        if ensure_runtime is not None:
+            ensure_runtime()
         prefix_name = self.allocate_prefix_name(normalized_name)
         self.prefix_manager.create(prefix_name, architecture)
         prefix = next(
