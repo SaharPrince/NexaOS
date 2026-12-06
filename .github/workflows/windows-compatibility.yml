@@ -175,11 +175,11 @@ jobs:
             "$GITHUB_WORKSPACE/scripts/fetch-umu-proton-test-runtimes.sh" \
             "$staged_root/scripts/fetch-umu-proton-test-runtimes.sh"
           sudo install -o nexaos-umu -g nexaos-umu -m 0644 \
-            "$GITHUB_WORKSPACE/engine/windows-compat/tests/fixtures/hello.c" \
-            "$staged_root/engine/windows-compat/tests/fixtures/hello.c"
+            "$GITHUB_WORKSPACE/engine/windows-compat/tests/fixtures/umu_gui_smoke.c" \
+            "$staged_root/engine/windows-compat/tests/fixtures/umu_gui_smoke.c"
           sudo -u nexaos-umu -- test -r "$staged_root/scripts/test-umu-proton-compatibility.sh"
           sudo -u nexaos-umu -- test -r "$staged_root/scripts/fetch-umu-proton-test-runtimes.sh"
-          sudo -u nexaos-umu -- test -r "$staged_root/engine/windows-compat/tests/fixtures/hello.c"
+          sudo -u nexaos-umu -- test -r "$staged_root/engine/windows-compat/tests/fixtures/umu_gui_smoke.c"
 
       - name: Fetch pinned Proton and Steam Linux Runtime as the isolated test user
         run: |
@@ -195,9 +195,8 @@ jobs:
 
       - name: Run real UMU-managed Proton prefix and PE execution smoke as an unprivileged user
         run: |
-          # The fixture is a console program. Disable Proton's optional Xalia
-          # accessibility/input overlay for this headless smoke only; this does
-          # not change NexaOS defaults or user runtime settings.
+          # The GUI-subsystem fixture reports completion through Win32 file I/O and
+          # does not require a desktop display or console/stdout pipe.
           sudo -u nexaos-umu -- env -i \
             HOME=/home/nexaos-umu \
             PATH=/usr/bin:/usr/sbin:/bin:/sbin \

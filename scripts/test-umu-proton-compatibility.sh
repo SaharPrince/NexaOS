@@ -10,7 +10,7 @@ XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 export XDG_DATA_HOME XDG_CACHE_HOME
 
 ROOT_DIR="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd)"
-SOURCE_FILE="$ROOT_DIR/engine/windows-compat/tests/fixtures/hello.c"
+SOURCE_FILE="$ROOT_DIR/engine/windows-compat/tests/fixtures/umu_gui_smoke.c"
 EXPECTED_MARKER="NEXAOS_WINE_COMPAT_OK"
 UMU_VERSION="1.4.4-1"
 PROTON_BUILD="UMU-Proton-11.0-2e"
@@ -19,7 +19,7 @@ PROTONPATH="$XDG_DATA_HOME/Steam/compatibilitytools.d/${PROTON_BUILD}-x86_64"
 STEAMRT_PATH="$XDG_DATA_HOME/umu/steamrt4"
 UMU_EXECUTABLE="/usr/bin/umu-run"
 
-for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir chmod find tail ps lslocks kill; do
+for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir chmod find tail ps lslocks kill head; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing UMU smoke-test dependency: %s\n' "$command" >&2
         exit 2
@@ -63,24 +63,27 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 FIXTURE_EXE="$TEMP_DIR/nexaos-umu-smoke-x64.exe"
+RESULT_FILE="$TEMP_DIR/nexaos-umu-smoke.result"
+RESULT_FILE_WINDOWS="Z:${RESULT_FILE//\//\\}"
 LAUNCH_LOG="$TEMP_DIR/umu-proton-launch.log"
 PROTON_LOG_DIR="$TEMP_DIR/proton-logs"
 WINEPREFIX="$TEMP_DIR/prefix"
 
-x86_64-w64-mingw32-gcc -static -O2 "$SOURCE_FILE" -o "$FIXTURE_EXE"
+x86_64-w64-mingw32-gcc -static -O2 -mwindows "$SOURCE_FILE" -o "$FIXTURE_EXE"
 [[ -s "$FIXTURE_EXE" ]] || {
-    printf 'The x64 Windows smoke fixture was not built.\n' >&2
+    printf 'The x64 Windows GUI smoke fixture was not built.\n' >&2
     exit 1
 }
 
 # Use the exact locally installed Proton build and do not allow UMU to update
 # the pinned Steam Linux Runtime during this reproducible test.
 export WINEPREFIX PROTONPATH
+export NEXAOS_RESULT_FILE="$RESULT_FILE_WINDOWS"
 export PROTON_VERB=run
 export UMU_LOG=1
 export UMU_RUNTIME_UPDATE=0
-# Proton redirects the Windows process stdout/stderr to its own log when enabled.
-# Keep Wine diagnostics quiet while retaining the app output and Proton command header.
+# Completion is reported through Win32 file I/O, not console/stdout capture.
+# Keep Proton launch diagnostics enabled for actionable failure logs.
 export PROTON_LOG=1
 export PROTON_LOG_DIR
 export WINEDEBUG=-all
@@ -95,8 +98,9 @@ printf 'Pinned Proton build: %s\n' "$PROTON_BUILD"
 printf 'Pinned Steam Linux Runtime 4 build: %s\n' "$STEAMRT_BUILD_ID"
 printf 'UMU game ID: umu-default (GAMEID intentionally unset)\n'
 printf 'Proton verb: run (fresh private prefix; no prior session to wait for)\n'
-printf 'Launching the fixed NexaOS-owned x64 PE fixture as the first Proton operation...\n'
-printf 'This first launch must create the private prefix and execute the Windows fixture.\n'
+printf 'Fixture: x64 Windows GUI subsystem; completion marker uses Win32 file I/O.\n'
+printf 'Launching the fixed NexaOS-owned PE fixture as the first Proton operation...\n'
+printf 'This first launch must create the private prefix, write its marker, and exit.\n'
 
 # UMU defaults to waitforexitandrun, which runs wineserver -w before starting
 # the executable. That is intended for handoffs with an existing prefix
@@ -114,6 +118,8 @@ DIAGNOSTIC_LOG="$TEMP_DIR/umu-process-diagnostics.log"
         find "$WINEPREFIX" -maxdepth 3 -printf '%y %p\n' 2>/dev/null | head -n 160
         printf '%s\n' '--- Proton default prefix files ---'
         find "$PROTONPATH/files/share/default_pfx" -maxdepth 2 -printf '%y %p\n' 2>/dev/null | head -n 100
+        printf '%s\n' '--- Fixture result marker ---'
+        if [[ -e "$RESULT_FILE" ]]; then ls -l -- "$RESULT_FILE"; cat -- "$RESULT_FILE"; else printf '%s\n' 'Result marker has not been created.'; fi
     } >"$DIAGNOSTIC_LOG" 2>&1
 ) &
 MONITOR_PID=$!
@@ -165,9 +171,8 @@ if [[ ! -d "$WINEPREFIX/pfx/drive_c/windows" ]]; then
 fi
 printf 'PASS: private Proton prefix created at WINEPREFIX/pfx and Steam Runtime integrity verified.\n'
 
-if ! grep -Fq -- "$EXPECTED_MARKER" "$LAUNCH_LOG" &&
-   ! grep -R -Fq -- "$EXPECTED_MARKER" "$PROTON_LOG_DIR"; then
-    printf 'FAIL: the Windows process did not emit its expected success marker.\n' >&2
+if [[ ! -s "$RESULT_FILE" ]] || ! grep -Fq -- "$EXPECTED_MARKER" "$RESULT_FILE"; then
+    printf 'FAIL: the Windows process did not create its expected Win32 file-I/O success marker.\n' >&2
     tail -n 240 "$LAUNCH_LOG" >&2 || true
     if [[ -d "$PROTON_LOG_DIR" ]]; then
         find "$PROTON_LOG_DIR" -maxdepth 1 -type f -name 'steam-*.log' -print -exec tail -n 200 {} \; >&2
@@ -175,5 +180,5 @@ if ! grep -Fq -- "$EXPECTED_MARKER" "$LAUNCH_LOG" &&
     exit 1
 fi
 
-printf 'PASS: pinned UMU-managed Proton executed the x64 Windows process and returned its success marker.\n'
+printf 'PASS: pinned UMU-managed Proton executed the x64 Windows GUI process and returned its success marker.\n'
 printf 'RESULT: UMU-managed prefix creation and x64 PE execution passed.\n'
