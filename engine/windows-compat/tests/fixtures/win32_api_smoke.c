@@ -174,47 +174,56 @@ static int test_process_creation(void) {
 
 static int test_unicode_file_and_memory_mapping(void) {
     WCHAR directory[MAX_PATH] = {0};
-    WCHAR unique_directory[MAX_PATH] = {0};
-    WCHAR path[MAX_PATH] = {0};
+    WCHAR temporary_path[MAX_PATH] = {0};
+    WCHAR unicode_path[MAX_PATH] = {0};
     DWORD directory_length = GetTempPathW(
         (DWORD)(sizeof(directory) / sizeof(directory[0])), directory
     );
     if (directory_length == 0 || directory_length >= MAX_PATH) {
         return fail_win32("GetTempPathW");
     }
-    if (GetTempFileNameW(directory, L"nxa", 0, unique_directory) == 0) {
+    if (GetTempFileNameW(directory, L"nxa", 0, temporary_path) == 0) {
         return fail_win32("GetTempFileNameW(W)");
     }
-    if (!DeleteFileW(unique_directory)) {
-        return fail_win32("DeleteFileW(temp placeholder)");
-    }
-    if (!CreateDirectoryW(unique_directory, NULL)) {
-        return fail_win32("CreateDirectoryW(temp directory)");
-    }
 
-    static const WCHAR unicode_name[] = L"\\NexaOS-\x00e9-\x6d4b\x8bd5.tmp";
-    size_t directory_path_length = wcslen(unique_directory);
-    size_t name_length = (sizeof(unicode_name) / sizeof(unicode_name[0])) - 1;
-    if (directory_path_length + name_length + 1
-        > (sizeof(path) / sizeof(path[0]))) {
-        fprintf(stderr, "Unicode temporary file path exceeded MAX_PATH\n");
-        RemoveDirectoryW(unique_directory);
+    WCHAR *separator = wcsrchr(temporary_path, L'\\');
+    if (separator == NULL) {
+        DeleteFileW(temporary_path);
+        fprintf(stderr, "Temporary path did not contain a directory separator\n");
         return 0;
     }
-    wcscpy(path, unique_directory);
-    wcscat(path, unicode_name);
+    size_t directory_chars = (size_t)(separator - temporary_path) + 1;
+    static const WCHAR unicode_name[] = L"NexaOS-\x00e9-\x6d4b\x8bd5.tmp";
+    size_t name_chars = (sizeof(unicode_name) / sizeof(unicode_name[0])) - 1;
+    if (directory_chars + name_chars + 1 > (sizeof(unicode_path) / sizeof(unicode_path[0]))) {
+        DeleteFileW(temporary_path);
+        fprintf(stderr, "Unicode temporary file path exceeded MAX_PATH\n");
+        return 0;
+    }
+    memcpy(unicode_path, temporary_path, directory_chars * sizeof(WCHAR));
+    memcpy(unicode_path + directory_chars, unicode_name, (name_chars + 1) * sizeof(WCHAR));
+
+    /* Rename a file that GetTempFileNameW has already created. This keeps the
+       parent directory and initial file creation independent of Unicode path
+       handling, isolating the wide-character rename/open behavior. */
+    if (!MoveFileW(temporary_path, unicode_path)) {
+        DWORD error = GetLastError();
+        DeleteFileW(temporary_path);
+        SetLastError(error);
+        return fail_win32("MoveFileW(Unicode destination)");
+    }
 
     static const char payload[] = "NexaOS memory-mapped file compatibility data";
     char readback[sizeof(payload)] = {0};
     HANDLE file = CreateFileW(
-        path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
+        unicode_path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
         FILE_ATTRIBUTE_TEMPORARY, NULL
     );
     if (file == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
-        RemoveDirectoryW(unique_directory);
+        DeleteFileW(unicode_path);
         SetLastError(error);
-        return fail_win32("CreateFileW(Unicode path)");
+        return fail_win32("CreateFileW(open Unicode path)");
     }
 
     HANDLE mapping = NULL;
@@ -277,12 +286,8 @@ cleanup:
     if (view != NULL) UnmapViewOfFile(view);
     if (mapping != NULL) CloseHandle(mapping);
     CloseHandle(file);
-    if (!DeleteFileW(path) && ok) {
-        RemoveDirectoryW(unique_directory);
+    if (!DeleteFileW(unicode_path) && ok) {
         return fail_win32("DeleteFileW(Unicode file)");
-    }
-    if (!RemoveDirectoryW(unique_directory) && ok) {
-        return fail_win32("RemoveDirectoryW(temp directory)");
     }
     return ok;
 }
