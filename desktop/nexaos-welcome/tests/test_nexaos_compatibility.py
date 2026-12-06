@@ -61,10 +61,11 @@ class CompatibilityStatusTests(unittest.TestCase):
         self.assertEqual(manager.component_calls, 1)
 
     def test_missing_core_packages_and_unstaged_optional_components_are_reported(self) -> None:
-        installed = tuple(package for package in REQUIRED_PACKAGES if package != "wine32:i386")
+        missing = ("wine32:i386", "dxvk-wine32:i386")
+        installed = tuple(package for package in REQUIRED_PACKAGES if package not in missing)
         manager = FakeRuntimeManager(
             installed=installed,
-            missing=("wine32:i386",),
+            missing=missing,
             components=UpstreamRuntimeComponents(None, None, None),
         )
         snapshot = detect_compatibility(manager)
@@ -72,7 +73,7 @@ class CompatibilityStatusTests(unittest.TestCase):
         self.assertFalse(snapshot.core_ready)
         self.assertFalse(snapshot.wine_available)
         self.assertFalse(snapshot.dxvk_available)
-        self.assertEqual(snapshot.missing_packages, ("wine32:i386",))
+        self.assertEqual(snapshot.missing_packages, missing)
         self.assertIsNone(snapshot.wine_mono_version)
         self.assertIsNone(snapshot.vkd3d_proton_version)
         self.assertIsNone(snapshot.umu_version)
