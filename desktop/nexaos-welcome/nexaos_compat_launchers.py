@@ -185,3 +185,61 @@ class UmuProtonAdapter:
             )
         except OSError as error:
             raise NexaCompatError("The UMU game process could not be started.") from error
+
+
+@dataclass(frozen=True)
+class SteamGameProfile:
+    """Steam App ID captured from the user's Steam library or a trusted profile."""
+
+    profile_id: str
+    app_id: int
+
+
+class SteamProtonAdapter:
+    """Ask the Steam client to launch its own installed Proton-managed title."""
+
+    def __init__(
+        self,
+        *,
+        xdg_open_executable: Path | str | None = None,
+        process_runner: Callable = subprocess.Popen,
+    ) -> None:
+        discovered = xdg_open_executable or shutil.which("xdg-open", path=SYSTEM_PATH)
+        if discovered is None:
+            raise NexaCompatError("The desktop URL handler is unavailable; repair the NexaOS desktop integration.")
+        self.xdg_open_executable = UmuProtonAdapter._resolve_executable(Path(discovered))
+        self._process_runner = process_runner
+
+    @staticmethod
+    def _validate_profile(profile: SteamGameProfile) -> None:
+        if not isinstance(profile.profile_id, str) or not _PROFILE_ID.fullmatch(profile.profile_id):
+            raise NexaCompatError("The Steam game profile identifier is invalid.")
+        # bool is an int subclass in Python; explicitly reject it.
+        if type(profile.app_id) is not int or not 1 <= profile.app_id <= 0xFFFFFFFF:
+            raise NexaCompatError("The Steam App ID must be a valid nonzero 32-bit unsigned integer.")
+
+    def launch(self, profile: SteamGameProfile, plan: CompatibilityPlan):
+        """Open the canonical Steam run URI only after NexaCompat approves Proton."""
+        self._validate_profile(profile)
+        if (
+            plan.status != "ready"
+            or plan.launch_permitted is not True
+            or plan.backend != "steam_proton"
+        ):
+            raise NexaCompatError("NexaCompat did not approve this title for Steam Proton.")
+
+        steam_uri = f"steam://run/{profile.app_id}"
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if key in _SESSION_ENV_KEYS or key.startswith("LC_")
+        }
+        environment["PATH"] = SYSTEM_PATH
+        try:
+            return self._process_runner(
+                [str(self.xdg_open_executable), steam_uri],
+                env=environment,
+                close_fds=True,
+            )
+        except OSError as error:
+            raise NexaCompatError("The Steam game request could not be handed to the desktop URL handler.") from error

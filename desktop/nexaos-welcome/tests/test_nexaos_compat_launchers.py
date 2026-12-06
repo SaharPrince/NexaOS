@@ -7,7 +7,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nexaos_compat_runtime import CompatibilityPlan, NexaCompatError
-from nexaos_compat_launchers import NonSteamGameProfile, UmuProtonAdapter
+from nexaos_compat_launchers import (
+    NonSteamGameProfile,
+    SteamGameProfile,
+    SteamProtonAdapter,
+    UmuProtonAdapter,
+)
 
 
 class UmuProtonAdapterTests(unittest.TestCase):
@@ -147,6 +152,83 @@ class UmuProtonAdapterTests(unittest.TestCase):
                 with self.assertRaises(NexaCompatError):
                     self.adapter.launch(profile, self.ready_plan)
         self.assertEqual(self.calls, [])
+
+
+
+
+class SteamProtonAdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="nexa-steam-adapter-")
+        self.xdg_open = Path(self.temporary.name) / "xdg-open"
+        self.xdg_open.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.xdg_open.chmod(0o700)
+        self.calls: list[tuple[list[str], dict]] = []
+
+        def runner(command, **kwargs):
+            self.calls.append((list(command), kwargs))
+            return object()
+
+        self.adapter = SteamProtonAdapter(
+            xdg_open_executable=self.xdg_open,
+            process_runner=runner,
+        )
+        self.profile = SteamGameProfile(profile_id="sample-steam-game", app_id=570)
+        self.ready_plan = CompatibilityPlan(
+            status="ready",
+            backend="steam_proton",
+            graphics="vkd3d_proton",
+            launch_permitted=True,
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_uses_steam_run_uri_for_the_profile_app_id(self) -> None:
+        self.adapter.launch(self.profile, self.ready_plan)
+        command, options = self.calls[0]
+        self.assertEqual(
+            command,
+            [str(self.xdg_open.resolve()), "steam://run/570"],
+        )
+        self.assertTrue(options["close_fds"])
+        self.assertEqual(options["env"]["PATH"], "/usr/bin:/usr/games:/bin")
+
+    def test_blocked_or_wrong_backend_plan_never_opens_steam_uri(self) -> None:
+        blocked = CompatibilityPlan(
+            "needs_anti_cheat_verification", "steam_proton", "none", False
+        )
+        wrong_backend = CompatibilityPlan("ready", "umu_proton", "none", True)
+        for plan in (blocked, wrong_backend):
+            with self.subTest(plan=plan):
+                with self.assertRaises(NexaCompatError):
+                    self.adapter.launch(self.profile, plan)
+        self.assertEqual(self.calls, [])
+
+    def test_rejects_invalid_profile_ids_and_app_ids(self) -> None:
+        invalid_profiles = (
+            SteamGameProfile("../escape", 570),
+            SteamGameProfile("sample-game", 0),
+            SteamGameProfile("sample-game", -1),
+            SteamGameProfile("sample-game", 0x1_0000_0000),
+            SteamGameProfile("sample-game", True),
+            SteamGameProfile("sample-game", "570"),
+        )
+        for profile in invalid_profiles:
+            with self.subTest(profile=profile):
+                with self.assertRaises(NexaCompatError):
+                    self.adapter.launch(profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
+
+    def test_drops_loader_and_python_environment_overrides(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"LD_PRELOAD": "/tmp/untrusted.so", "PYTHONPATH": "/tmp/untrusted"},
+            clear=False,
+        ):
+            self.adapter.launch(self.profile, self.ready_plan)
+        environment = self.calls[0][1]["env"]
+        self.assertNotIn("LD_PRELOAD", environment)
+        self.assertNotIn("PYTHONPATH", environment)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,12 @@ The Python module \`desktop/nexaos-welcome/nexaos_compat_launchers.py\` provides
 - Launch arguments are bounded and validated; executable and prefix paths are resolved; the adapter filters inherited environment variables to preserve common desktop-session needs without forwarding loader and Python injection variables.
 - The launcher is injectable for unit tests, so CI tests command construction and rejection paths without executing a game.
 
+## Steam-managed launch
+
+`SteamProtonAdapter` hands Steam the canonical `steam://run/<AppID>` URI through the desktop URL handler. The profile accepts only a numeric, nonzero 32-bit Steam App ID and a bounded NexaCompat profile identifier. It requires a ready plan whose backend is exactly `steam_proton`; the adapter does not construct a custom Wine prefix or start Steam Proton directly. Steam remains responsible for login, entitlement checks, downloads, updates, installed Proton selection, and game lifecycle. CI verifies URI construction and all refusal paths without opening the Steam client.
+
+Steam's Steamworks documentation describes `steam://run/<AppID>` as the Steam relaunch route used by `SteamAPI_RestartAppIfNecessary`: https://partner.steamgames.com/doc/api/steam_api
+
 ## Deliberate limits
 
 This is an adapter primitive, not yet the complete game-library integration. The Welcome UI does not yet register and launch game profiles through this adapter. Profiles still need a trusted, versioned catalog and evidence-validation flow; a manually constructed \`CompatibilityPlan\` is not a substitute for that profile trust layer. Steam-managed launch, Lutris install/launch delegation, dependency provisioning, process supervision, and game lifecycle management remain follow-on work. CI tests here do not certify any commercial game or anti-cheat service.
