@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from nexaos_runtime_manager import NexaRuntimeManager, UpstreamRuntimeComponents
+
 SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 DEFAULT_HELPER = Path("/usr/lib/nexaos/nexa-compat")
 MAX_RESPONSE_BYTES = 32 * 1024
@@ -135,9 +137,11 @@ class NexaCompatClient:
         cls,
         home: Path | None = None,
         system_path: str = SYSTEM_PATH,
+        runtime_components: UpstreamRuntimeComponents | None = None,
     ) -> list[dict[str, object]]:
         """Return only internal adapters whose host components are detected."""
         user_home = Path(home) if home is not None else Path.home()
+        components = runtime_components or NexaRuntimeManager().inspect_upstream_components()
         wine = cls._find_system_executable(("wine", "wine64"), system_path)
         steam = cls._find_system_executable(("steam",), system_path)
         umu = cls._find_system_executable(("umu-run",), system_path)
@@ -150,7 +154,7 @@ class NexaCompatClient:
                 "kind": "wine",
                 "wine_d3d_available": True,
                 "dxvk_available": cls._is_executable(Path("/usr/bin/dxvk-setup")),
-                "vkd3d_proton_available": Path("/usr/share/wine/vkd3d-proton").is_dir(),
+                "vkd3d_proton_available": components.vkd3d_proton_available,
             })
         if steam is not None and proton_tools:
             backends.append({
@@ -159,7 +163,7 @@ class NexaCompatClient:
                 "dxvk_available": False,
                 "vkd3d_proton_available": False,
             })
-        if umu is not None:
+        if umu is not None and components.umu_available:
             backends.append({
                 "kind": "umu_proton",
                 "wine_d3d_available": False,
@@ -171,7 +175,7 @@ class NexaCompatClient:
                 "kind": "lutris",
                 "wine_d3d_available": True,
                 "dxvk_available": cls._is_executable(Path("/usr/bin/dxvk-setup")),
-                "vkd3d_proton_available": Path("/usr/share/wine/vkd3d-proton").is_dir(),
+                "vkd3d_proton_available": components.vkd3d_proton_available,
             })
         return backends
 
@@ -264,6 +268,7 @@ class NexaCompatClient:
         anti_cheat: str = "unknown",
         graphics: str = "none",
         system_path: str = SYSTEM_PATH,
+        runtime_components: UpstreamRuntimeComponents | None = None,
     ) -> CompatibilityPlan:
         """Plan any Windows executable through the common direct-execution policy.
 
@@ -271,7 +276,7 @@ class NexaCompatClient:
         because neither can directly execute an arbitrary selected EXE/MSI.
         Backend choice is automatic: Wine first, then UMU/Proton.
         """
-        inventory = self.detect_runtime_inventory(home, system_path)
+        inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
         direct_backends = [
             backend for backend in inventory
             if backend["kind"] in {"wine", "umu_proton"}
@@ -302,9 +307,10 @@ class NexaCompatClient:
         anti_cheat: str = "unknown",
         graphics: str = "none",
         system_path: str = SYSTEM_PATH,
+        runtime_components: UpstreamRuntimeComponents | None = None,
     ) -> CompatibilityPlan:
         """Plan a Steam title only when Steam and a complete Proton tool are detected."""
-        inventory = self.detect_runtime_inventory(home, system_path)
+        inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
         backends = [item for item in inventory if item["kind"] == "steam_proton"]
         return self._run_plan("windows_application", graphics, anti_cheat, backends)
 
@@ -315,9 +321,10 @@ class NexaCompatClient:
         anti_cheat: str = "unknown",
         graphics: str = "none",
         system_path: str = SYSTEM_PATH,
+        runtime_components: UpstreamRuntimeComponents | None = None,
     ) -> CompatibilityPlan:
-        """Plan a non-Steam title through UMU first, then the Lutris adapter."""
-        inventory = self.detect_runtime_inventory(home, system_path)
+        """Plan a Windows workload through verified internal Proton/Lutris adapters."""
+        inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
         backends = [
             item for item in inventory
             if item["kind"] in {"umu_proton", "lutris"}
