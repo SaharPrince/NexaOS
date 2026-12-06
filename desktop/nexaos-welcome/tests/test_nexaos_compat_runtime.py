@@ -139,10 +139,10 @@ class NexaCompatClientTests(unittest.TestCase):
         )
         self.assertNotIn("steam_proton", [backend["kind"] for backend in inventory])
 
-    def test_detects_umu_and_lutris_as_internal_non_steam_adapters(self) -> None:
+    def test_detects_only_the_integrated_umu_execution_adapter(self) -> None:
         system = self.root / "system"
         system.mkdir()
-        for name in ("umu-run", "lutris", "wine"):
+        for name in ("umu-run", "wine"):
             executable = system / name
             executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
             executable.chmod(0o700)
@@ -153,7 +153,7 @@ class NexaCompatClientTests(unittest.TestCase):
         )
         self.assertEqual(
             [backend["kind"] for backend in inventory],
-            ["wine", "umu_proton", "lutris"],
+            ["wine", "umu_proton"],
         )
 
     def test_steam_game_defaults_to_anti_cheat_verification_required(self) -> None:
@@ -199,10 +199,10 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(plan.status, "needs_anti_cheat_verification")
         self.assertFalse(plan.launch_permitted)
 
-    def test_non_steam_planning_prefers_umu_over_lutris(self) -> None:
+    def test_non_steam_planning_uses_the_umu_adapter(self) -> None:
         system = self.root / "system"
         system.mkdir()
-        for name in ("umu-run", "lutris", "wine"):
+        for name in ("umu-run", "wine"):
             executable = system / name
             executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
             executable.chmod(0o700)
@@ -212,7 +212,7 @@ class NexaCompatClientTests(unittest.TestCase):
             self.assertEqual(payload["request"]["workload"], "windows_application")
             self.assertEqual(
                 [b["kind"] for b in payload["inventory"]["backends"]],
-                ["umu_proton", "lutris"],
+                ["umu_proton"],
             )
             return SimpleNamespace(
                 returncode=0,
@@ -237,10 +237,10 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(plan.backend, "umu_proton")
         self.assertTrue(plan.launch_permitted)
 
-    def test_generic_windows_workload_uses_one_policy_type_and_direct_adapters(self) -> None:
+    def test_generic_windows_workload_uses_one_policy_type_and_ignores_other_launchers(self) -> None:
         system = self.root / "system"
         system.mkdir()
-        for name in ("wine", "umu-run", "steam", "lutris"):
+        for name in ("wine", "umu-run", "steam"):
             executable = system / name
             executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
             executable.chmod(0o700)
