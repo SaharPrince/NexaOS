@@ -184,11 +184,13 @@ run_program() {
 run_dynamic_module_load_trace() {
     local label="$1"
     local suffix="$2"
-    local prefix="$3"
-    local architecture="$4"
+    local architecture="$3"
     local app_directory="$TEMP_DIR/dynamic-load-$suffix"
+    local trace_prefix="$TEMP_DIR/dynamic-prefix-$suffix"
     local log_file="$TEMP_DIR/dynamic-load-$suffix.log"
     local run_status=0
+    local capture_status=0
+    local pipeline_status=()
     local log_size=0
 
     TOTAL=$((TOTAL + 1))
@@ -198,22 +200,67 @@ run_dynamic_module_load_trace() {
     install -m 0644 -- "$FIXTURE_DIR/nexaos-dynamic-probe-$suffix.dll" \
         "$app_directory/nexaos-dynamic-probe.dll"
 
-    # Only this owned probe enables +loaddll. RLIMIT_FSIZE caps its diagnostic
-    # output at 1 MiB; timeout caps its runtime at 45 seconds. Normal application
-    # launches continue to use WINEDEBUG=-all. The high-volume +relay channel is
-    # deliberately not enabled.
-    if (
-        ulimit -f 2048
-        cd "$app_directory"
-        WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+loaddll \
-            timeout 45s wine ./dynamic-load-smoke.exe
-    ) >"$log_file" 2>&1; then
-        run_status=0
-    else
-        run_status=$?
+    # Use a dedicated disposable prefix so this diagnostic cannot alter the
+    # application's normal test prefix. Do not apply RLIMIT_FSIZE to Wine:
+    # wineserver can outlive the probe and inherit that limit, contaminating
+    # subsequent graphics tests that share its prefix.
+    if ! WINEPREFIX="$trace_prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 60s wineboot --init >/dev/null 2>&1; then
+        WINEPREFIX="$trace_prefix" wineserver -k >/dev/null 2>&1 || true
+        printf 'FAIL: %s could not initialize its isolated trace prefix.\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
     fi
 
+    # Only this owned probe enables +loaddll. The collector stores at most 1 MiB
+    # but drains the full pipe, so Wine and wineserver inherit no file-size limit.
+    # timeout caps execution at 45 seconds; the high-volume +relay channel stays off.
+    set +e
+    (
+        cd "$app_directory"
+        WINEPREFIX="$trace_prefix" WINEARCH="$architecture" WINEDEBUG=+loaddll \
+            timeout 45s wine ./dynamic-load-smoke.exe
+    ) 2>&1 | LC_ALL=C awk -v limit=1048576 '
+        {
+            line = $0 "\n"
+            bytes = length(line)
+            if (written < limit) {
+                available = limit - written
+                if (bytes > available) {
+                    printf "%s", substr(line, 1, available)
+                    truncated = 1
+                } else {
+                    printf "%s", line
+                }
+                written += (bytes < available ? bytes : available)
+            } else {
+                truncated = 1
+            }
+        }
+        END {
+            if (truncated) exit 3
+        }
+    ' >"$log_file"
+    pipeline_status=("\${PIPESTATUS[@]}")
+    set -e
+    run_status="\${pipeline_status[0]:-1}"
+    capture_status="\${pipeline_status[1]:-1}"
+
+    # Stop this prefix's Wine server before subsequent tests begin.
+    WINEPREFIX="$trace_prefix" wineserver -k >/dev/null 2>&1 || true
+
     log_size="$(stat -c '%s' "$log_file" 2>/dev/null || printf '0')"
+    if [[ "$capture_status" -eq 3 ]]; then
+        printf 'FAIL: %s exceeded the 1 MiB diagnostic trace limit.\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if [[ "$capture_status" -ne 0 ]]; then
+        printf 'FAIL: %s could not capture its bounded diagnostic log (status %s).\n' \
+            "$label" "$capture_status" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
     if [[ "$run_status" -ne 0 ]]; then
         printf 'FAIL: %s (Wine trace process exit status %s)\n' "$label" "$run_status" >&2
         tail -n 100 "$log_file" >&2 || true
@@ -908,7 +955,7 @@ run_architecture() {
     run_program "$label basic process startup" "$FIXTURE_DIR/hello-$suffix.exe" \
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
     run_dynamic_module_load_trace "$label runtime LoadLibraryW/GetProcAddress trace" \
-        "$suffix" "$prefix" "$architecture" || true
+        "$suffix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
     run_program "$label Named Pipe duplex IPC round-trip" "$FIXTURE_DIR/named-pipe-ipc-$suffix.exe" \
