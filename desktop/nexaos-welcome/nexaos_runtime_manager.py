@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Provision the fixed NexaOS Windows runtime stack from signed Debian repositories.
+
+This module never accepts package names, URLs, shell fragments, or installer
+commands from a caller. Missing components are installed only from the
+administrator-configured APT repositories after a polkit authorization prompt.
+"""
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+APT_GET = Path("/usr/bin/apt-get")
+DPKG = Path("/usr/bin/dpkg")
+DPKG_QUERY = Path("/usr/bin/dpkg-query")
+ENV = Path("/usr/bin/env")
+PKEXEC = Path("/usr/bin/pkexec")
+SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+SUPPORTED_ARCHITECTURE = "amd64"
+
+# This allowlist is deliberately limited to the shared Windows execution stack.
+# Debian's signed repository metadata supplies package authenticity and hashes.
+REQUIRED_PACKAGES = (
+    "wine",
+    "wine32:i386",
+    "winetricks",
+    "cabextract",
+    "unzip",
+    "libgl1:i386",
+    "libglx-mesa0:i386",
+    "libgl1-mesa-dri:i386",
+    "dxvk",
+    "dxvk-wine32:i386",
+    "dxvk-wine64:amd64",
+    "mesa-vulkan-drivers",
+    "mesa-vulkan-drivers:i386",
+    "libvulkan1",
+    "libvulkan1:i386",
+)
+
+
+class RuntimeProvisionError(RuntimeError):
+    """The NexaOS Windows runtime could not be verified or provisioned."""
+
+
+@dataclass(frozen=True)
+class RuntimeProvisionReport:
+    installed: tuple[str, ...]
+    missing: tuple[str, ...]
+    changed_system: bool
+
+
+class NexaRuntimeManager:
+    """Inspect and repair the fixed amd64 Wine/DXVK runtime dependency set."""
+
+    def __init__(
+        self,
+        *,
+        process_runner: Callable = subprocess.run,
+        timeout_seconds: float = 1200.0,
+        effective_uid: Callable[[], int] = os.geteuid,
+        trusted_program: Callable[[Path], bool] | None = None,
+    ) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        self._process_runner = process_runner
+        self.timeout_seconds = timeout_seconds
+        self._effective_uid = effective_uid
+        self._trusted_program = trusted_program or self._is_trusted_system_program
+
+    @staticmethod
+    def _is_trusted_system_program(path: Path) -> bool:
+        """Accept only root-owned, non-writable system executables."""
+        try:
+            info = path.lstat()
+        except OSError:
+            return False
+        return (
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == 0
+            and not info.st_mode & 0o022
+            and os.access(path, os.X_OK)
+        )
+
+    def _require_program(self, path: Path) -> None:
+        if not self._trusted_program(path):
+            raise RuntimeProvisionError(
+                f"A required system package-management command is missing or unsafe: {path}"
+            )
+
+    def _run(self, command: list[str], *, timeout: float | None = None):
+        if not command or not Path(command[0]).is_absolute():
+            raise RuntimeProvisionError("A runtime-management command was not an absolute system path.")
+        self._require_program(Path(command[0]))
+        try:
+            return self._process_runner(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                close_fds=True,
+                env={
+                    "HOME": "/root" if self._effective_uid() == 0 else str(Path.home()),
+                    "PATH": SYSTEM_PATH,
+                    "LANG": "C.UTF-8",
+                },
+                timeout=timeout if timeout is not None else self.timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeProvisionError("The Windows runtime package operation timed out.") from error
+        except OSError as error:
+            raise RuntimeProvisionError(
+                f"Could not start the Windows runtime package operation: {error}"
+            ) from error
+
+    def _root_command(self, command: list[str], *, timeout: float | None = None):
+        if self._effective_uid() == 0:
+            return self._run(command, timeout=timeout)
+        self._require_program(PKEXEC)
+        # env sets a fixed noninteractive frontend; no caller-provided environment
+        # variables or command text are forwarded through the privilege boundary.
+        self._require_program(ENV)
+        return self._run(
+            [str(PKEXEC), str(ENV), "DEBIAN_FRONTEND=noninteractive", *command],
+            timeout=timeout,
+        )
+
+    def _architecture_state(self) -> bool:
+        self._require_program(DPKG)
+        architecture = self._run([str(DPKG), "--print-architecture"])
+        if architecture.returncode != 0:
+            raise RuntimeProvisionError("Could not identify the NexaOS system architecture.")
+        if architecture.stdout.strip() != SUPPORTED_ARCHITECTURE:
+            raise RuntimeProvisionError(
+                "The current automatic Windows runtime manifest supports Debian amd64 only."
+            )
+
+        foreign = self._run([str(DPKG), "--print-foreign-architectures"])
+        if foreign.returncode != 0:
+            raise RuntimeProvisionError("Could not inspect configured Debian foreign architectures.")
+        return "i386" in {line.strip() for line in foreign.stdout.splitlines()}
+
+    def _installed_packages(self) -> tuple[str, ...]:
+        self._require_program(DPKG_QUERY)
+        installed: list[str] = []
+        for package in REQUIRED_PACKAGES:
+            result = self._run(
+                [str(DPKG_QUERY), "-W", "-f=${Status}", package],
+                timeout=30.0,
+            )
+            if result.returncode == 0 and result.stdout.strip() == "install ok installed":
+                installed.append(package)
+        return tuple(installed)
+
+    def inspect(self) -> RuntimeProvisionReport:
+        """Return verified package state without changing the machine."""
+        self._architecture_state()
+        installed = self._installed_packages()
+        installed_set = set(installed)
+        missing = tuple(item for item in REQUIRED_PACKAGES if item not in installed_set)
+        return RuntimeProvisionReport(installed, missing, False)
+
+    def ensure_ready(self) -> RuntimeProvisionReport:
+        """Install only missing allowlisted packages, then verify every package."""
+        has_i386 = self._architecture_state()
+        changed = False
+        if not has_i386:
+            result = self._root_command([str(DPKG), "--add-architecture", "i386"])
+            if result.returncode != 0:
+                raise RuntimeProvisionError(
+                    "Could not enable Debian i386 package support. No Windows program was launched."
+                )
+            changed = True
+
+        installed = self._installed_packages()
+        installed_set = set(installed)
+        missing = tuple(item for item in REQUIRED_PACKAGES if item not in installed_set)
+        if not missing:
+            return RuntimeProvisionReport(installed, (), changed)
+
+        update = self._root_command(
+            [str(APT_GET), "update"],
+            timeout=self.timeout_seconds,
+        )
+        if update.returncode != 0:
+            raise RuntimeProvisionError(
+                "NexaOS could not refresh signed Debian package metadata. "
+                "Check the network and configured repositories, then retry."
+            )
+
+        install = self._root_command(
+            [
+                str(APT_GET),
+                "install",
+                "--yes",
+                "--no-install-recommends",
+                *missing,
+            ],
+            timeout=self.timeout_seconds,
+        )
+        if install.returncode != 0:
+            raise RuntimeProvisionError(
+                "The Windows runtime installation did not complete. "
+                "No Windows program was launched; retry runtime repair."
+            )
+
+        installed_after = self._installed_packages()
+        installed_after_set = set(installed_after)
+        still_missing = tuple(
+            item for item in REQUIRED_PACKAGES if item not in installed_after_set
+        )
+        if still_missing:
+            raise RuntimeProvisionError(
+                "Runtime repair finished without verifying every required package: "
+                + ", ".join(still_missing)
+            )
+        return RuntimeProvisionReport(installed_after, (), True)
