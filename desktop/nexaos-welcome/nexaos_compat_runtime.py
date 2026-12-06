@@ -146,7 +146,17 @@ class NexaCompatClient:
         components = runtime_components or manager.inspect_upstream_components()
         wine = cls._find_system_executable(("wine", "wine64"), system_path)
         steam = cls._find_system_executable(("steam",), system_path)
-        umu = cls._find_system_executable(("umu-run",), system_path)
+        umu_candidate = cls._find_system_executable(("umu-run",), system_path)
+        verified_umu = getattr(manager, "verified_umu_executable", None)
+        verified_umu_path = verified_umu() if callable(verified_umu) else None
+        umu = None
+        if umu_candidate is not None and verified_umu_path is not None:
+            try:
+                trusted_umu_path = Path(verified_umu_path).resolve(strict=True)
+            except OSError:
+                trusted_umu_path = None
+            if trusted_umu_path == umu_candidate:
+                umu = umu_candidate
         proton_tools = cls.discover_proton_tools(user_home)
 
         backends: list[dict[str, object]] = []
