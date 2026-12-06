@@ -61,6 +61,8 @@ jobs:
             libgl1-mesa-dri:i386 \
             mingw-w64 \
             mono-mcs \
+            libmono-system-drawing4.0-cil \
+            libmono-system-windows-forms4.0-cil \
             wixl \
             xvfb \
             xauth \
