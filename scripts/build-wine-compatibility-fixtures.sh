@@ -18,6 +18,8 @@ done
 
 HELLO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/hello.c"
 API_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_api_smoke.c"
+DPAPI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dpapi_smoke.c"
+WINHTTP_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winhttp_loopback_smoke.c"
 GUI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gui_smoke.c"
 GDI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gdi_smoke.c"
 SHELL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_shell_smoke.c"
@@ -34,7 +36,7 @@ PDF_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/compatibility-smoke.p
 MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
 MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
 
-for source in "$HELLO_SOURCE" "$API_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
+for source in "$HELLO_SOURCE" "$API_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -46,6 +48,10 @@ x86_64-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$OUTPUT_DIR/hello-x64.exe
 i686-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$OUTPUT_DIR/hello-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -lbcrypt -o "$OUTPUT_DIR/win32-api-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -lbcrypt -o "$OUTPUT_DIR/win32-api-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$DPAPI_SOURCE" -lcrypt32 -o "$OUTPUT_DIR/dpapi-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$DPAPI_SOURCE" -lcrypt32 -o "$OUTPUT_DIR/dpapi-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$WINHTTP_SOURCE" -lwinhttp -lws2_32 -o "$OUTPUT_DIR/winhttp-loopback-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$WINHTTP_SOURCE" -lwinhttp -lws2_32 -o "$OUTPUT_DIR/winhttp-loopback-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$OUTPUT_DIR/win32-gui-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$OUTPUT_DIR/win32-gui-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$GDI_SOURCE" -lgdi32 -luser32 -o "$OUTPUT_DIR/win32-gdi-x64.exe"
@@ -87,6 +93,8 @@ FIXTURE_COUNT=0
 for fixture in \
     hello-x64.exe hello-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
+    dpapi-x64.exe dpapi-x86.exe \
+    winhttp-loopback-x64.exe winhttp-loopback-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \

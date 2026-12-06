@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 export PATH="/usr/bin:/usr/sbin:/bin:/sbin"
+# Wine maps Windows Unicode paths through the process locale; keep tests deterministic.
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
 
 UNDER_XVFB=0
 if [[ "$#" -gt 0 && "$1" == "--xvfb-child" ]]; then
@@ -74,6 +77,8 @@ fi
 for fixture in \
     hello-x64.exe hello-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
+    dpapi-x64.exe dpapi-x86.exe \
+    winhttp-loopback-x64.exe winhttp-loopback-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
@@ -826,6 +831,10 @@ run_architecture() {
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
+    run_program "$label DPAPI protect/unprotect round-trip" "$FIXTURE_DIR/dpapi-$suffix.exe" \
+        "NEXAOS_DPAPI_ROUNDTRIP_OK" "$prefix" "$architecture" || true
+    run_program "$label WinHTTP local loopback request/response" "$FIXTURE_DIR/winhttp-loopback-$suffix.exe" \
+        "NEXAOS_WINHTTP_LOOPBACK_OK" "$prefix" "$architecture" || true
     run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
         "$FIXTURE_DIR/winsock-loopback-$suffix.exe" "NEXAOS_WINSOCK_LOOPBACK_OK" \
         "$prefix" "$architecture" || true
@@ -869,7 +878,7 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 26 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 30 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
