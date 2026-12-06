@@ -27,7 +27,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
 | GDI | Drawing, fonts, text and pixel readback |
 | Shell | Known-folder APIs and shell-link save/load round-trip |
-| COM/OLE | Automation variants, BSTR conversion, SAFEARRAY, IStream read/write/seek, shell COM objects |
+| COM/OLE | Automation variants, BSTR conversion, SAFEARRAY, IStream read/write/seek, shell COM objects; custom local class-object registration/activation, QueryInterface, method dispatch and revocation (new fixture pending CI) |
 | Networking | Winsock 2.2 local TCP client/server round-trip; named-pipe duplex byte-mode IPC, state discovery, bidirectional payload round-trip and disconnect (x86/x64 Wine CI passed) |
 | Multimedia | WinMM audio-device capability discovery and multimedia timer APIs |
 | Graphics | Direct3D 9/10/11/12 device/render/readback; DXVK and VKD3D-Proton paths where available |
@@ -80,8 +80,8 @@ tracked separately.
 
 After this batch is validated, expand the shared compatibility matrix around
 full Schannel TLS handshakes and system trust-store/revocation behavior,
-additional CNG primitives, process/job semantics, COM registration and
-activation, service-control behavior where supported, display/input/audio
+additional CNG primitives, process/job semantics, persistent COM registry/DLL activation, service-control
+behavior where supported, display/input/audio
 devices, and suspend/resume.
 Prioritize APIs used by many applications rather than implementing features
 for individual titles.

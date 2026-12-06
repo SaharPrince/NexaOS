@@ -78,6 +78,7 @@ for fixture in \
     hello-x64.exe hello-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
     named-pipe-ipc-x64.exe named-pipe-ipc-x86.exe \
+    com-class-activation-x64.exe com-class-activation-x86.exe \
     dpapi-x64.exe dpapi-x86.exe \
     winhttp-loopback-x64.exe winhttp-loopback-x86.exe \
     wininet-loopback-x64.exe wininet-loopback-x86.exe \
@@ -837,6 +838,8 @@ run_architecture() {
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
     run_program "$label Named Pipe duplex IPC round-trip" "$FIXTURE_DIR/named-pipe-ipc-$suffix.exe" \
         "NEXAOS_NAMED_PIPE_IPC_OK" "$prefix" "$architecture" || true
+    run_program "$label COM class-object registration and activation" "$FIXTURE_DIR/com-class-activation-$suffix.exe" \
+        "NEXAOS_COM_CLASS_ACTIVATION_OK" "$prefix" "$architecture" || true
     run_program "$label DPAPI protect/unprotect round-trip" "$FIXTURE_DIR/dpapi-$suffix.exe" \
         "NEXAOS_DPAPI_ROUNDTRIP_OK" "$prefix" "$architecture" || true
     run_program "$label WinHTTP local loopback request/response" "$FIXTURE_DIR/winhttp-loopback-$suffix.exe" \
