@@ -175,7 +175,7 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.prefix_root = self.root / "prefixes"
         self.prefix_root.mkdir(mode=0o700)
-        self.prefix_path = self.prefix_root / "prefix"
+        self.prefix_path = self.prefix_root / "desktop-apps"
         self.prefix_path.mkdir(mode=0o700)
         self.app_path = self.root / "sample-app.exe"
         self.app_path.write_bytes(b"fixture PE payload")
