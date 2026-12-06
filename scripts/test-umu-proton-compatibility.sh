@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+export PATH="/usr/bin:/usr/sbin:/bin:/sbin"
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+
+ROOT_DIR="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd)"
+SOURCE_FILE="$ROOT_DIR/engine/windows-compat/tests/fixtures/hello.c"
+EXPECTED_MARKER="NEXAOS_WINE_COMPAT_OK"
+UMU_VERSION="1.4.4-1"
+UMU_EXECUTABLE="/usr/bin/umu-run"
+
+for command in dpkg-query timeout mktemp rm x86_64-w64-mingw32-gcc grep; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        printf 'Missing UMU smoke-test dependency: %s\n' "$command" >&2
+        exit 2
+    fi
+done
+
+if [[ ! -x "$UMU_EXECUTABLE" || "$(readlink -f -- "$UMU_EXECUTABLE")" != "$UMU_EXECUTABLE" ]]; then
+    printf 'UMU executable is missing, non-executable, or not the expected fixed path.\n' >&2
+    exit 2
+fi
+
+INSTALLED_VERSION="$(dpkg-query -W -f='${Version}' python3-umu-launcher 2>/dev/null || true)"
+if [[ "$INSTALLED_VERSION" != "$UMU_VERSION" ]]; then
+    printf 'Unexpected UMU launcher version: expected %s, found %s.\n' "$UMU_VERSION" "$INSTALLED_VERSION" >&2
+    exit 2
+fi
+
+if [[ ! -s "$SOURCE_FILE" || -L "$SOURCE_FILE" ]]; then
+    printf 'The fixed NexaOS-owned PE fixture source is missing or invalid.\n' >&2
+    exit 2
+fi
+
+TEMP_DIR="$(mktemp -d /tmp/nexaos-umu-proton-smoke.XXXXXX)"
+chmod 0700 "$TEMP_DIR"
+cleanup() {
+    rm -rf -- "$TEMP_DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+FIXTURE_EXE="$TEMP_DIR/nexaos-umu-smoke-x64.exe"
+INIT_LOG="$TEMP_DIR/umu-prefix-init.log"
+LAUNCH_LOG="$TEMP_DIR/umu-proton-launch.log"
+WINEPREFIX="$TEMP_DIR/prefix"
+
+x86_64-w64-mingw32-gcc -static -O2 "$SOURCE_FILE" -o "$FIXTURE_EXE"
+[[ -s "$FIXTURE_EXE" ]] || {
+    printf 'The x64 Windows smoke fixture was not built.\n' >&2
+    exit 1
+}
+
+# Keep the test isolated from the runner's profile and any preselected Proton.
+export WINEPREFIX
+export GAMEID=0
+export PROTON_VERB=waitforexitandrun
+export UMU_LOG=1
+unset PROTONPATH || true
+unset UMU_NO_PROTON || true
+mkdir -p -- "$HOME/.cache"
+
+printf 'UMU launcher version: %s\n' "$INSTALLED_VERSION"
+printf 'Initializing a private prefix with the UMU-managed Proton default...\n'
+if timeout --foreground --signal=TERM --kill-after=30s 1200s \
+    "$UMU_EXECUTABLE" "" >"$INIT_LOG" 2>&1; then
+    printf 'PASS: UMU managed-Proton prefix initialization completed.\n'
+else
+    status=$?
+    printf 'FAIL: UMU prefix initialization exited with status %s.\n' "$status" >&2
+    tail -n 160 "$INIT_LOG" >&2 || true
+    exit 1
+fi
+
+if [[ ! -d "$WINEPREFIX/drive_c/windows" ]]; then
+    printf 'FAIL: UMU completed without creating the expected Windows prefix layout.\n' >&2
+    tail -n 120 "$INIT_LOG" >&2 || true
+    exit 1
+fi
+printf 'PASS: private UMU prefix contains the Windows system directory.\n'
+
+printf 'Launching the fixed NexaOS-owned x64 PE fixture through UMU/Proton...\n'
+if timeout --foreground --signal=TERM --kill-after=30s 180s \
+    "$UMU_EXECUTABLE" "$FIXTURE_EXE" >"$LAUNCH_LOG" 2>&1; then
+    :
+else
+    status=$?
+    printf 'FAIL: UMU/Proton PE launch exited with status %s.\n' "$status" >&2
+    tail -n 160 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+
+if ! grep -Fq -- "$EXPECTED_MARKER" "$LAUNCH_LOG"; then
+    printf 'FAIL: the Windows process did not emit its expected success marker.\n' >&2
+    tail -n 160 "$LAUNCH_LOG" >&2 || true
+    exit 1
+fi
+
+printf 'PASS: UMU-managed Proton executed the x64 Windows process and returned its success marker.\n'
+printf 'Runtime selection evidence from UMU logs (when emitted):\n'
+grep -Eai 'PROTONPATH|UMU-Proton|umu-proton|SteamLinuxRuntime|steamrt' "$INIT_LOG" "$LAUNCH_LOG" | tail -n 30 || true
+printf 'RESULT: UMU prefix initialization and x64 PE execution passed.\n'
