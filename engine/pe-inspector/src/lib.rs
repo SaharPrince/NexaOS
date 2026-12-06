@@ -1719,6 +1719,7 @@ mod tests {
         ));
     }
 
+    #[test]
     fn counts_valid_base_relocation_block() {
         let report = inspect(&pe64_with_one_relocation_block(12)).unwrap();
         assert_eq!(report.relocation_blocks, 1);
