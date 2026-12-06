@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NexaCompat JSON bridge used by NexaOS's application and game managers.
+"""NexaCompat JSON bridge for all Windows workloads.
 
 This module only asks the fixed system policy helper for a plan. Actual
 execution remains in reviewed runtime adapters; a missing or invalid planner
@@ -182,7 +182,9 @@ class NexaCompatClient:
         anti_cheat: str,
         backends: list[dict[str, object]],
     ) -> CompatibilityPlan:
-        allowed_workloads = {"desktop_application", "steam_game", "non_steam_game"}
+        legacy_workloads = {"desktop_application", "steam_game", "non_steam_game"}
+        if workload in legacy_workloads:
+            workload = "windows_application"
         allowed_graphics = {"none", "direct3d9_to11", "direct3d12"}
         allowed_anti_cheat = {
             "not_required",
@@ -191,7 +193,7 @@ class NexaCompatClient:
             "kernel_mode_driver_required",
             "unknown",
         }
-        if workload not in allowed_workloads or graphics not in allowed_graphics:
+        if workload != "windows_application" or graphics not in allowed_graphics:
             raise NexaCompatError("The requested NexaCompat workload or graphics requirement is invalid.")
         if anti_cheat not in allowed_anti_cheat:
             raise NexaCompatError("The requested anti-cheat requirement is invalid.")
@@ -255,8 +257,31 @@ class NexaCompatClient:
             raise NexaCompatError("The NexaCompat policy response contains invalid plan fields.")
         return CompatibilityPlan(status, backend, graphics, launch_permitted)
 
+    def plan_windows_workload(
+        self,
+        *,
+        home: Path | None = None,
+        anti_cheat: str = "unknown",
+        graphics: str = "none",
+        system_path: str = SYSTEM_PATH,
+    ) -> CompatibilityPlan:
+        """Plan any Windows executable through the common direct-execution policy.
+
+        Steam-managed URI launch and third-party library launchers are excluded
+        because neither can directly execute an arbitrary selected EXE/MSI.
+        Backend choice is automatic: Wine first, then UMU/Proton.
+        """
+        inventory = self.detect_runtime_inventory(home, system_path)
+        direct_backends = [
+            backend for backend in inventory
+            if backend["kind"] in {"wine", "umu_proton"}
+        ]
+        return self._run_plan(
+            "windows_application", graphics, anti_cheat, direct_backends
+        )
+
     def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:
-        """Plan a standard Windows desktop app using the installed Wine runtime."""
+        """Legacy alias for the unified Windows-workload planner using Wine."""
         wine_path = Path(wine_executable)
         backends = []
         if self._is_executable(wine_path):
@@ -267,7 +292,7 @@ class NexaCompatClient:
                 "vkd3d_proton_available": Path("/usr/share/wine/vkd3d-proton").is_dir(),
             })
         return self._run_plan(
-            "desktop_application", "none", "not_required", backends
+            "windows_application", "none", "not_required", backends
         )
 
     def plan_steam_game(
@@ -279,8 +304,9 @@ class NexaCompatClient:
         system_path: str = SYSTEM_PATH,
     ) -> CompatibilityPlan:
         """Plan a Steam title only when Steam and a complete Proton tool are detected."""
-        backends = self.detect_runtime_inventory(home, system_path)
-        return self._run_plan("steam_game", graphics, anti_cheat, backends)
+        inventory = self.detect_runtime_inventory(home, system_path)
+        backends = [item for item in inventory if item["kind"] == "steam_proton"]
+        return self._run_plan("windows_application", graphics, anti_cheat, backends)
 
     def plan_non_steam_game(
         self,
@@ -291,5 +317,9 @@ class NexaCompatClient:
         system_path: str = SYSTEM_PATH,
     ) -> CompatibilityPlan:
         """Plan a non-Steam title through UMU first, then the Lutris adapter."""
-        backends = self.detect_runtime_inventory(home, system_path)
-        return self._run_plan("non_steam_game", graphics, anti_cheat, backends)
+        inventory = self.detect_runtime_inventory(home, system_path)
+        backends = [
+            item for item in inventory
+            if item["kind"] in {"umu_proton", "lutris"}
+        ]
+        return self._run_plan("windows_application", graphics, anti_cheat, backends)
