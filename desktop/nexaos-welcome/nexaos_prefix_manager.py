@@ -482,7 +482,6 @@ class WinePrefixManager:
                 if (
                     stat.S_ISLNK(source_info.st_mode)
                     or not stat.S_ISREG(source_info.st_mode)
-                    or source_info.st_uid != 0
                     or source_info.st_mode & 0o022
                     or source_info.st_size <= 0
                     or source_info.st_size > _MAX_VKD3D_DLL_BYTES
