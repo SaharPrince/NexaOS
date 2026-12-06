@@ -14,8 +14,10 @@ class CompatibilityDiscoveryTests(unittest.TestCase):
             wine, steam, lutris = root / "wine", root / "steam", root / "lutris"
             wine.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             steam.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            lutris.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             wine.chmod(0o755)
             steam.chmod(0o755)
+            lutris.chmod(0o755)
             lutris.chmod(0o755)
             snapshot = detect_compatibility(home=root, system_path=str(root))
             self.assertTrue(snapshot.wine.installed)
