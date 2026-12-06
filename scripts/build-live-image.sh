@@ -76,7 +76,9 @@ if [[ ! -f "$BUILD_DIR/config/package-lists/nexaos-desktop.list.chroot" ]]; then
     exit 1
 fi
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_prefix_manager.py; do
+python3 "$ROOT_DIR/scripts/update-anti-cheat-catalogue.py" --check
+
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_prefix_manager.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
@@ -99,6 +101,15 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compatibility_lab.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compatibility_lab.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_anticheat_catalog.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_anticheat_catalog.py"
+install -D -m 0644 \
+    "$ROOT_DIR/data/anti-cheat/are-we-anti-cheat-yet.json" \
+    "$BUILD_DIR/config/includes.chroot/usr/share/nexaos/anti-cheat-games.json"
+install -D -m 0644 \
+    "$ROOT_DIR/data/anti-cheat/ARE-WE-ANTI-CHEAT-YET-MIT-LICENSE.txt" \
+    "$BUILD_DIR/config/includes.chroot/usr/share/doc/nexaos/ARE-WE-ANTI-CHEAT-YET-MIT-LICENSE.txt"
 install -D -m 0755 \
     "$ROOT_DIR/scripts/run-wine-compatibility-fixtures.sh" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos-compatibility-test-runner"

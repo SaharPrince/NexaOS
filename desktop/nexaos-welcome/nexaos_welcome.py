@@ -18,6 +18,7 @@ from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
 from nexaos_compatibility import CompatibilityDialog
 from nexaos_compatibility_lab import CompatibilityTestLabDialog
+from nexaos_anticheat_catalog import AntiCheatCatalogueDialog, AntiCheatCatalogueError
 from nexaos_prefix_manager import WinePrefixDialog
 from nexaos_file_browser import (
     FileBrowserDialog,
@@ -122,11 +123,17 @@ class NexaWelcome(QMainWindow):
             "Task Manager", "View processes and system usage without changing processes.",
             self._open_task_manager,
         )
+        self.anti_cheat_catalogue_button = self._tile(
+            "Anti-Cheat Game Catalogue",
+            "Browse tracked games by anti-cheat system and Linux/Proton community status.",
+            self._open_anti_cheat_catalogue,
+        )
 
         for index, tile in enumerate((
             self.file_button, self.appearance_button, self.display_button,
             self.input_button, self.settings_button, self.compatibility_lab_button,
             self.task_manager_button, self.compatibility_button, self.prefix_button,
+            self.anti_cheat_catalogue_button,
         )):
             grid.addWidget(tile, index // 2, index % 2)
 
@@ -211,6 +218,14 @@ class NexaWelcome(QMainWindow):
         dialog = WinePrefixDialog(self)
         dialog.exec()
 
+    def _open_anti_cheat_catalogue(self) -> None:
+        try:
+            dialog = AntiCheatCatalogueDialog(self)
+        except AntiCheatCatalogueError as error:
+            QMessageBox.warning(self, "Anti-cheat catalogue unavailable", str(error))
+            return
+        dialog.exec()
+
     def _open_compatibility_lab(self) -> None:
         dialog = CompatibilityTestLabDialog(self)
         dialog.exec()
@@ -232,6 +247,7 @@ def main() -> int:
         assert window.task_manager_button is not None
         assert window.compatibility_button is not None
         assert window.prefix_button is not None
+        assert window.anti_cheat_catalogue_button is not None
         manager = NexaTaskManager()
         assert manager.timer.interval() == 1200
         assert not manager.timer.isActive()

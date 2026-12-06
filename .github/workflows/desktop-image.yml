@@ -52,16 +52,20 @@ jobs:
           bash -n scripts/smoke-boot-live-image.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
-          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/nexaos-welcome/nexaos_compatibility_lab.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
+          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/nexaos-welcome/nexaos_compatibility_lab.py desktop/nexaos-welcome/nexaos_anticheat_catalog.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
           bash -n scripts/build-wine-compatibility-fixtures.sh
           bash -n scripts/run-wine-compatibility-fixtures.sh
           bash -n scripts/test-wine-compatibility.sh
           bash -n scripts/fetch-wine-mono-runtime.sh
           python3 scripts/validate-desktop-config.py
+          python3 scripts/update-anti-cheat-catalogue.py --check
           test -s desktop/nexaos-welcome/nexaos_file_browser.py
           test -s desktop/nexaos-welcome/nexaos_task_manager.py
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
           test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
+          test -s desktop/nexaos-welcome/nexaos_anticheat_catalog.py
+          test -s data/anti-cheat/are-we-anti-cheat-yet.json
+          test -s data/anti-cheat/ARE-WE-ANTI-CHEAT-YET-MIT-LICENSE.txt
           test -s engine/windows-compat/tests/fixtures/d3d9_smoke.c
           test -s engine/windows-compat/tests/fixtures/d3d11_smoke.c
           test -s engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs

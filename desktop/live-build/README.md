@@ -14,8 +14,9 @@ preview image**, not an installer and not a release-ready operating system.
 - NetworkManager UI and a small initial set of common firmware packages.
 - Debian Live's standard live-user/session behavior.
 - The current preview has no publisher-approved anti-cheat integration yet.
-  The supported-game target and EAC Linux v2 requirements are documented in
-  [ANTI-CHEAT-COMPATIBILITY-ROADMAP.md](../../docs/compatibility/ANTI-CHEAT-COMPATIBILITY-ROADMAP.md).
+  It does include an offline catalogue snapshot of community-reported game
+  anti-cheat status; this is not proof of publisher approval or NexaOS testing.
+
 The desktop is intentionally built from maintained distribution packages.
 LXQt's existing panel, file manager, settings center, themes, and layout options
 are the initial customization surface. NexaOS-specific settings and safer

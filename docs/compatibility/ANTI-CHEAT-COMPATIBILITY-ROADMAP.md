@@ -71,9 +71,13 @@ The community-maintained
 [Are We Anti-Cheat Yet? project](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet)
 maintains its catalogue in
 [games.json](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet/blob/master/games.json).
-Its live index currently tracks 1,167 games: 196 Supported, 281 Running,
-636 Broken, 52 Denied, and 2 Planned. These counts change as publishers,
-vendors, games, and community reports change.
+NexaOS now includes an offline snapshot from upstream commit
+[`4e999a073a4da561b3aebfc68259fc08ed39ae08`](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet/commit/4e999a073a4da561b3aebfc68259fc08ed39ae08),
+retrieved December 6, 2026. That snapshot contains 1,167 games: 196 Supported,
+281 Running, 636 Broken, 52 Denied, and 2 Planned. The upstream dataset is MIT
+licensed; its original license is shipped with the snapshot. NexaOS's manual
+refresh tool is `scripts/update-anti-cheat-catalogue.py --refresh`. Snapshot
+counts and statuses change when the community updates its records.
 
 The tracker is a discovery and regression signal, not a publisher contract or
 a NexaOS test result. NexaOS must keep the source status separate from its own
