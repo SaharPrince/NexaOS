@@ -130,6 +130,9 @@ jobs:
             mesa-vulkan-drivers:i386 \
             passwd \
             util-linux \
+            xauth \
+            xfonts-base \
+            xvfb \
             xz-utils \
             zstd \
             gcc-mingw-w64-x86-64
@@ -203,4 +206,5 @@ jobs:
             XDG_CONFIG_HOME=/home/nexaos-umu/.config \
             XDG_CACHE_HOME=/home/nexaos-umu/.cache \
             XDG_DATA_HOME=/home/nexaos-umu/.local/share \
+            xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash -c 'cd "$HOME/nexaos-smoke" && exec bash "$HOME/nexaos-smoke/scripts/test-umu-proton-compatibility.sh"'
