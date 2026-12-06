@@ -130,9 +130,9 @@ impl RuntimeInventory {
             AntiCheatRequirement::Unknown => PlanStatus::NeedsAntiCheatVerification,
             AntiCheatRequirement::NotRequired
             | AntiCheatRequirement::UserModeLinuxModuleEnabled => {
-                if backend.is_none() {
+                if self.backends.is_empty() {
                     PlanStatus::BackendUnavailable
-                } else if graphics.is_none() {
+                } else if backend.is_none() || graphics.is_none() {
                     PlanStatus::GraphicsRuntimeUnavailable
                 } else {
                     PlanStatus::Ready
