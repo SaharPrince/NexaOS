@@ -114,9 +114,17 @@ class WindowsAppRegistryTests(unittest.TestCase):
 
 
 class FakeRuntimeManager:
-    def __init__(self, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        error: Exception | None = None,
+        umu_executable: Path | None = None,
+    ) -> None:
         self.error = error
+        self.umu_executable = umu_executable
         self.calls = 0
+
+    def verified_umu_executable(self) -> Path | None:
+        return self.umu_executable
 
     def ensure_all_components_ready(self):
         self.calls += 1
@@ -182,21 +190,29 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.msi_path = self.root / "sample-installer.msi"
         self.msi_path.write_bytes(b"fixture MSI payload")
         self.wine = self.root / "wine"
+        self.umu = self.root / "umu-run"
         self.winetricks = self.root / "winetricks"
         self.wine.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        self.umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
         self.winetricks.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
         self.wine.chmod(0o700)
+        self.umu.chmod(0o700)
         self.winetricks.chmod(0o700)
         self.calls: list[tuple[list[str], dict]] = []
+        self.runtime_initializations: list[tuple[list[str], dict]] = []
 
         def launcher(command, **kwargs):
             self.calls.append((list(command), kwargs))
             return SimpleNamespace(pid=1234, poll=lambda: None)
 
+        def runtime_initializer(command, **kwargs):
+            self.runtime_initializations.append((list(command), kwargs))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
         self.compatibility_client = FakeCompatibilityClient(
             wine_executable=self.wine.resolve()
         )
-        self.runtime_manager = FakeRuntimeManager()
+        self.runtime_manager = FakeRuntimeManager(umu_executable=self.umu.resolve())
         self.app_inspector = FakeAppInspector()
         self.runner = WindowsAppRunner(
             self.wine,
@@ -205,6 +221,7 @@ class WindowsAppRunnerTests(unittest.TestCase):
             compatibility_client=self.compatibility_client,
             runtime_manager=self.runtime_manager,
             app_inspector=self.app_inspector,
+            runtime_initializer=runtime_initializer,
         )
         self.prefix = WinePrefix(
             name="desktop-apps",
@@ -329,6 +346,73 @@ class WindowsAppRunnerTests(unittest.TestCase):
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             self.runner.launch_application(self.app, self.prefix)
         self.assertEqual(self.compatibility_client.graphics_calls, ["direct3d12"])
+
+    def test_umu_proton_is_initialized_before_direct3d12_launch(self) -> None:
+        self.runner.app_inspector = FakeAppInspector(
+            WindowsExecutableHints(
+                architecture="x64",
+                graphics_requirement="direct3d12",
+                imported_libraries=("d3d12.dll", "dxgi.dll"),
+            )
+        )
+        self.runner.compatibility_client = FakeCompatibilityClient(
+            status="ready",
+            backend="umu_proton",
+            launch_permitted=True,
+        )
+
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(self.app, self.prefix)
+
+        self.assertEqual(
+            self.runtime_initializations[0][0],
+            [str(self.umu.resolve()), ""],
+        )
+        prep_env = self.runtime_initializations[0][1]["env"]
+        self.assertEqual(prep_env["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(prep_env["GAMEID"], "0")
+        self.assertEqual(prep_env["PROTON_VERB"], "waitforexitandrun")
+        self.assertNotIn("LD_PRELOAD", prep_env)
+
+        command, options = self.calls[0]
+        self.assertEqual(command, [str(self.umu.resolve()), str(self.app_path)])
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["GAMEID"], "0")
+        self.assertNotIn("WINEARCH", options["env"])
+
+    def test_umu_runtime_initialization_failure_blocks_application_launch(self) -> None:
+        self.runner.compatibility_client = FakeCompatibilityClient(
+            status="ready",
+            backend="umu_proton",
+            launch_permitted=True,
+        )
+        self.runner._runtime_initializer = lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="runtime setup failed"
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "could not prepare"):
+                self.runner.launch_application(self.app, self.prefix)
+        self.assertEqual(self.calls, [])
+
+    def test_umu_can_install_msi_in_the_selected_prefix(self) -> None:
+        self.runner.compatibility_client = FakeCompatibilityClient(
+            status="ready",
+            backend="umu_proton",
+            launch_permitted=True,
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.install_program(self.msi_path, self.prefix)
+
+        self.assertEqual(
+            self.runtime_initializations[0][0],
+            [str(self.umu.resolve()), ""],
+        )
+        command, options = self.calls[0]
+        self.assertEqual(
+            command,
+            [str(self.umu.resolve()), "msiexec", "/i", str(self.msi_path)],
+        )
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
 
     def test_direct3d12_launch_is_blocked_when_selected_prefix_is_unconfigured(self) -> None:
         self.runner.app_inspector = FakeAppInspector(
