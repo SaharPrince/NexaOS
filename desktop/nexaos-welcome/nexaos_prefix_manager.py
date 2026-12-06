@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
 
+from nexaos_runtime_manager import NexaRuntimeManager
 from PyQt6.QtCore import QThread, pyqtSignal, Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -38,6 +39,7 @@ _FORMAT_VERSION = 1
 _SYSTEM_PATH = "/usr/bin:/bin"
 _MAX_MARKER_BYTES = 4096
 _WINEBOOT_TIMEOUT_SECONDS = 120
+_WINE_MONO_INSTALL_TIMEOUT_SECONDS = 180
 _ROOT_FLAGS = (
     os.O_RDONLY
     | getattr(os, "O_DIRECTORY", 0)
@@ -88,6 +90,7 @@ class WinePrefixManager:
         winecfg_path: Path | None = None,
         runner: Callable | None = None,
         launcher: Callable | None = None,
+        runtime_manager: NexaRuntimeManager | None = None,
     ) -> None:
         self._custom_root = Path(root) if root is not None else None
         self._wineboot_path = Path(wineboot_path) if wineboot_path is not None else None
@@ -96,6 +99,7 @@ class WinePrefixManager:
         self._winecfg_path = Path(winecfg_path) if winecfg_path is not None else None
         self._runner = runner
         self._launcher = launcher or subprocess.Popen
+        self._runtime_manager = runtime_manager or NexaRuntimeManager()
 
     @property
     def root_path(self) -> Path:
@@ -355,6 +359,46 @@ class WinePrefixManager:
                 f"Wine could not initialize this prefix (exit code {result.returncode}).{detail}"
             )
 
+    def _install_wine_mono(self, prefix_path: Path, architecture: str) -> None:
+        """Install the pinned shared Wine Mono runtime into a fresh prefix.
+
+        The source MSI is accepted only when NexaRuntimeManager verifies its
+        exact size/SHA-256 and root-owned, non-writable system path. Missing
+        Mono is optional for native Win32 workloads; a corrupt staged MSI is
+        never executed.
+        """
+        installer = self._runtime_manager.verified_wine_mono_payload()
+        if installer is None:
+            return
+        wine = self._resolve_wine()
+        try:
+            result = self._run_bounded_process(
+                [
+                    str(wine),
+                    "msiexec",
+                    "/i",
+                    str(installer),
+                    "/qn",
+                    "/norestart",
+                ],
+                prefix_path=prefix_path,
+                architecture=architecture,
+                timeout=_WINE_MONO_INSTALL_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise PrefixManagerError(
+                "Wine Mono installation timed out. The prefix is marked failed; "
+                "repair or recreate it before installing Windows applications."
+            ) from error
+        except OSError as error:
+            raise PrefixManagerError(f"Could not start the verified Wine Mono installer: {error}") from error
+        if result.returncode != 0:
+            output = (result.stdout or "").strip()[-1200:]
+            detail = f"\\n\\n{output}" if output else ""
+            raise PrefixManagerError(
+                f"The pinned Wine Mono runtime could not be installed (exit code {result.returncode}).{detail}"
+            )
+
     def _stop_prefix_server(self, prefix_path: Path) -> None:
         wineserver = self._resolve_wineserver()
         try:
@@ -403,6 +447,7 @@ class WinePrefixManager:
             self._write_marker(prefix_fd, marker)
             try:
                 self._initialize(root_path / name, architecture)
+                self._install_wine_mono(root_path / name, architecture)
             except PrefixManagerError:
                 marker["state"] = "failed"
                 marker["updated_at"] = self._timestamp()
