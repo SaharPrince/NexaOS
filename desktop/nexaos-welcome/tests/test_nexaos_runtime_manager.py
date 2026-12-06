@@ -193,7 +193,7 @@ class NexaRuntimeManagerTests(unittest.TestCase):
                 if command[0] == str(DPKG_QUERY):
                     return SimpleNamespace(
                         returncode=0,
-                        stdout="install ok installed\\t1.4.4-1\\tamd64",
+                        stdout="install ok installed\t1.4.4-1\tamd64",
                         stderr="",
                     )
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
