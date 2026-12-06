@@ -250,8 +250,10 @@ class NexaCompatClientTests(unittest.TestCase):
             self.assertEqual(payload["request"]["workload"], "windows_application")
             self.assertEqual(
                 [item["kind"] for item in payload["inventory"]["backends"]],
-                ["wine", "umu_proton"],
+                ["wine"],
             )
+            # UMU is detected separately but is not yet wired to this
+            # desktop install/launch lifecycle, so it cannot be planned here.
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps({
@@ -275,6 +277,41 @@ class NexaCompatClientTests(unittest.TestCase):
         )
         self.assertEqual(plan.backend, "wine")
         self.assertTrue(plan.launch_permitted)
+
+    def test_umu_only_host_is_not_given_a_launchable_desktop_plan(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        umu = system / "umu-run"
+        umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        umu.chmod(0o700)
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(payload["request"]["workload"], "windows_application")
+            self.assertEqual(payload["inventory"]["backends"], [])
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "backend_unavailable",
+                        "backend": None,
+                        "graphics": None,
+                        "launch_permitted": False,
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_windows_workload(
+            home=self.root / "home",
+            anti_cheat="not_required",
+            system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
+        )
+        self.assertEqual(plan.status, "backend_unavailable")
+        self.assertFalse(plan.launch_permitted)
 
     def test_timeout_fails_closed(self) -> None:
         def timeout(*_args, **_kwargs):
