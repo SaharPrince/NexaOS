@@ -684,6 +684,14 @@ class WinePrefixManager:
                     "This prefix has no verified graphics setup record. Use Repair before launching this program."
                 )
 
+            direct3d9 = graphics.get("direct3d9_to11")
+            if requirement == "direct3d9_to11" and direct3d9 == "wined3d":
+                return
+            if requirement == "direct3d9_to11" and direct3d9 != "dxvk":
+                raise PrefixManagerError(
+                    "DXVK/WineD3D was not configured in this prefix. Use Repair before launching."
+                )
+
             prefix_path = root_path / name
             windows_root = prefix_path / "drive_c" / "windows"
             system32 = windows_root / "system32"
@@ -718,14 +726,7 @@ class WinePrefixManager:
                                 f"The prefix graphics file {dll_name} is missing or unsafe. Use Repair before launching."
                             )
 
-            direct3d9 = graphics.get("direct3d9_to11")
             if requirement == "direct3d9_to11":
-                if direct3d9 == "wined3d":
-                    return
-                if direct3d9 != "dxvk":
-                    raise PrefixManagerError(
-                        "DXVK/WineD3D was not configured in this prefix. Use Repair before launching."
-                    )
                 verify_dlls(mappings, ("d3d9.dll", "d3d11.dll", "dxgi.dll"))
                 return
 
