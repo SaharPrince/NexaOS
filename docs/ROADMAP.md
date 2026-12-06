@@ -25,7 +25,7 @@ This roadmap reflects the repository direction as of December 6, 2026.
 - **NCE-005 — PE evidence:** the Rust inspection and non-executing image-preparation pipeline has synthetic, compiler-produced, and pinned real-PE fixture coverage. Its remaining evidence decisions are useful for future NCE work but do not block the upstream Wine/Proton compatibility path.
 - **NCE-006 — desktop:** the Debian/LXQt preview includes the Welcome hub, read-only NexaOS Task Manager, Wine Prefix Manager, Windows Applications manager, Steam/Proton discovery, and Lutris integration. The desktop still needs broader interactive and physical-device validation.
 - **NCE-007 — security and privacy:** the threat model and design requirements are documented. Full per-app isolation and privacy hardening are still future work; current Wine applications run as the logged-in user and a Wine prefix is not a sandbox.
-- **Compatibility-first direction:** reuse upstream Wine for desktop applications, Steam-managed Proton for Steam games, and Lutris for supported non-Steam libraries. Build NexaOS-specific integration and test real application workflows instead of rebuilding the Windows API surface.
+- **Compatibility-first direction:** reuse upstream Wine/Proton, DXVK, VKD3D-Proton, and established Windows runtime components. NexaOS builds the compatibility control plane, integration, diagnostics, and broad API test coverage. Third-party games may be compatibility workloads, but NexaOS does not develop games, distribute game content, or build game-specific features.
 
 Compatibility development proceeds first on the upstream runtime path. The custom NCE PE loader remains data-only until its own execution and security design is approved. Later hardening must not bypass publisher controls, anti-cheat, DRM, or host integrity requirements.
 
@@ -34,7 +34,10 @@ Compatibility development proceeds first on the upstream runtime path. The custo
 The Windows compatibility platform follows a strict sequence:
 
 1. Build one integrated compatibility layer for legacy and modern Windows
-   applications and games, including publisher-approved anti-cheat paths.
+   software: Win32/COM/.NET behavior, system libraries, installers,
+   networking, multimedia, graphics translation, runtime dependencies, and
+   documented publisher-approved anti-cheat compatibility. Existing games
+   are test workloads; game development and game content are out of scope.
 2. Run comprehensive real-world compatibility testing and fix discovered
    defects until the supported compatibility matrix meets its acceptance
    criteria.
@@ -146,7 +149,7 @@ Acceptance criteria:
 
 ### Gate 6 — Expand real application and API coverage (NCE-009)
 
-**Purpose:** grow practical Windows compatibility by testing upstream Wine/Proton against real applications and games, then fill only proven gaps with NexaOS-specific integration or upstream contributions.
+**Purpose:** grow practical Windows compatibility by testing upstream Wine-family runtimes against real Windows applications and other third-party workloads. Use shared API, runtime, and graphics tests to identify gaps; fill only proven gaps with NexaOS integration or upstream contributions. Games may be test workloads, not development targets.
 
 Acceptance criteria:
 - Maintain a versioned application/API coverage matrix tied to exact test applications, builds, and observed failures.
@@ -157,15 +160,15 @@ Acceptance criteria:
 - Add reproducible real-app tests and appropriately licensed test fixtures; do not use a synthetic API stub as proof of a real application's compatibility.
 - Use the custom NCE engine only for capabilities that cannot reasonably be supplied by the maintained upstream runtime.
 
-### Gate 7 — Graphics, gaming, devices, and approved anti-cheat (NCE-010)
+### Gate 7 — Graphics, devices, and publisher-approved anti-cheat (NCE-010)
 
-**Purpose:** expand Wine/Proton gaming coverage across real hardware, graphics backends, launchers, and publisher-approved anti-cheat paths.
+**Purpose:** expand the Windows graphics and device compatibility paths used by existing applications and games across real hardware, Wine/Proton graphics backends, and publisher-approved anti-cheat configurations. This gate does not add game-development or game-store features.
 
 Acceptance criteria:
 - Document supported graphics APIs, translation layers, driver combinations, and hardware capabilities.
 - Test rendering correctness, GPU/CPU utilization, frame-time distributions, input latency, audio, controllers, display modes, suspend/resume, and stability.
 - Compare representative workloads against a documented reference environment using repeatable settings; do not claim performance parity without measurements.
-- Maintain a per-game matrix including exact version, hardware, driver, online mode, anti-cheat provider/version, approval status, test date, and limitations.
+- Where a game is used as a compatibility workload, record its exact version, hardware, driver, online mode, anti-cheat provider/version, publisher approval status, test date, and limitations. This is evidence tracking, not a game catalogue or implementation feature.
 - Anti-cheat tests use provider/publisher-approved arrangements only. If no approved path exists, mark the title blocked or unsupported and state why.
 - Never bypass, spoof, disable, tamper with, or evade anti-cheat, DRM, protected processes, or security drivers.
 
@@ -194,15 +197,17 @@ Acceptance criteria:
 
 ## Immediate next actions
 
-1. Complete the unified NexaCompat core, runtime detection, verified profiles,
-   dependency provisioning, application/game library, and launch adapters.
-2. Expand coverage for older and current desktop applications and games across
-   32-bit/64-bit runtimes, graphics APIs, launchers, devices, and supported
-   publisher-approved anti-cheat paths.
-3. Run genuine applications and games through complete workflows on permitted
-   copies/accounts and representative physical hardware. Build the failure
-   matrix and fix compatibility defects before calling the compatibility stage
-   complete.
+1. Complete the NexaCompat compatibility core: runtime detection, reliable
+   Windows API coverage, graphics/runtime selection, verified dependencies,
+   application setup, diagnostics, and integration with maintained upstream
+   runtimes. Do not build a game store or game-specific features.
+2. Expand coverage for old and current Windows applications and third-party
+   software across 32-bit/64-bit runtimes, Win32/COM/.NET APIs, networking,
+   multimedia, Direct3D, Vulkan, devices, and approved anti-cheat paths.
+3. Run genuine applications and selected third-party game workloads using
+   permitted copies/accounts and representative physical hardware. Build the
+   failure matrix and fix shared compatibility defects before declaring the
+   compatibility stage complete.
 4. Once compatibility acceptance criteria are met, measure and optimize
    whole-OS resource usage. Run the compatibility regression suite after each
    material optimization and reject regressions.
