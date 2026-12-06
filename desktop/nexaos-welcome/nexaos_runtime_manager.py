@@ -361,7 +361,7 @@ class NexaRuntimeManager:
             return False
         import re
         versions = re.findall(
-            r"apiVersion\\s*=\\s*(\\d+)\\.(\\d+)\\.",
+            r"apiVersion\s*=\s*(\d+)\.(\d+)\.",
             result.stdout or "",
         )
         return any(int(major) > 1 or (int(major) == 1 and int(minor) >= 3)
