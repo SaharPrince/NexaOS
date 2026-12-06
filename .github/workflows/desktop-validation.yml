@@ -71,6 +71,7 @@ jobs:
             desktop/nexaos-welcome/nexaos_anticheat_catalog.py \
             desktop/nexaos-welcome/nexaos_prefix_manager.py \
             desktop/nexaos-welcome/nexaos_compat_runtime.py \
+            desktop/nexaos-welcome/nexaos_runtime_manager.py \
             desktop/nexaos-welcome/nexaos_compat_launchers.py \
             desktop/session-smoke/nexaos-session-smoke.py \
             scripts/check_live_session.py \
@@ -89,6 +90,8 @@ jobs:
           test -s scripts/fetch-wine-mono-runtime.sh
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s desktop/nexaos-welcome/nexaos_compat_runtime.py
+          test -s desktop/nexaos-welcome/nexaos_runtime_manager.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_runtime_manager.py
           test -s desktop/nexaos-welcome/nexaos_compat_launchers.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_compat_launchers.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_compat_runtime.py
@@ -129,7 +132,7 @@ jobs:
 
       - name: Smoke-test NexaCompat desktop application planning
         run: |
-          printf '%s' '{"protocol_version":1,"request":{"workload":"desktop_application","graphics":"none","anti_cheat":"not_required"},"inventory":{"backends":[{"kind":"wine","wine_d3d_available":true,"dxvk_available":false,"vkd3d_proton_available":false}]}}' \
+          printf '%s' '{"protocol_version":1,"request":{"workload":"windows_application","graphics":"none","anti_cheat":"not_required"},"inventory":{"backends":[{"kind":"wine","wine_d3d_available":true,"dxvk_available":false,"vkd3d_proton_available":false}]}}' \
             | target/release/nexa-compat plan \
             | python3 -c 'import json,sys; result=json.load(sys.stdin); assert result["plan"]["status"] == "ready" and result["plan"]["launch_permitted"]'
 
