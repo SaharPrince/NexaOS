@@ -31,11 +31,17 @@ unzip -q "$OUTPUT_DIR/npp.8.9.9.1.portable.x64.zip" -d "$OUTPUT_DIR/notepadpp-x6
 unzip -q "$OUTPUT_DIR/npp.8.9.9.1.portable.zip" -d "$OUTPUT_DIR/notepadpp-x86"
 for suffix in x64 x86; do
     app_dir="$OUTPUT_DIR/notepadpp-$suffix"
-    for required in Notepad++.exe SciLexer.dll; do
-        if [[ ! -s "$app_dir/$required" || -L "$app_dir/$required" ]]; then
-            printf 'Notepad++ %s package missing required file: %s\n' "$suffix" "$required" >&2
-            exit 1
-        fi
-    done
+    main_exe="$(find "$app_dir" -type f -iname 'notepad++.exe' -print -quit)"
+    lexer_dll="$(find "$app_dir" -type f -iname 'scilexer.dll' -print -quit)"
+    if [[ -z "$main_exe" || -z "$lexer_dll" ]]; then
+        printf 'Notepad++ %s package is missing its executable or Scintilla DLL\n' "$suffix" >&2
+        exit 1
+    fi
+    if [[ "$main_exe" != "$app_dir/Notepad++.exe" ]]; then
+        install -m 0644 -- "$main_exe" "$app_dir/Notepad++.exe"
+    fi
+    if [[ "$lexer_dll" != "$app_dir/SciLexer.dll" ]]; then
+        install -m 0644 -- "$lexer_dll" "$app_dir/SciLexer.dll"
+    fi
 done
 printf 'Prepared 7-Zip 26.06 and Notepad++ 8.9.9.1 x86/x64 CI fixtures in %s\n' "$OUTPUT_DIR"

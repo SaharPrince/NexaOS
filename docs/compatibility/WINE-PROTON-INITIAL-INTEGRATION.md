@@ -84,7 +84,7 @@ on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
 runner as an unprivileged user; the desktop lab invokes the same runner from
 the installed image. The twenty-six PE binaries and two MSI packages produce thirty-four runtime
-checks across the two architectures. The CI suite adds four real-app checks to the thirty-four project-owned runtime checks. The desktop suite, without CI-only app payloads, retains thirty-four checks. The suite currently checks:
+checks across the two architectures. The CI suite adds four real-app checks to the thirty-four project-owned runtime checks. The desktop runner, without CI-only app payloads, records four explicit skips for this layer while still running the thirty-four baseline checks. The suite currently checks:
 
 - Windows Installer lifecycle using two project-owned x86/x64 MSI packages.
   Each package contains only a fixed text marker file and has no custom actions
