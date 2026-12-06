@@ -109,7 +109,9 @@ class NexaAppInspector:
         if not isinstance(report, dict):
             raise PeInspectionError("The PE inspection helper returned an invalid report.")
         if report.get("execution") != "NOT_ATTEMPTED":
-            raise PeInspectionError("The PE inspector did not confirm that execution was not attempted.")
+            raise PeInspectionError(
+                "The PE inspector did not report NOT_ATTEMPTED; execution cannot be assumed absent."
+            )
 
         machine = report.get("machine")
         machine_raw = report.get("machine_raw")
