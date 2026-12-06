@@ -146,8 +146,13 @@ class NexaAppInspector:
                     or len(name) > MAX_LIBRARY_NAME_LENGTH
                     or "\x00" in name
                 ):
+                    invalid_name_label = (
+                        "imported library name"
+                        if table_label == "import"
+                        else f"{table_label} library name"
+                    )
                     raise PeInspectionError(
-                        f"The PE inspector returned an invalid {table_label} library name."
+                        f"The PE inspector returned an invalid {invalid_name_label}."
                     )
                 normalized = name.replace("/", "\\").rsplit("\\", 1)[-1].strip()
                 if normalized:
