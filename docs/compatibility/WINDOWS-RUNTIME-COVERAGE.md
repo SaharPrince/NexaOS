@@ -20,6 +20,8 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
 | Windows CNG | SHA-256 provider discovery, object/hash length queries, hash lifecycle and known-answer verification |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
+| WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
+| Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
 | WinHTTP | HTTP GET/200 response and bounded body read through a local loopback server with proxy disabled |
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
 | GDI | Drawing, fonts, text and pixel readback |
@@ -62,7 +64,7 @@ tracked separately.
 ## Next shared API gaps
 
 After this batch is validated, expand the shared compatibility matrix around
-WinINet, certificate/TLS and trust-store behavior, additional CNG primitives,
+certificate/TLS and trust-store behavior, additional CNG primitives,
 process/job semantics, COM registration and activation, service-control
 behavior where supported, display/input/audio devices, and suspend/resume.
 Prioritize APIs used by many applications rather than implementing features
