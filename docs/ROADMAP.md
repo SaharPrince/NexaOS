@@ -29,6 +29,29 @@ This roadmap reflects the repository direction as of December 6, 2026.
 
 Compatibility development proceeds first on the upstream runtime path. The custom NCE PE loader remains data-only until its own execution and security design is approved. Later hardening must not bypass publisher controls, anti-cheat, DRM, or host integrity requirements.
 
+## NexaCompat delivery order (authoritative)
+
+The Windows compatibility platform follows a strict sequence:
+
+1. Build one integrated compatibility layer for legacy and modern Windows
+   applications and games, including publisher-approved anti-cheat paths.
+2. Run comprehensive real-world compatibility testing and fix discovered
+   defects until the supported compatibility matrix meets its acceptance
+   criteria.
+3. Optimize NexaOS resource use and responsiveness without removing features
+   or regressing the validated compatibility matrix.
+4. Complete security, privacy, reliability, and loophole hardening; fix bugs
+   while preserving both compatibility and the measured performance budgets.
+5. Complete internal release-readiness validation, then provide the ISO and
+   open-source code to developers/publishers for independent evaluation.
+
+Developer or publisher handoff is the final stage, not an early feedback loop.
+The project will not ask external developers to evaluate an incomplete
+compatibility layer or an unoptimized/unhardened system. Publisher decisions
+remain title- and service-specific. The sequence does not imply that every
+Windows program can be guaranteed to work or that a system can be proven
+perfectly secure; release claims must be backed by reproducible evidence.
+
 ## Milestones
 
 ### Gate 0 — Close NCE-005 evidence decisions
@@ -171,9 +194,22 @@ Acceptance criteria:
 
 ## Immediate next actions
 
-1. Expand the Windows Applications manager and upstream Wine integration; test additional genuine Windows desktop applications in both architectures.
-2. Expand game coverage through Steam/Proton and Lutris using official launchers and publisher-supported configurations; test graphics and input on physical hardware.
-3. Prioritize real anti-cheat targets only where providers and publishers document support. Fortnite's EAC Linux v2 beta is the first current physical-device target; a CI fixture cannot impersonate EAC attestation or prove an online game works.
-4. Build an evidence-driven failure matrix and contribute general Wine/Proton fixes upstream where practical. Do not duplicate Windows APIs without a demonstrated reason.
-5. After broad compatibility is established, complete per-app isolation, privacy/account protection, update trust, and recovery hardening before making production security claims.
-6. Optimize whole-OS resource usage after compatibility behavior is stable, using measured baselines rather than removing features.
+1. Complete the unified NexaCompat core, runtime detection, verified profiles,
+   dependency provisioning, application/game library, and launch adapters.
+2. Expand coverage for older and current desktop applications and games across
+   32-bit/64-bit runtimes, graphics APIs, launchers, devices, and supported
+   publisher-approved anti-cheat paths.
+3. Run genuine applications and games through complete workflows on permitted
+   copies/accounts and representative physical hardware. Build the failure
+   matrix and fix compatibility defects before calling the compatibility stage
+   complete.
+4. Once compatibility acceptance criteria are met, measure and optimize
+   whole-OS resource usage. Run the compatibility regression suite after each
+   material optimization and reject regressions.
+5. After optimization is stable, complete security, privacy, loophole,
+   reliability, and vulnerability hardening. Fix defects while preserving both
+   compatibility behavior and performance budgets; rerun all three regression
+   suites.
+6. Only after internal release-readiness validation, prepare the ISO/source
+   developer package and invite publishers/providers to independently test
+   and decide on support.

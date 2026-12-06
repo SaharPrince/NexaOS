@@ -131,24 +131,125 @@ have their own license files and must be respected when distributing builds.
 No NexaOS contribution will be made to the Proton or Wine upstream repositories
 as part of this work; NexaCompat integration code is maintained in NexaOS.
 
-## Migration plan
+## Delivery sequence — compatibility first, developer evaluation last
 
-### Phase 1 — core policy (current)
+This is the controlling delivery order for NexaCompat and the Windows
+compatibility experience. Developer or publisher evaluation packages must not
+be sent during the early compatibility build. The NexaOS team completes and
+validates the platform in the following order first.
+
+### Stage 1 — build the complete integrated compatibility platform
+- Complete the unified app/game library, installer, launcher, runtime manager,
+  profile service, graphics selection, dependency provisioning, updates,
+  diagnostics, recovery, and lifecycle management.
+- Integrate the necessary upstream Windows API and game runtime components
+  behind NexaCompat adapters. Backends remain internal; users operate one
+  NexaOS compatibility system.
+- Cover legacy and current Windows applications and games, 32-bit and 64-bit
+  software, installers, common frameworks, graphics APIs, input, audio,
+  networking, launchers, and game services as far as technically supported.
+- Add title-specific anti-cheat state and approved integration paths. Do not
+  bypass anti-cheat, DRM, publisher controls, or license checks.
+- Resolve compatibility defects discovered during real tests as part of this
+  stage. Keep a versioned evidence matrix and do not treat a window opening as
+  a successful application test.
+
+### Stage 2 — comprehensive real-world compatibility validation
+- Test genuine applications and games using permitted copies, legitimate
+  accounts, publisher-approved configurations, and appropriate hardware.
+- Cover clean install, first launch, core workflow/gameplay, save/load,
+  graphics, audio, input/controllers, networking, updates, uninstall, and
+  recovery.
+- Test representative older and current releases, 32-bit and 64-bit software,
+  and real supported graphics hardware.
+- Record exact title/version, runtime profile, driver/GPU, settings, results,
+  reproducible logs, known limitations, and evidence sources.
+- Fix defects and re-run regression suites until the supported compatibility
+  matrix meets the NexaOS acceptance criteria.
+- Keep titles blocked or unverified where publisher approval, hardware, or
+  technical support is unavailable. Do not advertise untested titles as
+  working.
+
+### Stage 3 — optimize NexaOS without reducing compatibility
+- Establish repeatable whole-OS and per-workload performance baselines.
+- Optimize boot, memory, idle CPU, storage, process lifecycle, graphics,
+  runtime launch, caching, and background services based on measurements.
+- Keep features and compatibility behavior intact; do not remove runtime
+  components, APIs, services, or user-facing functionality merely to improve
+  benchmark numbers.
+- Re-run the full application/game compatibility regression suite after each
+  material optimization. Reject or revise any optimization that causes
+  compatibility, stability, frame pacing, or responsiveness regressions.
+- Measure on representative physical hardware, including modest devices.
+  Hosted CI numbers alone are not release performance evidence.
+
+### Stage 4 — security, privacy, reliability, and loophole hardening
+- Perform the full threat-model and attack-surface review of NexaOS, NexaCompat,
+  runtime adapters, installers, update mechanisms, IPC, application data, and
+  publisher integrations.
+- Implement per-app isolation, least privilege, filesystem/process boundaries,
+  credential protection, secure updates, integrity verification, logging
+  privacy, recovery, and vulnerability response.
+- Test adversarial path handling, symlink races, descriptor/environment
+  leakage, privilege boundaries, malformed inputs, dependency provenance,
+  update rollback, crash recovery, and cross-app data access.
+- Fix security bugs and functional defects without breaking the validated
+  application/game matrix or reversing performance improvements.
+- Re-run compatibility, performance, security, and reliability regression
+  suites after changes. Resolve trade-offs in favor of safe, documented
+  behavior; never silently disable a required compatibility or security
+  control.
+- Do not claim perfect security or zero vulnerabilities. Publish the evidence,
+  tested threat assumptions, residual risks, and supported configurations.
+
+### Stage 5 — internal release-readiness gate
+- Freeze the candidate source revision and produce a reproducible release
+  candidate ISO with checksums and a software bill of materials.
+- Validate installation, boot, updates, rollback, recovery, hardware support,
+  application/game regressions, performance budgets, security controls,
+  privacy defaults, and release documentation.
+- Resolve release-blocking bugs. Record and approve any remaining limitations.
+- Confirm all included upstream components meet their license, notice,
+  attribution, trademark, and redistribution requirements.
+
+### Stage 6 — developer and publisher evaluation
+- Only after Stages 1–5 are complete, prepare the developer handoff containing
+  the release ISO, source revision, reproducible build instructions, hardware
+  matrix, full compatibility evidence, performance results, security
+  documentation, known limitations, and a clear test/approval request.
+- Submit the package to relevant application/game developers and anti-cheat
+  providers for their own testing and decision.
+- A publisher may approve, reject, or request changes to support a specific
+  title or service. Their decision is independent; NexaOS must not claim
+  endorsement or support before written confirmation.
+- Incorporate approved feedback, rerun regression tests, and document the
+  exact titles/builds/providers covered by each approval.
+
+No ISO/source evaluation handoff is planned before the internal release
+readiness gate. This sequencing avoids asking developers to assess an unstable
+platform and keeps their testing separate from our own compatibility,
+optimization, and security engineering.
+
+## Detailed engineering workstreams
+
+The stages above define the order. The following technical workstreams provide
+the implementation detail and can inform stage planning, but they do not move
+optimization, full security hardening, or developer evaluation ahead of the
+compatibility and real-world validation stages.
+
+### Workstream A — core policy and runtime inventory (current)
 - Add the Rust NexaCompat policy crate.
 - Model workloads, internal adapters, graphics paths, and anti-cheat gates.
 - Add deterministic unit tests for selection and fail-closed policy.
 - Expose the policy through a bounded JSON CLI and connect desktop application
   install/launch to it.
+- Detect actual engine/runtime versions and architecture support.
 - Keep the current tested installer workflow functioning during migration.
 
-### Phase 2 — runtime inventory and verified profiles
-- Detect actual engine/runtime versions and architecture support.
-- Define a versioned local application profile schema.
-- Add source-backed profiles for a small high-value app/game set.
-- Record the profile source, compatibility evidence, and last validation date.
-- Never install arbitrary DLLs or Winetricks verbs from untrusted profile data.
-
-### Phase 3 — unified provisioning and lifecycle
+### Workstream B — verified profiles and unified provisioning
+- Define a versioned local application and game profile schema.
+- Add source-backed profiles with dependency, architecture, graphics, and
+  anti-cheat evidence.
 - Make one installer/setup path for EXE/MSI desktop apps and supported game
   sources.
 - Let NexaCompat provision and update internal runtime components without
@@ -156,22 +257,30 @@ as part of this work; NexaCompat integration code is maintained in NexaOS.
 - Generate one application/game library and desktop launchers.
 - Preserve account sign-in, purchases, publisher prompts, and license consent
   as user-controlled steps.
+- Never install arbitrary DLLs or Winetricks verbs from untrusted profile data.
 
-### Phase 4 — integration and real compatibility validation
-- Route the existing Windows Applications manager through NexaCompat (initial
-  launch/install planning hook now exists; complete profile and provisioning
-  lifecycle remains).
-- Add Steam and non-Steam game integration behind the same API.
-- Run actual, legally obtained applications and games only where permitted.
+### Workstream C — integrated launch and real compatibility testing
+- Route the existing Windows Applications manager through NexaCompat.
+- Add Steam and non-Steam game installation and launch adapters behind the
+  same API.
+- Run genuine, permitted applications and games and maintain title-specific
+  compatibility evidence.
 - Test supported GPU/driver combinations on physical hardware.
-- Maintain a title-specific anti-cheat evidence ledger and publisher approval.
+- Record publisher-confirmed anti-cheat support separately from host preflight
+  and ordinary game launch results.
 
-### Phase 5 — hardening and optimization
-- Add per-app isolation and lifecycle supervision without breaking supported
-  runtimes or publisher requirements.
-- Add rollback, crash recovery, diagnostics, resource controls, and runtime
-  integrity verification.
-- Optimize after broad correctness is measured.
+### Workstream D — later optimization and hardening
+- Measure before optimizing and preserve the full validated compatibility
+  suite.
+- Add per-app isolation, lifecycle supervision, rollback, crash recovery,
+  diagnostics, resource controls, and runtime integrity verification after
+  compatibility coverage and performance optimization stages are established.
+- Retest all compatibility and performance requirements after security fixes.
+
+### Workstream E — final external evaluation
+- Prepare the ISO/source handoff only after the internal compatibility,
+  optimization, security, privacy, reliability, and release-readiness gates
+  have passed.
 
 ## Upstream references
 
