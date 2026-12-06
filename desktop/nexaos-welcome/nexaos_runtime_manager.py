@@ -21,6 +21,7 @@ DPKG = Path("/usr/bin/dpkg")
 DPKG_QUERY = Path("/usr/bin/dpkg-query")
 ENV = Path("/usr/bin/env")
 PKEXEC = Path("/usr/bin/pkexec")
+RUNTIME_REPAIR_HELPER = Path("/usr/lib/nexaos/nexaos-runtime-repair")
 SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 SUPPORTED_ARCHITECTURE = "amd64"
 
@@ -53,6 +54,8 @@ REQUIRED_PACKAGES = (
     "winetricks",
     "cabextract",
     "unzip",
+    "curl",
+    "zstd",
     "libgl1:i386",
     "libglx-mesa0:i386",
     "libgl1-mesa-dri:i386",
@@ -381,6 +384,49 @@ class NexaRuntimeManager:
         vkd3d_version = VKD3D_PROTON_VERSION if self._vkd3d_proton_is_verified() else None
         umu_version = UMU_PACKAGE_VERSION if self._umu_is_verified() else None
         return UpstreamRuntimeComponents(mono_version, vkd3d_version, umu_version)
+
+    def ensure_all_components_ready(self) -> UpstreamRuntimeComponents:
+        """Prepare the complete pinned runtime stack, then verify every component.
+
+        Debian packages are repaired first. Missing Wine Mono, VKD3D-Proton, or
+        UMU components are then passed as fixed identifiers to one root-owned
+        helper. The helper accepts no paths, URLs, package names, or commands.
+        """
+        self.ensure_ready()
+        components = self.inspect_upstream_components()
+        missing: list[str] = []
+        if not components.wine_mono_available:
+            missing.append("wine-mono")
+        if not components.vkd3d_proton_available:
+            missing.append("vkd3d-proton")
+        if not components.umu_available:
+            missing.append("umu")
+        if not missing:
+            return components
+
+        result = self._root_command(
+            [str(RUNTIME_REPAIR_HELPER), *missing],
+            timeout=self.timeout_seconds,
+        )
+        if result.returncode != 0:
+            raise RuntimeProvisionError(
+                "NexaOS could not repair the pinned upstream runtime components. "
+                "No Windows program was launched."
+            )
+
+        verified = self.inspect_upstream_components()
+        still_missing: list[str] = []
+        if not verified.wine_mono_available:
+            still_missing.append("Wine Mono")
+        if not verified.vkd3d_proton_available:
+            still_missing.append("VKD3D-Proton")
+        if not verified.umu_available:
+            still_missing.append("UMU")
+        if still_missing:
+            raise RuntimeProvisionError(
+                "Runtime repair completed without verifying: " + ", ".join(still_missing)
+            )
+        return verified
 
     def inspect(self) -> RuntimeProvisionReport:
         """Return verified package state without changing the machine."""
