@@ -457,6 +457,18 @@ class WindowsAppRunner:
                 "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
             )
         self._ensure_compatibility_plan(hints.graphics_requirement)
+        try:
+            prefix_manager = WinePrefixManager(
+                root=prefix.path.parent,
+                runtime_manager=self.runtime_manager,
+            )
+            prefix_manager.verify_graphics_runtime(
+                prefix.name, hints.graphics_requirement
+            )
+        except (PrefixManagerError, OSError) as error:
+            raise WindowsAppError(
+                f"NexaCompat could not verify this prefix's graphics runtime: {error}"
+            ) from error
         return self._start(
             self.build_application_command(wine, app),
             prefix,
