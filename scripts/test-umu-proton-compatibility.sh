@@ -55,7 +55,9 @@ x86_64-w64-mingw32-gcc -static -O2 "$SOURCE_FILE" -o "$FIXTURE_EXE"
 
 # Keep the test isolated from the runner's profile and any preselected Proton.
 export WINEPREFIX
-export GAMEID=0
+# Proton 11.0-2e's bundled protonfixes expects a hyphenated UMU ID.
+# `umu-0` remains a neutral synthetic ID and UMU maps its numeric suffix to app ID 0.
+export GAMEID=umu-0
 export PROTON_VERB=waitforexitandrun
 export UMU_LOG=1
 unset PROTONPATH || true
