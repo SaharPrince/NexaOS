@@ -70,9 +70,6 @@ pub struct PeReport {
     pub delay_imports: Vec<ImportLibrary>,
     /// Descriptor attributes, table RVAs and parsed delay-load symbols.
     pub delay_import_metadata: Vec<ParsedDelayImportLibrary>,
-    /// CLR/COM descriptor metadata for managed PE images. Static metadata
-    /// cannot identify a precise .NET Framework target or installed runtime.
-    pub clr_runtime: Option<ClrRuntimeMetadata>,
     pub exports: Vec<String>,
     /// Complete export address/name tables when an export directory is present.
     pub export_metadata: Option<ParsedExportDirectory>,
@@ -172,26 +169,6 @@ pub struct ParsedDelayImportLibrary {
     pub unload_information_table_rva: u32,
     pub time_date_stamp: u32,
     pub symbols: Vec<ParsedImportEntry>,
-}
-
-/// Read-only facts from IMAGE_COR20_HEADER and its CLR metadata root.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ClrRuntimeMetadata {
-    pub header_rva: u32,
-    pub header_size: u32,
-    pub major_runtime_version: u16,
-    pub minor_runtime_version: u16,
-    pub metadata_rva: u32,
-    pub metadata_size: u32,
-    pub metadata_version: String,
-    pub metadata_stream_count: u16,
-    pub flags: u32,
-    pub entry_point_token_or_rva: u32,
-    pub il_only: bool,
-    pub requires_32bit: bool,
-    pub prefers_32bit: bool,
-    pub strong_name_signed: bool,
-    pub native_entry_point: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -295,7 +272,6 @@ fn dirname(i: usize) -> String {
         10 => "Load Config",
         12 => "IAT",
         13 => "Delay Import",
-        14 => "COM Descriptor",
         _ => "Other",
     }
     .into()
@@ -586,138 +562,6 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
     }
 
     let getdir = |i: usize| directories.iter().find(|x| x.index == i).cloned();
-
-    // IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR (14) points to IMAGE_COR20_HEADER.
-    // Read its CLR metadata root without loading the image or executing code.
-    let mut clr_runtime = None;
-    if let Some(directory) = getdir(14) {
-        if directory.address != 0 {
-            const CLR_HEADER_SIZE: usize = 72;
-            const MAX_CLR_VERSION_BYTES: usize = 256;
-            const MAX_CLR_METADATA_STREAMS: u16 = 64;
-
-            if (directory.size as usize) < CLR_HEADER_SIZE {
-                return Err(PeError::Invalid(
-                    "CLR header directory is smaller than IMAGE_COR20_HEADER",
-                ));
-            }
-            let (header_offset, _) = map_rva_range(directory.address, CLR_HEADER_SIZE)?;
-            let header_size = u32at(d, header_offset, "CLR header size")?;
-            if (header_size as usize) < CLR_HEADER_SIZE || header_size > directory.size {
-                return Err(PeError::Invalid("invalid CLR header size"));
-            }
-
-            let metadata_rva = u32at(d, header_offset + 8, "CLR metadata RVA")?;
-            let metadata_size = u32at(d, header_offset + 12, "CLR metadata size")?;
-            if metadata_rva == 0 || metadata_size == 0 {
-                return Err(PeError::Invalid("CLR header has no metadata directory"));
-            }
-            if metadata_size < 20 {
-                return Err(PeError::Invalid("CLR metadata root is truncated"));
-            }
-
-            let (metadata_offset, _) =
-                map_rva_range(metadata_rva, metadata_size as usize)?;
-            if bytes(d, metadata_offset, 4, "CLR metadata signature")? != b"BSJB" {
-                return Err(PeError::Invalid("invalid CLR metadata signature"));
-            }
-            let version_length = u32at(
-                d,
-                metadata_offset + 12,
-                "CLR metadata version length",
-            )? as usize;
-            if version_length == 0
-                || version_length > MAX_CLR_VERSION_BYTES
-                || !version_length.is_multiple_of(4)
-            {
-                return Err(PeError::Invalid("invalid CLR metadata version length"));
-            }
-            let root_header_length = 16usize
-                .checked_add(version_length)
-                .and_then(|length| length.checked_add(4))
-                .ok_or(PeError::OutOfBounds("CLR metadata root header"))?;
-            if root_header_length > metadata_size as usize {
-                return Err(PeError::OutOfBounds("CLR metadata root header"));
-            }
-
-            let version_offset = metadata_offset
-                .checked_add(16)
-                .ok_or(PeError::OutOfBounds("CLR metadata version string"))?;
-            let version_region = bytes(
-                d,
-                version_offset,
-                version_length,
-                "CLR metadata version string",
-            )?;
-            let version_text_length = version_region
-                .iter()
-                .position(|byte| *byte == 0)
-                .ok_or(PeError::Invalid(
-                    "CLR metadata version string is not null terminated",
-                ))?;
-            if version_text_length == 0
-                || version_region[version_text_length..]
-                    .iter()
-                    .any(|byte| *byte != 0)
-            {
-                return Err(PeError::Invalid("invalid CLR metadata version string"));
-            }
-            let metadata_version =
-                std::str::from_utf8(&version_region[..version_text_length])
-                    .map_err(|_| {
-                        PeError::Invalid("CLR metadata version string is not UTF-8")
-                    })?;
-            if !metadata_version.is_ascii() {
-                return Err(PeError::Invalid("CLR metadata version string is not ASCII"));
-            }
-
-            let flags_offset = version_offset
-                .checked_add(version_length)
-                .ok_or(PeError::OutOfBounds("CLR metadata stream header"))?;
-            let _metadata_flags = u16at(d, flags_offset, "CLR metadata flags")?;
-            let metadata_stream_count =
-                u16at(d, flags_offset + 2, "CLR metadata stream count")?;
-            if metadata_stream_count == 0
-                || metadata_stream_count > MAX_CLR_METADATA_STREAMS
-            {
-                return Err(PeError::Invalid(
-                    "CLR metadata stream count exceeds safety limit",
-                ));
-            }
-
-            let flags = u32at(d, header_offset + 16, "CLR runtime flags")?;
-            clr_runtime = Some(ClrRuntimeMetadata {
-                header_rva: directory.address,
-                header_size,
-                major_runtime_version: u16at(
-                    d,
-                    header_offset + 4,
-                    "CLR runtime major version",
-                )?,
-                minor_runtime_version: u16at(
-                    d,
-                    header_offset + 6,
-                    "CLR runtime minor version",
-                )?,
-                metadata_rva,
-                metadata_size,
-                metadata_version: metadata_version.to_owned(),
-                metadata_stream_count,
-                flags,
-                entry_point_token_or_rva: u32at(
-                    d,
-                    header_offset + 20,
-                    "CLR entry point token or RVA",
-                )?,
-                il_only: flags & 0x0000_0001 != 0,
-                requires_32bit: flags & 0x0000_0002 != 0,
-                prefers_32bit: flags & 0x0002_0000 != 0,
-                strong_name_signed: flags & 0x0000_0008 != 0,
-                native_entry_point: flags & 0x0000_0010 != 0,
-            });
-        }
-    }
-
     let mut imports = Vec::new();
     let mut import_metadata = Vec::new();
     if let Some(x) = getdir(1) {
@@ -1340,7 +1184,6 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
         import_metadata,
         delay_imports,
         delay_import_metadata,
-        clr_runtime,
         exports,
         export_metadata,
         relocation_blocks,
@@ -1502,39 +1345,6 @@ mod tests {
         b
     }
 
-    fn pe_with_clr_metadata(pe32_image: bool) -> Vec<u8> {
-        let mut b = if pe32_image { pe32() } else { pe64() };
-        let directories_offset = if pe32_image {
-            0x98 + 96
-        } else {
-            0x98 + 112
-        };
-        let clr_directory = directories_offset + 14 * 8;
-        b[clr_directory..clr_directory + 4].copy_from_slice(&0x1000u32.to_le_bytes());
-        b[clr_directory + 4..clr_directory + 8].copy_from_slice(&72u32.to_le_bytes());
-
-        // IMAGE_COR20_HEADER (72 bytes).
-        b[0x200..0x204].copy_from_slice(&72u32.to_le_bytes());
-        b[0x204..0x206].copy_from_slice(&2u16.to_le_bytes());
-        b[0x206..0x208].copy_from_slice(&5u16.to_le_bytes());
-        b[0x208..0x20c].copy_from_slice(&0x1080u32.to_le_bytes());
-        b[0x20c..0x210].copy_from_slice(&0x50u32.to_le_bytes());
-        let flags = 0x0000_0001u32 | 0x0000_0002 | 0x0000_0008;
-        b[0x210..0x214].copy_from_slice(&flags.to_le_bytes());
-        b[0x214..0x218].copy_from_slice(&0x0600_0001u32.to_le_bytes());
-
-        // Minimal bounded CLR metadata root with one declared stream.
-        b[0x280..0x284].copy_from_slice(b"BSJB");
-        b[0x284..0x286].copy_from_slice(&1u16.to_le_bytes());
-        b[0x286..0x288].copy_from_slice(&1u16.to_le_bytes());
-        b[0x288..0x28c].copy_from_slice(&0u32.to_le_bytes());
-        b[0x28c..0x290].copy_from_slice(&12u32.to_le_bytes());
-        b[0x290..0x29c].copy_from_slice(b"v4.0.30319\0\0");
-        b[0x29c..0x29e].copy_from_slice(&0u16.to_le_bytes());
-        b[0x29e..0x2a0].copy_from_slice(&1u16.to_le_bytes());
-        b
-    }
-
     fn pe64_with_one_relocation_block(block_size: u32) -> Vec<u8> {
         let mut b = pe64();
         let reloc_dir = 0x98 + 112 + 5 * 8;
@@ -1677,71 +1487,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
-    fn extracts_clr_runtime_metadata_from_pe32_plus() {
-        let report = inspect(&pe_with_clr_metadata(false)).unwrap();
-        let clr = report.clr_runtime.unwrap();
-        assert_eq!(clr.header_rva, 0x1000);
-        assert_eq!(clr.header_size, 72);
-        assert_eq!(clr.major_runtime_version, 2);
-        assert_eq!(clr.minor_runtime_version, 5);
-        assert_eq!(clr.metadata_rva, 0x1080);
-        assert_eq!(clr.metadata_size, 0x50);
-        assert_eq!(clr.metadata_version, "v4.0.30319");
-        assert_eq!(clr.metadata_stream_count, 1);
-        assert_eq!(clr.flags, 0x0000_000b);
-        assert_eq!(clr.entry_point_token_or_rva, 0x0600_0001);
-        assert!(clr.il_only);
-        assert!(clr.requires_32bit);
-        assert!(!clr.prefers_32bit);
-        assert!(clr.strong_name_signed);
-        assert!(!clr.native_entry_point);
-    }
-
-    #[test]
-    fn extracts_clr_runtime_metadata_from_pe32() {
-        let report = inspect(&pe_with_clr_metadata(true)).unwrap();
-        assert_eq!(report.format, "PE32");
-        let clr = report.clr_runtime.unwrap();
-        assert_eq!(clr.metadata_version, "v4.0.30319");
-        assert!(clr.il_only);
-        assert!(clr.requires_32bit);
-    }
-
-    #[test]
-    fn rejects_clr_directory_smaller_than_cor20_header() {
-        let mut b = pe_with_clr_metadata(false);
-        let clr_directory = 0x98 + 112 + 14 * 8;
-        b[clr_directory + 4..clr_directory + 8]
-            .copy_from_slice(&64u32.to_le_bytes());
-        assert!(matches!(
-            inspect(&b),
-            Err(PeError::Invalid(
-                "CLR header directory is smaller than IMAGE_COR20_HEADER"
-            ))
-        ));
-    }
-
-    #[test]
-    fn rejects_invalid_clr_metadata_signature() {
-        let mut b = pe_with_clr_metadata(false);
-        b[0x280..0x284].copy_from_slice(b"NOPE");
-        assert!(matches!(
-            inspect(&b),
-            Err(PeError::Invalid("invalid CLR metadata signature"))
-        ));
-    }
-
-    #[test]
-    fn rejects_unbounded_clr_metadata_version_length() {
-        let mut b = pe_with_clr_metadata(false);
-        b[0x28c..0x290].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
-        assert!(matches!(
-            inspect(&b),
-            Err(PeError::Invalid("invalid CLR metadata version length"))
-        ));
-    }
-
     fn counts_valid_base_relocation_block() {
         let report = inspect(&pe64_with_one_relocation_block(12)).unwrap();
         assert_eq!(report.relocation_blocks, 1);

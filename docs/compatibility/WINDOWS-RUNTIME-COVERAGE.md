@@ -32,7 +32,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Dynamic module loading | Owned x86/x64 executables call `LoadLibraryW`/`GetProcAddress` for a companion DLL; Wine `+loaddll` must report the module, with a 1 MiB log cap and 45-second timeout; no API relay trace |
 | Multimedia | WinMM audio-device capability discovery and multimedia timer APIs |
 | Graphics | Direct3D 9/10/11/12 device/render/readback; DXVK and VKD3D-Proton paths where available |
-| Managed runtime | .NET Framework smoke application through the installed Wine-compatible runtime |
+| Managed runtime | CLR descriptor and metadata-root version/flags are extracted from PE32/PE32+ without execution; a separate .NET Framework smoke application runs through the installed Wine-compatible runtime |
 | Installer lifecycle | Owned MSI install, repair and uninstall fixtures |
 
 The Unicode file/mapping, Unicode environment, TLS, waitable timer, CNG
@@ -79,13 +79,17 @@ tracked separately.
 
 ## Next shared API gaps
 
-The read-only PE inspector now reports both ordinary imports and the PE
-Delay Import Descriptor table, including RVA-based and legacy VA-based
-descriptors. The Compatibility Test Lab also runs a controlled x86/x64
-`LoadLibraryW`/`GetProcAddress` fixture and verifies Wine `+loaddll` reports the
-separate DLL. That trace is limited to the owned fixture (1 MiB, 45 seconds);
-it is not a general trace of arbitrary applications or individual API calls.
-User-initiated real-application module profiling remains follow-up work.
+The read-only PE inspector now reports ordinary imports, the PE Delay Import
+Descriptor table (including RVA-based and legacy VA-based descriptors), and
+the CLR/COM descriptor plus bounded CLR metadata-root version and flags. A CLR
+header is evidence that the PE declares the CLR execution model; its metadata
+version is not an exact .NET Framework target and does not prove that a
+compatible runtime is installed. The Compatibility Test Lab also runs a
+controlled x86/x64 `LoadLibraryW`/`GetProcAddress` fixture and verifies Wine
+`+loaddll` reports the separate DLL. That trace is limited to the owned fixture
+(1 MiB, 45 seconds); it is not a general trace of arbitrary applications or
+individual API calls. User-initiated real-application module profiling remains
+follow-up work.
 
 After this batch is validated, expand the shared compatibility matrix around
 full Schannel TLS handshakes and system trust-store/revocation behavior,

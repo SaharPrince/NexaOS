@@ -35,6 +35,10 @@ class WindowsExecutableHints:
     graphics_requirement: str
     imported_libraries: tuple[str, ...]
     delay_imported_libraries: tuple[str, ...] = ()
+    managed_runtime: str | None = None
+    clr_header_version: str | None = None
+    clr_metadata_version: str | None = None
+    clr_flags: int | None = None
     detection_basis: str = "static_pe_imports"
 
 
@@ -166,11 +170,83 @@ class NexaAppInspector:
         imported_libraries = tuple(
             sorted(set(normal_libraries).union(delay_libraries), key=str.casefold)
         )
+
+        managed_runtime: str | None = None
+        clr_header_version: str | None = None
+        clr_metadata_version: str | None = None
+        clr_flags: int | None = None
+        raw_clr = report.get("clr_runtime")
+        if raw_clr is not None:
+            if not isinstance(raw_clr, dict):
+                raise PeInspectionError("The PE inspector returned malformed CLR runtime metadata.")
+
+            def unsigned_integer(value: object, maximum: int, label: str) -> int:
+                if type(value) is not int or not 0 <= value <= maximum:
+                    raise PeInspectionError(
+                        f"The PE inspector returned an invalid CLR {label}."
+                    )
+                return value
+
+            header_size = unsigned_integer(raw_clr.get("header_size"), 0xFFFFFFFF, "header size")
+            major = unsigned_integer(
+                raw_clr.get("major_runtime_version"), 0xFFFF, "major version"
+            )
+            minor = unsigned_integer(
+                raw_clr.get("minor_runtime_version"), 0xFFFF, "minor version"
+            )
+            metadata_size = unsigned_integer(
+                raw_clr.get("metadata_size"), 0xFFFFFFFF, "metadata size"
+            )
+            stream_count = unsigned_integer(
+                raw_clr.get("metadata_stream_count"), 64, "metadata stream count"
+            )
+            clr_flags = unsigned_integer(raw_clr.get("flags"), 0xFFFFFFFF, "flags")
+            unsigned_integer(raw_clr.get("header_rva"), 0xFFFFFFFF, "header RVA")
+            unsigned_integer(raw_clr.get("metadata_rva"), 0xFFFFFFFF, "metadata RVA")
+            unsigned_integer(
+                raw_clr.get("entry_point_token_or_rva"),
+                0xFFFFFFFF,
+                "entry point token or RVA",
+            )
+            metadata_version = raw_clr.get("metadata_version")
+            if (
+                header_size < 72
+                or metadata_size < 20
+                or not 1 <= stream_count <= 64
+                or not isinstance(metadata_version, str)
+                or not metadata_version
+                or len(metadata_version) > 256
+                or "\x00" in metadata_version
+                or not metadata_version.isascii()
+            ):
+                raise PeInspectionError("The PE inspector returned invalid CLR runtime metadata.")
+
+            expected_flag_fields = {
+                "il_only": bool(clr_flags & 0x00000001),
+                "requires_32bit": bool(clr_flags & 0x00000002),
+                "strong_name_signed": bool(clr_flags & 0x00000008),
+                "native_entry_point": bool(clr_flags & 0x00000010),
+                "prefers_32bit": bool(clr_flags & 0x00020000),
+            }
+            for key, expected in expected_flag_fields.items():
+                if type(raw_clr.get(key)) is not bool or raw_clr[key] is not expected:
+                    raise PeInspectionError(
+                        f"The PE inspector returned inconsistent CLR {key} metadata."
+                    )
+
+            managed_runtime = "clr"
+            clr_header_version = f"{major}.{minor}"
+            clr_metadata_version = metadata_version
+
         return WindowsExecutableHints(
             architecture=architecture,
             graphics_requirement=cls._graphics_requirement(imported_libraries),
             imported_libraries=imported_libraries,
             delay_imported_libraries=delay_libraries,
+            managed_runtime=managed_runtime,
+            clr_header_version=clr_header_version,
+            clr_metadata_version=clr_metadata_version,
+            clr_flags=clr_flags,
             detection_basis=(
                 "static_and_delay_load_pe_imports"
                 if delay_libraries

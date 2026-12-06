@@ -35,6 +35,7 @@ class NexaAppInspectorTests(unittest.TestCase):
         machine_raw: int = 0x8664,
         imports: list[dict] | None = None,
         delay_imports: list[dict] | None = None,
+        clr_runtime: dict | None = None,
         execution: str = "NOT_ATTEMPTED",
     ) -> str:
         return json.dumps({
@@ -43,6 +44,7 @@ class NexaAppInspectorTests(unittest.TestCase):
             "machine_raw": machine_raw,
             "imports": imports or [],
             "delay_imports": delay_imports or [],
+            "clr_runtime": clr_runtime,
         })
 
     def inspector(self, runner):
@@ -133,6 +135,64 @@ class NexaAppInspectorTests(unittest.TestCase):
             )
         ).inspect(self.executable)
         self.assertEqual(hints.graphics_requirement, "none")
+
+    def test_detects_clr_managed_executable_without_guessing_framework_target(self) -> None:
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0,
+                stdout=self.report(clr_runtime=        return json.dumps({
+            "header_rva": 0x1000,
+            "header_size": 72,
+            "major_runtime_version": 2,
+            "minor_runtime_version": 5,
+            "metadata_rva": 0x1080,
+            "metadata_size": 0x50,
+            "metadata_version": "v4.0.30319",
+            "metadata_stream_count": 5,
+            "flags": 0x0000000B,
+            "entry_point_token_or_rva": 0x06000001,
+            "il_only": True,
+            "requires_32bit": True,
+            "prefers_32bit": False,
+            "strong_name_signed": True,
+            "native_entry_point": False,
+        })),
+                stderr="",
+            )
+        ).inspect(self.executable)
+
+        self.assertEqual(hints.managed_runtime, "clr")
+        self.assertEqual(hints.clr_header_version, "2.5")
+        self.assertEqual(hints.clr_metadata_version, "v4.0.30319")
+        self.assertEqual(hints.clr_flags, 0x0000000B)
+
+    def test_rejects_inconsistent_clr_runtime_flag_metadata(self) -> None:
+        clr =         return json.dumps({
+            "header_rva": 0x1000,
+            "header_size": 72,
+            "major_runtime_version": 2,
+            "minor_runtime_version": 5,
+            "metadata_rva": 0x1080,
+            "metadata_size": 0x50,
+            "metadata_version": "v4.0.30319",
+            "metadata_stream_count": 5,
+            "flags": 0x0000000B,
+            "entry_point_token_or_rva": 0x06000001,
+            "il_only": True,
+            "requires_32bit": True,
+            "prefers_32bit": False,
+            "strong_name_signed": True,
+            "native_entry_point": False,
+        })
+        clr["requires_32bit"] = False
+        with self.assertRaisesRegex(PeInspectionError, "inconsistent CLR requires_32bit"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0,
+                    stdout=self.report(clr_runtime=clr),
+                    stderr="",
+                )
+            ).inspect(self.executable)
 
     def test_accepts_x86_and_rejects_unsupported_machine_types(self) -> None:
         x86 = self.report(machine="x86", machine_raw=0x014C)
