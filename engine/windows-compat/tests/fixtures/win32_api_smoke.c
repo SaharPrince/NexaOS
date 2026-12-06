@@ -174,26 +174,35 @@ static int test_process_creation(void) {
 
 static int test_unicode_file_and_memory_mapping(void) {
     WCHAR directory[MAX_PATH] = {0};
+    WCHAR unique_directory[MAX_PATH] = {0};
     WCHAR path[MAX_PATH] = {0};
-    DWORD directory_length = GetTempPathW((DWORD)(sizeof(directory) / sizeof(directory[0])), directory);
+    DWORD directory_length = GetTempPathW(
+        (DWORD)(sizeof(directory) / sizeof(directory[0])), directory
+    );
     if (directory_length == 0 || directory_length >= MAX_PATH) {
         return fail_win32("GetTempPathW");
     }
-    if (GetTempFileNameW(directory, L"nxa", 0, path) == 0) {
+    if (GetTempFileNameW(directory, L"nxa", 0, unique_directory) == 0) {
         return fail_win32("GetTempFileNameW(W)");
     }
-    if (!DeleteFileW(path)) {
+    if (!DeleteFileW(unique_directory)) {
         return fail_win32("DeleteFileW(temp placeholder)");
     }
+    if (!CreateDirectoryW(unique_directory, NULL)) {
+        return fail_win32("CreateDirectoryW(temp directory)");
+    }
 
-    static const WCHAR unicode_suffix[] = L".NexaOS-\x00e9-\x6d4b\x8bd5.tmp";
-    size_t path_length = wcslen(path);
-    size_t suffix_length = (sizeof(unicode_suffix) / sizeof(unicode_suffix[0])) - 1;
-    if (path_length + suffix_length + 1 > (sizeof(path) / sizeof(path[0]))) {
+    static const WCHAR unicode_name[] = L"\\NexaOS-\x00e9-\x6d4b\x8bd5.tmp";
+    size_t directory_path_length = wcslen(unique_directory);
+    size_t name_length = (sizeof(unicode_name) / sizeof(unicode_name[0])) - 1;
+    if (directory_path_length + name_length + 1
+        > (sizeof(path) / sizeof(path[0]))) {
         fprintf(stderr, "Unicode temporary file path exceeded MAX_PATH\n");
+        RemoveDirectoryW(unique_directory);
         return 0;
     }
-    wcscat(path, unicode_suffix);
+    wcscpy(path, unique_directory);
+    wcscat(path, unicode_name);
 
     static const char payload[] = "NexaOS memory-mapped file compatibility data";
     char readback[sizeof(payload)] = {0};
@@ -202,6 +211,9 @@ static int test_unicode_file_and_memory_mapping(void) {
         FILE_ATTRIBUTE_TEMPORARY, NULL
     );
     if (file == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        RemoveDirectoryW(unique_directory);
+        SetLastError(error);
         return fail_win32("CreateFileW(Unicode path)");
     }
 
@@ -266,7 +278,11 @@ cleanup:
     if (mapping != NULL) CloseHandle(mapping);
     CloseHandle(file);
     if (!DeleteFileW(path) && ok) {
+        RemoveDirectoryW(unique_directory);
         return fail_win32("DeleteFileW(Unicode file)");
+    }
+    if (!RemoveDirectoryW(unique_directory) && ok) {
+        return fail_win32("RemoveDirectoryW(temp directory)");
     }
     return ok;
 }
