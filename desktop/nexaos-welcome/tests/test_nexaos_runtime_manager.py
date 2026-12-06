@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from nexaos_runtime_manager import (
     APT_GET,
@@ -185,6 +187,12 @@ class NexaRuntimeManagerTests(unittest.TestCase):
                 payload.write_bytes(b"verified component fixture")
             (runtime / "setup_vkd3d_proton.sh").chmod(0o700)
 
+            mono_directory = root / "mono"
+            mono_directory.mkdir(parents=True)
+            mono_payload = mono_directory / "wine-mono-10.4.1-x86.msi"
+            mono_bytes = b"pinned wine mono test fixture"
+            mono_payload.write_bytes(mono_bytes)
+
             umu = Path(directory) / "umu-run"
             umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
             umu.chmod(0o700)
@@ -198,14 +206,22 @@ class NexaRuntimeManagerTests(unittest.TestCase):
                     )
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-            manager = NexaRuntimeManager(
-                process_runner=package_runner,
-                trusted_program=lambda _path: True,
-                trusted_artifact=lambda path: path.exists() and not path.is_symlink(),
-                wine_root=root,
-                umu_executable=umu,
-            )
-            components = manager.inspect_upstream_components()
+            with patch("nexaos_runtime_manager.WINE_MONO_SIZE", len(mono_bytes)), patch(
+                "nexaos_runtime_manager.WINE_MONO_SHA256", hashlib.sha256(mono_bytes).hexdigest()
+            ):
+                manager = NexaRuntimeManager(
+                    process_runner=package_runner,
+                    trusted_program=lambda _path: True,
+                    trusted_artifact=lambda path: path.exists() and not path.is_symlink(),
+                    wine_root=root,
+                    umu_executable=umu,
+                )
+                components = manager.inspect_upstream_components()
+                self.assertTrue(components.wine_mono_available)
+                self.assertEqual(components.wine_mono_version, "10.4.1")
+                mono_payload.write_bytes(b"tampered Wine Mono payload")
+                corrupted = manager.inspect_upstream_components()
+                self.assertFalse(corrupted.wine_mono_available)
             self.assertTrue(components.vkd3d_proton_available)
             self.assertEqual(components.vkd3d_proton_version, "3.2")
             self.assertTrue(components.umu_available)
