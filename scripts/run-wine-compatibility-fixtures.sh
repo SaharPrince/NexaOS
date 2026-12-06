@@ -207,7 +207,9 @@ run_msi_installer_suite() {
         repair_status=$?
         repair_details=""
         if [[ -s "$repair_log" ]]; then
-            repair_details="$(grep -Ei 'error|return value 3|repair|product|failed|not supported' "$repair_log" | tail -20 || true)"
+            repair_details="$(tail -60 "$repair_log" || true)"
+        else
+            repair_details="MSI verbose log was not created at $repair_log"
         fi
         if [[ -n "$failure_reason" ]]; then
             failure_reason="$failure_reason; MSI repair failed (exit $repair_status)"
@@ -366,10 +368,9 @@ run_real_app_notepadpp() {
         printf 'FAIL: %s Notepad++ installer completed but executable is missing\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    if ! find "$target_dir" -type f -iname 'scilexer.dll' -print -quit | grep -q .; then
-        printf 'FAIL: %s Notepad++ installation is missing SciLexer.dll\n' "$label" >&2
-        FAILED=$((FAILED + 1)); return 1
-    fi
+    # Notepad++ 8.9.9.1 links its Scintilla editor component into
+    # Notepad++.exe; a separate SciLexer.dll is not a required runtime file.
+    printf 'Notepad++ executable verified: %s (%s bytes)\n' "$app_path" "$(stat -c '%s' "$app_path")"
 
     mkdir -p -- "$prefix/drive_c/NexaOSCompat"
     printf 'NexaOS Notepad++ real-application GUI smoke test\n' \
