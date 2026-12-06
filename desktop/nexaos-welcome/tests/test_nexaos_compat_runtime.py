@@ -278,26 +278,35 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(plan.backend, "wine")
         self.assertTrue(plan.launch_permitted)
 
-    def test_umu_only_host_is_not_given_a_launchable_desktop_plan(self) -> None:
+    def test_umu_only_host_gets_a_launchable_generic_windows_plan(self) -> None:
         system = self.root / "system"
         system.mkdir()
         umu = system / "umu-run"
         umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
         umu.chmod(0o700)
 
+        class VulkanReadyRuntimeManager:
+            @staticmethod
+            def host_supports_vulkan_13() -> bool:
+                return True
+
         def process_runner(_command, **kwargs):
             payload = json.loads(kwargs["input"])
             self.assertEqual(payload["request"]["workload"], "windows_application")
-            self.assertEqual(payload["inventory"]["backends"], [])
+            self.assertEqual(
+                [item["kind"] for item in payload["inventory"]["backends"]],
+                ["umu_proton"],
+            )
+            self.assertTrue(payload["inventory"]["backends"][0]["vkd3d_proton_available"])
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps({
                     "protocol_version": 1,
                     "plan": {
-                        "status": "backend_unavailable",
-                        "backend": None,
-                        "graphics": None,
-                        "launch_permitted": False,
+                        "status": "ready",
+                        "backend": "umu_proton",
+                        "graphics": "none",
+                        "launch_permitted": True,
                     },
                 }),
                 stderr="",
@@ -309,9 +318,11 @@ class NexaCompatClientTests(unittest.TestCase):
             anti_cheat="not_required",
             system_path=str(system),
             runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
+            runtime_manager=VulkanReadyRuntimeManager(),
         )
-        self.assertEqual(plan.status, "backend_unavailable")
-        self.assertFalse(plan.launch_permitted)
+        self.assertEqual(plan.status, "ready")
+        self.assertEqual(plan.backend, "umu_proton")
+        self.assertTrue(plan.launch_permitted)
 
     def test_graphics_inventory_requires_verified_host_vulkan_capability(self) -> None:
         system = self.root / "system"
