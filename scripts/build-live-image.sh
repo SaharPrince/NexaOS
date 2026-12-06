@@ -89,7 +89,7 @@ fi
 
 python3 "$ROOT_DIR/scripts/update-anti-cheat-catalogue.py" --check
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_runtime_manager.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_runtime_manager.py nexaos_app_inspector.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
@@ -157,6 +157,9 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_runtime_manager.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_runtime_manager.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_app_inspector.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_app_inspector.py"
 RUNTIME_FETCHERS_DEST="$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/runtime-fetchers"
 install -D -m 0644 \
     "$ROOT_DIR/scripts/fetch-wine-mono-runtime.sh" \
@@ -202,11 +205,15 @@ sudo chmod 0644 -- "$UMU_PACKAGE_DEST"
 (
     cd "$ROOT_DIR"
     cargo build --locked --release -p nexa-compat --bin nexa-compat
+    cargo build --locked --release -p nexa-inspect --bin nexa-inspect
     cargo build --locked --release -p nexa-desktop-shell --bin nexa-desktop-controller
 )
 install -D -m 0755 \
     "$ROOT_DIR/target/release/nexa-compat" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-compat"
+install -D -m 0755 \
+    "$ROOT_DIR/target/release/nexa-inspect" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-inspect"
 install -D -m 0755 \
     "$ROOT_DIR/target/release/nexa-desktop-controller" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-desktop-controller"
