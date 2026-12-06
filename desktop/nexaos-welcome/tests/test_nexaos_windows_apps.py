@@ -121,15 +121,20 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.msi_path = self.root / "sample-installer.msi"
         self.msi_path.write_bytes(b"fixture MSI payload")
         self.wine = self.root / "wine"
+        self.winetricks = self.root / "winetricks"
         self.wine.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        self.winetricks.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
         self.wine.chmod(0o700)
+        self.winetricks.chmod(0o700)
         self.calls: list[tuple[list[str], dict]] = []
 
         def launcher(command, **kwargs):
             self.calls.append((list(command), kwargs))
             return SimpleNamespace(pid=1234, poll=lambda: None)
 
-        self.runner = WindowsAppRunner(self.wine, launcher=launcher)
+        self.runner = WindowsAppRunner(
+            self.wine, winetricks_path=self.winetricks, launcher=launcher
+        )
         self.prefix = WinePrefix(
             name="desktop-apps",
             architecture="win64",
@@ -237,9 +242,29 @@ class WindowsAppRunnerTests(unittest.TestCase):
     def test_opens_only_the_supported_wine_maintenance_tools(self) -> None:
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             self.runner.open_wine_tool("uninstaller", self.prefix)
+            self.runner.open_wine_tool("winecfg", self.prefix)
         self.assertEqual(self.calls[0][0], [str(self.wine.resolve()), "uninstaller"])
+        self.assertEqual(self.calls[1][0], [str(self.wine.resolve()), "winecfg"])
         with self.assertRaises(WindowsAppError):
             self.runner.open_wine_tool("arbitrary-command", self.prefix)
+
+    def test_opens_upstream_winetricks_with_selected_prefix(self) -> None:
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            process = self.runner.open_winetricks(self.prefix)
+        self.assertEqual(process.pid, 1234)
+        command, options = self.calls[0]
+        self.assertEqual(command, [str(self.winetricks.resolve())])
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["WINEARCH"], "win64")
+
+    def test_winetricks_requires_installed_executable(self) -> None:
+        runner = WindowsAppRunner(
+            self.wine, winetricks_path=self.root / "missing-winetricks",
+            launcher=lambda *_args, **_kwargs: self.fail("missing Winetricks was launched"),
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaises(WindowsAppError):
+                runner.open_winetricks(self.prefix)
 
 
 if __name__ == "__main__":

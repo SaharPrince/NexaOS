@@ -307,9 +307,14 @@ class WindowsAppRunner:
     def __init__(
         self,
         wine_path: Path | None = None,
+        winetricks_path: Path | None = None,
         launcher: Callable | None = None,
     ) -> None:
         self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
+        self.winetricks_path = (
+            Path(winetricks_path) if winetricks_path is not None
+            else Path("/usr/bin/winetricks")
+        )
         self._launcher = launcher or subprocess.Popen
 
     def _resolve_wine(self) -> Path:
@@ -427,6 +432,16 @@ class WindowsAppRunner:
         command = [str(wine), tool]
         return self._start(command, prefix, working_directory=Path.home())
 
+    def open_winetricks(self, prefix: WinePrefix):
+        """Open the system Winetricks GUI for the selected Wine prefix."""
+        try:
+            executable = self.winetricks_path.resolve(strict=True)
+        except OSError as error:
+            raise WindowsAppError(f"Winetricks is not installed: {error}") from error
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            raise WindowsAppError("The system Winetricks command is missing or not executable.")
+        return self._start([str(executable)], prefix, working_directory=Path.home())
+
 
 class WindowsAppManagerDialog(QDialog):
     """Register and launch Windows apps through Wine in managed prefixes."""
@@ -489,10 +504,13 @@ class WindowsAppManagerDialog(QDialog):
         layout.addWidget(self.status_label)
 
         actions = QHBoxLayout()
+        tools = QHBoxLayout()
         self.add_button = QPushButton("Add installed app…")
         self.install_button = QPushButton("Install EXE/MSI…")
         self.run_button = QPushButton("Launch")
         self.uninstall_button = QPushButton("Wine uninstaller…")
+        self.configure_button = QPushButton("Wine configuration…")
+        self.winetricks_button = QPushButton("Windows components (Winetricks)…")
         self.remove_button = QPushButton("Remove shortcut")
         self.refresh_button = QPushButton("Refresh")
         self.close_button = QPushButton("Close")
@@ -500,16 +518,22 @@ class WindowsAppManagerDialog(QDialog):
         self.install_button.clicked.connect(self.install_program)
         self.run_button.clicked.connect(self.launch_selected)
         self.uninstall_button.clicked.connect(self.open_uninstaller)
+        self.configure_button.clicked.connect(self.open_wine_configuration)
+        self.winetricks_button.clicked.connect(self.open_winetricks)
         self.remove_button.clicked.connect(self.remove_selected)
         self.refresh_button.clicked.connect(self.refresh)
         self.close_button.clicked.connect(self.accept)
         for button in (
-            self.add_button, self.install_button, self.run_button,
-            self.uninstall_button, self.remove_button, self.refresh_button,
-            self.close_button,
+            self.add_button, self.install_button, self.run_button, self.remove_button,
         ):
             actions.addWidget(button)
+        for button in (
+            self.uninstall_button, self.configure_button, self.winetricks_button,
+            self.refresh_button, self.close_button,
+        ):
+            tools.addWidget(button)
         layout.addLayout(actions)
+        layout.addLayout(tools)
         self.refresh()
 
     def _current_prefix(self) -> WinePrefix | None:
@@ -588,6 +612,8 @@ class WindowsAppManagerDialog(QDialog):
         self.install_button.setEnabled(has_prefix)
         self.run_button.setEnabled(has_app)
         self.uninstall_button.setEnabled(has_prefix)
+        self.configure_button.setEnabled(has_prefix)
+        self.winetricks_button.setEnabled(has_prefix)
         self.remove_button.setEnabled(has_app)
 
     def _record_process(self, process) -> None:
@@ -696,6 +722,26 @@ class WindowsAppManagerDialog(QDialog):
             self._record_process(process)
         except WindowsAppError as error:
             QMessageBox.warning(self, "Wine uninstaller unavailable", str(error))
+
+    def open_wine_configuration(self) -> None:
+        prefix = self._current_prefix()
+        if prefix is None:
+            return
+        try:
+            process = self.runner.open_wine_tool("winecfg", prefix)
+            self._record_process(process)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Wine configuration unavailable", str(error))
+
+    def open_winetricks(self) -> None:
+        prefix = self._current_prefix()
+        if prefix is None:
+            return
+        try:
+            process = self.runner.open_winetricks(prefix)
+            self._record_process(process)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Winetricks unavailable", str(error))
 
     def remove_selected(self) -> None:
         app = self._selected_application()

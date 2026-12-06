@@ -7,7 +7,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
-- A Windows Applications manager for registering installed `.exe`/`.com` programs, installing `.exe`/`.msi` packages, launching through Wine, and opening Wine's uninstaller.
+- A Windows Applications manager for registering installed `.exe`/`.com` programs, installing `.exe`/`.msi` packages, launching through Wine, and opening Wine's uninstaller, `winecfg`, and the upstream Winetricks component manager for the selected prefix.
 - Wine prefix management, Steam/Proton discovery, and Lutris integration for supported non-Steam game libraries.
 - A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
 - A headless self-test mode used by CI to construct the UI and verify the file browser and Compatibility Test Lab entry point.

@@ -31,7 +31,12 @@ and Lutris clients.
 The Windows Applications manager registers installed `.exe`/`.com` programs
 against a selected NexaOS-managed Wine prefix, launches those programs through
 the system Wine runtime, starts `.exe`/`.msi` installers, and opens Wine's
-uninstaller. It passes paths as individual process arguments and never builds
+uninstaller and configuration tools. Its **Windows components (Winetricks)**
+action opens the upstream Winetricks GUI with the selected prefix in
+`WINEPREFIX`, so the user can install supported redistributables, fonts, DLLs,
+and configuration verbs using Winetricks' own catalog and license prompts.
+NexaOS does not bundle third-party DLL files or maintain a parallel installer
+catalog. It passes paths as individual process arguments and never builds
 shell command strings. Users can create separate 32-bit and 64-bit prefixes;
 Wine's normal WoW64 behavior allows many 32-bit applications to run in a 64-bit
 prefix. A prefix is not a security sandbox: Windows applications currently run
