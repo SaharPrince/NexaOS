@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from nexaos_compat_runtime import CompatibilityPlan, NexaCompatError
 from nexaos_compat_launchers import (
-    NonSteamGameProfile,
-    SteamGameProfile,
+    UmuWorkloadProfile,
+    SteamManagedWorkloadReference,
     SteamProtonAdapter,
     UmuProtonAdapter,
 )
@@ -23,7 +23,7 @@ class UmuProtonAdapterTests(unittest.TestCase):
         self.runtime = Path(self.temporary.name) / "umu-run"
         self.runtime.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         self.runtime.chmod(0o700)
-        self.game = Path(self.temporary.name) / "Game.exe"
+        self.game = Path(self.temporary.name) / "Workload.exe"
         self.game.write_bytes(b"MZ-test-executable")
         self.calls: list[tuple[list[str], dict]] = []
 
@@ -38,7 +38,7 @@ class UmuProtonAdapterTests(unittest.TestCase):
         )
         self.profile = NonSteamGameProfile(
             profile_id="sample-game",
-            game_id="umu-sample-game",
+            workload_id="umu-sample-game",
             executable=self.game,
             arguments=("-windowed", "--config", "user settings.ini"),
             store="gog",
@@ -95,7 +95,7 @@ class UmuProtonAdapterTests(unittest.TestCase):
                     self.adapter.launch(self.profile, plan)
         self.assertEqual(self.calls, [])
 
-    def test_rejects_path_traversal_invalid_game_id_and_unsupported_store(self) -> None:
+    def test_rejects_path_traversal_invalid_workload_id_and_unsupported_store(self) -> None:
         invalid_profiles = (
             NonSteamGameProfile("../escape", "umu-game", self.game),
             NonSteamGameProfile("sample-game", "../escape", self.game),
@@ -111,7 +111,7 @@ class UmuProtonAdapterTests(unittest.TestCase):
         missing = NonSteamGameProfile(
             "missing-game", "umu-missing", self.game.with_name("missing.exe")
         )
-        not_exe = Path(self.temporary.name) / "game.bin"
+        not_exe = Path(self.temporary.name) / "workload.bin"
         not_exe.write_bytes(b"game")
         wrong_type = NonSteamGameProfile("wrong-type", "umu-wrong", not_exe)
         for profile in (missing, wrong_type):
