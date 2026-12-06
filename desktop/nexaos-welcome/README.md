@@ -7,7 +7,8 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
-- A Windows Applications manager for registering installed `.exe`/`.com` programs, installing `.exe`/`.msi` packages, launching through Wine, and opening Wine's uninstaller, `winecfg`, and the upstream Winetricks component manager for the selected prefix.
+- A Windows Applications manager with automatic install/setup: it creates a dedicated Wine prefix, runs the selected EXE/MSI installer, scans common install folders, registers the likely main executable, and can launch it. Manual prefix creation and EXE registration remain available as advanced recovery paths.
+- Per-prefix Wine configuration, uninstaller, and upstream Winetricks component management.
 - Wine prefix management, Steam/Proton discovery, and Lutris integration for supported non-Steam game libraries.
 - A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
 - A headless self-test mode used by CI to construct the UI and verify the file browser and Compatibility Test Lab entry point.
@@ -20,7 +21,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - The browser does not open, modify, rename, delete, copy, move, or execute existing files. Double-clicking a folder navigates; selecting a regular file only shows a status message; a .exe selection uses the preview-only Rust controller.
 - The sole write operation is creating a new child folder in the current directory. The name must be one valid path component; creation is descriptor-relative, does not follow symbolic links, and never overwrites an existing item.
 - The Compatibility Test Lab has no file picker or caller-supplied executable or installer path. It runs only NexaOS-owned PE fixtures and two fixed MSI packages from a system fixture directory.
-- The Windows Applications manager has its own explicit file picker and launches user-selected programs through Wine. Those programs run with the logged-in user's normal Linux permissions; a Wine prefix is not a sandbox. Only run installers and applications from sources you trust. Per-application isolation is a later hardening milestone.
+- The automatic Windows application setup asks the user to select an installer and confirm the operation, then creates a dedicated prefix, initializes Wine, runs the installer, scans common installation locations, registers the likely main executable, and offers to launch it. License, account, activation, and publisher-specific prompts remain interactive when the installer requires them. Programs run with the logged-in user's normal Linux permissions; a Wine prefix is not a sandbox. Per-application isolation is a later hardening milestone.
 - No file association is registered for .exe files.
 - The Python browser calls a fixed, unprivileged Rust controller helper using bounded JSON, a structured argument array, closed inherited file descriptors, and a short timeout. The helper remains preview-only and never starts a process.
 - Lab runs use disposable Wine prefixes under `/tmp`, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QThread, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -443,6 +443,260 @@ class WindowsAppRunner:
         return self._start([str(executable)], prefix, working_directory=Path.home())
 
 
+
+@dataclass(frozen=True)
+class WindowsAppCandidate:
+    """A likely main application executable found after an installation."""
+    name: str
+    executable: Path
+    score: int
+
+
+@dataclass(frozen=True)
+class AutomaticInstallResult:
+    """Result of provisioning a dedicated prefix and running one installer."""
+    app_name: str
+    prefix: WinePrefix
+    installer_returncode: int
+    candidates: tuple[WindowsAppCandidate, ...]
+
+
+class WindowsAppAutoSetup:
+    """Automatically create a prefix, run an installer, and discover launch targets."""
+
+    MAX_SCAN_ENTRIES = 30_000
+    MAX_SCAN_DEPTH = 14
+    MAX_CANDIDATES = 50
+    SKIPPED_EXECUTABLE_NAMES = {
+        "uninstall.exe", "uninstaller.exe", "setup.exe", "update.exe",
+        "updater.exe", "crashpad_handler.exe", "maintenancetool.exe",
+        "msiexec.exe", "wineboot.exe", "winecfg.exe", "explorer.exe",
+        "regedit.exe", "notepad.exe", "cmd.exe", "rundll32.exe",
+        "dxsetup.exe", "vcredist.exe", "vc_redist.x64.exe", "vc_redist.x86.exe",
+    }
+
+    def __init__(
+        self,
+        prefix_manager: WinePrefixManager | None = None,
+        runner: WindowsAppRunner | None = None,
+    ) -> None:
+        self.prefix_manager = prefix_manager or WinePrefixManager()
+        self.runner = runner or WindowsAppRunner()
+
+    @staticmethod
+    def validate_installer(installer: Path | str) -> Path:
+        selected = Path(installer).expanduser()
+        if not selected.is_absolute():
+            raise WindowsAppError("Choose an installer using an absolute file path.")
+        try:
+            info = selected.lstat()
+        except OSError as error:
+            raise WindowsAppError(f"The selected installer is unavailable: {error}") from error
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or not stat.S_ISREG(info.st_mode)
+            or info.st_size <= 0
+        ):
+            raise WindowsAppError("The installer must be a non-empty regular file, not a symbolic link.")
+        if selected.suffix.lower() not in _INSTALLER_EXTENSIONS:
+            raise WindowsAppError("Choose a Windows .exe or .msi installer.")
+        return selected.resolve(strict=True)
+
+    def allocate_prefix_name(self, app_name: str) -> str:
+        normalized = WindowsAppRegistry.validate_name(app_name)
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", normalized.strip()).strip(".-_").lower()
+        slug = (slug or "windows-app")[:38]
+        existing = {item.name.casefold() for item in self.prefix_manager.list_prefixes()}
+        candidate = slug
+        suffix = 2
+        while candidate.casefold() in existing:
+            tail = f"-{suffix}"
+            candidate = f"{slug[:48 - len(tail)]}{tail}"
+            suffix += 1
+        return candidate
+
+    @classmethod
+    def discover_installed_executables(
+        cls,
+        prefix: WinePrefix,
+        app_name: str = "",
+    ) -> tuple[WindowsAppCandidate, ...]:
+        """Scan common app install folders without following links or unbounded traversal."""
+        root = Path(prefix.path) / "drive_c"
+        try:
+            root_info = root.lstat()
+        except OSError:
+            return ()
+        if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
+            return ()
+
+        scan_roots: list[tuple[Path, int]] = [
+            (root / "Program Files", 100),
+            (root / "Program Files (x86)", 100),
+            (root / "Games", 90),
+            (root / "ProgramData", 45),
+        ]
+        users = root / "users"
+        try:
+            user_entries = list(os.scandir(users))
+        except OSError:
+            user_entries = []
+        for entry in user_entries[:100]:
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode):
+                user_root = Path(entry.path)
+                scan_roots.append((user_root / "AppData" / "Local" / "Programs", 85))
+                scan_roots.append((user_root / "AppData" / "Local", 65))
+                scan_roots.append((user_root / "AppData" / "Roaming", 55))
+
+        pending = [
+            (directory, 0, score)
+            for directory, score in scan_roots
+            if directory.is_dir() and not directory.is_symlink()
+        ]
+        candidates: dict[str, WindowsAppCandidate] = {}
+        scanned = 0
+        preferred = re.sub(r"[^a-z0-9]+", "", app_name.casefold())
+
+        while pending and scanned < cls.MAX_SCAN_ENTRIES:
+            directory, depth, base_score = pending.pop()
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        scanned += 1
+                        if scanned > cls.MAX_SCAN_ENTRIES:
+                            break
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            if (
+                                depth < cls.MAX_SCAN_DEPTH
+                                and entry.name.casefold() not in {
+                                    "windows", "temp", "tmp", "cache", "caches",
+                                    "crashdumps", "internet explorer",
+                                }
+                            ):
+                                pending.append((Path(entry.path), depth + 1, base_score))
+                            continue
+                        if not stat.S_ISREG(info.st_mode):
+                            continue
+                        if Path(entry.name).suffix.casefold() != ".exe" or info.st_size <= 0:
+                            continue
+                        lowered = entry.name.casefold()
+                        if lowered in cls.SKIPPED_EXECUTABLE_NAMES:
+                            continue
+                        if lowered.startswith(("unins", "uninstall", "setup-", "update-", "vc_redist")):
+                            continue
+                        normalized = re.sub(r"[^a-z0-9]+", "", Path(entry.name).stem.casefold())
+                        score = base_score + min(depth, 8)
+                        if info.st_size >= 128 * 1024:
+                            score += 10
+                        if preferred and preferred in normalized:
+                            score += 35
+                        elif preferred and normalized and normalized in preferred:
+                            score += 20
+                        candidate_path = Path(entry.path)
+                        candidates[str(candidate_path)] = WindowsAppCandidate(
+                            name=candidate_path.stem[:64],
+                            executable=candidate_path,
+                            score=score,
+                        )
+            except OSError:
+                continue
+
+        ordered = sorted(
+            candidates.values(),
+            key=lambda item: (-item.score, item.name.casefold(), str(item.executable).casefold()),
+        )
+        return tuple(ordered[:cls.MAX_CANDIDATES])
+
+    def install(
+        self,
+        installer: Path | str,
+        app_name: str,
+        architecture: str = "win64",
+    ) -> AutomaticInstallResult:
+        """Provision a fresh prefix and complete installer/discovery automatically.
+
+        Publisher license, account, and other installer consent prompts remain
+        interactive. Prefix creation, environment selection, and app discovery
+        are handled by NexaOS.
+        """
+        selected = self.validate_installer(installer)
+        normalized_name = WindowsAppRegistry.validate_name(app_name)
+        if architecture not in ("win32", "win64"):
+            raise WindowsAppError("Choose a supported 32-bit or 64-bit application architecture.")
+
+        prefix_name = self.allocate_prefix_name(normalized_name)
+        self.prefix_manager.create(prefix_name, architecture)
+        prefix = next(
+            (item for item in self.prefix_manager.list_prefixes()
+             if item.name == prefix_name and item.state == "ready"),
+            None,
+        )
+        if prefix is None:
+            raise WindowsAppError(f"NexaOS created '{prefix_name}', but Wine did not produce a ready prefix.")
+
+        try:
+            process = self.runner.install_program(selected, prefix)
+        except Exception as error:
+            raise WindowsAppError(
+                f"The dedicated Wine prefix '{prefix_name}' was created, but its installer could not start: {error}"
+            ) from error
+        try:
+            returncode = process.wait()
+        except OSError as error:
+            raise WindowsAppError(
+                f"The installer was started in '{prefix_name}', but its exit status could not be collected: {error}"
+            ) from error
+
+        refreshed = next(
+            (item for item in self.prefix_manager.list_prefixes()
+             if item.name == prefix_name and item.state == "ready"),
+            None,
+        )
+        if refreshed is None:
+            raise WindowsAppError(
+                f"The installer finished, but the dedicated Wine prefix '{prefix_name}' is no longer ready."
+            )
+        candidates = self.discover_installed_executables(refreshed, normalized_name)
+        return AutomaticInstallResult(
+            app_name=normalized_name,
+            prefix=refreshed,
+            installer_returncode=int(returncode),
+            candidates=candidates,
+        )
+
+
+class _AutomaticInstallWorker(QThread):
+    completed = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(
+        self,
+        coordinator: WindowsAppAutoSetup,
+        installer: Path,
+        app_name: str,
+    ) -> None:
+        super().__init__()
+        self.coordinator = coordinator
+        self.installer = installer
+        self.app_name = app_name
+
+    def run(self) -> None:
+        try:
+            result = self.coordinator.install(self.installer, self.app_name, architecture="win64")
+        except Exception as error:
+            self.failed.emit(str(error))
+        else:
+            self.completed.emit(result)
+
+
 class WindowsAppManagerDialog(QDialog):
     """Register and launch Windows apps through Wine in managed prefixes."""
 
@@ -457,6 +711,8 @@ class WindowsAppManagerDialog(QDialog):
         self.registry = registry or WindowsAppRegistry()
         self.prefix_manager = prefix_manager or WinePrefixManager()
         self.runner = runner or WindowsAppRunner()
+        self.auto_setup = WindowsAppAutoSetup(self.prefix_manager, self.runner)
+        self._automatic_install_worker: _AutomaticInstallWorker | None = None
         self._active_processes: list[subprocess.Popen] = []
         self.setWindowTitle("Windows Applications")
         self.setMinimumSize(820, 500)
@@ -505,8 +761,9 @@ class WindowsAppManagerDialog(QDialog):
 
         actions = QHBoxLayout()
         tools = QHBoxLayout()
+        self.auto_install_button = QPushButton("Install & set up automatically…")
         self.add_button = QPushButton("Add installed app…")
-        self.install_button = QPushButton("Install EXE/MSI…")
+        self.install_button = QPushButton("Install into selected prefix…")
         self.run_button = QPushButton("Launch")
         self.uninstall_button = QPushButton("Wine uninstaller…")
         self.configure_button = QPushButton("Wine configuration…")
@@ -514,6 +771,7 @@ class WindowsAppManagerDialog(QDialog):
         self.remove_button = QPushButton("Remove shortcut")
         self.refresh_button = QPushButton("Refresh")
         self.close_button = QPushButton("Close")
+        self.auto_install_button.clicked.connect(self.install_automatically)
         self.add_button.clicked.connect(self.add_application)
         self.install_button.clicked.connect(self.install_program)
         self.run_button.clicked.connect(self.launch_selected)
@@ -523,6 +781,7 @@ class WindowsAppManagerDialog(QDialog):
         self.remove_button.clicked.connect(self.remove_selected)
         self.refresh_button.clicked.connect(self.refresh)
         self.close_button.clicked.connect(self.accept)
+        actions.addWidget(self.auto_install_button)
         for button in (
             self.add_button, self.install_button, self.run_button, self.remove_button,
         ):
@@ -601,13 +860,14 @@ class WindowsAppManagerDialog(QDialog):
 
         self.status_label.setText(
             f"{len(applications)} registered app(s); {len(prefixes)} ready Wine prefix(es). "
-            "Install a program into the selected prefix, then add its installed EXE."
+            "Automatic setup creates a dedicated prefix, runs the installer, and discovers the app entry."
         )
         self._selection_changed()
 
     def _selection_changed(self, *_args) -> None:
         has_prefix = self._current_prefix() is not None
         has_app = self._selected_application() is not None
+        self.auto_install_button.setEnabled(self._automatic_install_worker is None)
         self.add_button.setEnabled(has_prefix)
         self.install_button.setEnabled(has_prefix)
         self.run_button.setEnabled(has_app)
@@ -622,6 +882,154 @@ class WindowsAppManagerDialog(QDialog):
             if current.poll() is None
         ]
         self._active_processes.append(process)
+
+
+    def install_automatically(self) -> None:
+        """Start the automatic new-app flow without manual prefix creation."""
+        if self._automatic_install_worker is not None:
+            return
+        selected, _ = QFileDialog.getOpenFileName(
+            self, "Choose a Windows application installer", str(Path.home()),
+            "Windows installers (*.exe *.msi);;All files (*)",
+        )
+        if not selected:
+            return
+        installer = Path(selected)
+        suggested_name = installer.stem[:64] or "Windows application"
+        app_name, accepted = QInputDialog.getText(
+            self, "Automatic Windows application setup", "Application name:",
+            text=suggested_name,
+        )
+        if not accepted:
+            return
+        try:
+            normalized_name = WindowsAppRegistry.validate_name(app_name)
+            WindowsAppAutoSetup.validate_installer(installer)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Cannot set up application", str(error))
+            return
+        answer = QMessageBox.warning(
+            self, "Automatic Windows application setup",
+            "NexaOS will create a new dedicated 64-bit Wine environment, initialize it, "
+            "run this installer, and discover the installed application automatically. "
+            "The installer may still ask you to accept its license, sign in, or choose "
+            "publisher-specific options. Windows programs currently run with your normal "
+            "user permissions; a Wine prefix is not a security sandbox. Continue only "
+            "with software from a source you trust.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        worker = _AutomaticInstallWorker(
+            self.auto_setup, installer.resolve(strict=True), normalized_name
+        )
+        worker.completed.connect(self._automatic_install_completed)
+        worker.failed.connect(self._automatic_install_failed)
+        worker.finished.connect(self._automatic_install_finished)
+        self._automatic_install_worker = worker
+        self._selection_changed()
+        self.status_label.setText(
+            f"Preparing a dedicated Wine environment for '{normalized_name}'… "
+            "The installer will open when setup is ready."
+        )
+        worker.start()
+
+    def _automatic_install_completed(self, result: AutomaticInstallResult) -> None:
+        self.refresh()
+        prefix_index = self.prefix_combo.findData(result.prefix.name)
+        if prefix_index >= 0:
+            self.prefix_combo.setCurrentIndex(prefix_index)
+
+        if not result.candidates:
+            self.status_label.setText(
+                f"'{result.app_name}' finished installing in '{result.prefix.name}', "
+                "but no application entry point was found in the common installation "
+                "folders. The prefix is ready; Add installed app can register a custom location."
+            )
+            QMessageBox.information(self, "Setup completed; app entry not detected", self.status_label.text())
+            return
+
+        options = [f"{candidate.name} — {candidate.executable}" for candidate in result.candidates]
+        selected_option = options[0]
+        if len(options) > 1:
+            selected_option, accepted = QInputDialog.getItem(
+                self, "Choose the main application",
+                "NexaOS found these possible application entry points:",
+                options, 0, False,
+            )
+            if not accepted:
+                self.status_label.setText(
+                    f"'{result.app_name}' is installed in '{result.prefix.name}'. "
+                    "Registration was skipped; use Add installed app when ready."
+                )
+                return
+
+        candidate = result.candidates[options.index(selected_option)]
+        try:
+            app = self.registry.add_application(
+                result.app_name, candidate.executable,
+                result.prefix.name, result.prefix.architecture,
+            )
+        except WindowsAppError as error:
+            QMessageBox.warning(
+                self, "Application installed; registration needs attention",
+                f"The installer finished and the prefix is ready, but NexaOS could "
+                f"not register '{candidate.executable}': {error}",
+            )
+            return
+
+        self.refresh()
+        prefix_index = self.prefix_combo.findData(result.prefix.name)
+        if prefix_index >= 0:
+            self.prefix_combo.setCurrentIndex(prefix_index)
+        self.status_label.setText(
+            f"'{app.name}' is ready in its own Wine environment. "
+            "NexaOS created the prefix and registered the application automatically."
+        )
+        if result.installer_returncode != 0:
+            QMessageBox.warning(
+                self, "Application detected; installer reported a warning",
+                f"NexaOS found and registered the application, but the installer "
+                f"process returned {result.installer_returncode}. Test the main workflow "
+                "before treating installation as successful.",
+            )
+        launch_now = QMessageBox.question(
+            self,
+            "Windows application ready",
+            f"'{app.name}' has been set up in its dedicated Wine environment. Launch it now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if launch_now == QMessageBox.StandardButton.Yes:
+            try:
+                process = self.runner.launch_application(app, result.prefix)
+                self._record_process(process)
+                self.status_label.setText(f"'{app.name}' was set up and launched.")
+            except WindowsAppError as error:
+                QMessageBox.warning(self, "Application installed; launch failed", str(error))
+
+    def _automatic_install_failed(self, message: str) -> None:
+        self.status_label.setText(message[:1200])
+        QMessageBox.warning(self, "Automatic setup did not complete", message[:1800])
+
+    def _automatic_install_finished(self) -> None:
+        worker = self._automatic_install_worker
+        self._automatic_install_worker = None
+        if worker is not None:
+            worker.deleteLater()
+        self._selection_changed()
+
+    def closeEvent(self, event) -> None:
+        worker = self._automatic_install_worker
+        if worker is not None and worker.isRunning():
+            event.ignore()
+            self.status_label.setText(
+                "Windows application setup is still running. Finish or close the installer before closing this manager."
+            )
+            return
+        super().closeEvent(event)
 
     def add_application(self) -> None:
         prefix = self._current_prefix()
@@ -774,5 +1182,8 @@ __all__ = [
     "WindowsAppError",
     "WindowsAppRegistry",
     "WindowsAppRunner",
+    "WindowsAppCandidate",
+    "AutomaticInstallResult",
+    "WindowsAppAutoSetup",
     "WindowsAppManagerDialog",
 ]

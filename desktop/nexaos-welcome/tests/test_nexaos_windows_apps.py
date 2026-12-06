@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from nexaos_prefix_manager import WinePrefix
 from nexaos_windows_apps import (
+    WindowsAppAutoSetup,
     WindowsAppError,
     WindowsAppRegistry,
     WindowsAppRunner,
@@ -265,6 +266,155 @@ class WindowsAppRunnerTests(unittest.TestCase):
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             with self.assertRaises(WindowsAppError):
                 runner.open_winetricks(self.prefix)
+
+
+
+
+class FakePrefixManager:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.prefixes: list[WinePrefix] = []
+
+    def list_prefixes(self) -> tuple[WinePrefix, ...]:
+        return tuple(self.prefixes)
+
+    def create(self, name: str, architecture: str = "win64") -> WinePrefix:
+        path = self.root / name
+        path.mkdir(mode=0o700, parents=True)
+        (path / "drive_c" / "Program Files").mkdir(parents=True)
+        prefix = WinePrefix(
+            name=name,
+            architecture=architecture,
+            state="ready",
+            path=path,
+            created_at="2026-12-06T00:00:00+00:00",
+        )
+        self.prefixes.append(prefix)
+        return prefix
+
+
+class FakeInstallerProcess:
+    def __init__(self, returncode: int = 0) -> None:
+        self.returncode = returncode
+        self.wait_calls = 0
+
+    def wait(self) -> int:
+        self.wait_calls += 1
+        return self.returncode
+
+
+class FakeInstallRunner:
+    def __init__(self, *, returncode: int = 0, create_candidate: bool = True) -> None:
+        self.returncode = returncode
+        self.create_candidate = create_candidate
+        self.calls: list[tuple[Path, WinePrefix]] = []
+        self.process = FakeInstallerProcess(returncode)
+
+    def install_program(self, installer: Path, prefix: WinePrefix) -> FakeInstallerProcess:
+        self.calls.append((installer, prefix))
+        if self.create_candidate:
+            app_dir = Path(prefix.path) / "drive_c" / "Program Files" / "Sample Editor"
+            app_dir.mkdir(parents=True, exist_ok=True)
+            (app_dir / "SampleEditor.exe").write_bytes(b"Windows application payload")
+            (app_dir / "unins000.exe").write_bytes(b"uninstaller helper")
+            (app_dir / "setup.exe").write_bytes(b"setup helper")
+        return self.process
+
+
+class WindowsAppAutoSetupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="nexaos-auto-setup-")
+        self.root = Path(self.temporary.name)
+        self.prefix_root = self.root / "prefixes"
+        self.prefix_root.mkdir(mode=0o700)
+        self.installer = self.root / "sample-editor-setup.exe"
+        self.installer.write_bytes(b"Windows installer payload")
+        self.prefix_manager = FakePrefixManager(self.prefix_root)
+        self.runner = FakeInstallRunner()
+        self.coordinator = WindowsAppAutoSetup(self.prefix_manager, self.runner)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_automatic_setup_creates_dedicated_prefix_runs_installer_and_discovers_app(self) -> None:
+        result = self.coordinator.install(self.installer, "Sample Editor")
+
+        self.assertEqual(result.app_name, "Sample Editor")
+        self.assertEqual(result.prefix.name, "sample-editor")
+        self.assertEqual(result.prefix.architecture, "win64")
+        self.assertEqual(result.installer_returncode, 0)
+        self.assertEqual(self.runner.calls[0][0], self.installer)
+        self.assertEqual(self.runner.calls[0][1], result.prefix)
+        self.assertEqual(self.runner.process.wait_calls, 1)
+        self.assertEqual(len(result.candidates), 1)
+        self.assertEqual(result.candidates[0].name, "SampleEditor")
+        self.assertTrue(result.candidates[0].executable.is_file())
+
+    def test_unique_prefix_name_is_allocated_without_overwriting_existing_prefix(self) -> None:
+        self.prefix_manager.create("sample-editor", "win64")
+        result = self.coordinator.install(self.installer, "Sample Editor")
+        self.assertEqual(result.prefix.name, "sample-editor-2")
+        self.assertEqual(len(self.prefix_manager.list_prefixes()), 2)
+
+    def test_candidate_scan_excludes_uninstallers_setup_helpers_and_symlinks(self) -> None:
+        prefix = self.prefix_manager.create("candidate-test", "win64")
+        app_dir = Path(prefix.path) / "drive_c" / "Program Files" / "Real App"
+        app_dir.mkdir(parents=True)
+        app = app_dir / "RealApp.exe"
+        app.write_bytes(b"main application payload")
+        (app_dir / "unins000.exe").write_bytes(b"uninstaller")
+        (app_dir / "setup.exe").write_bytes(b"installer helper")
+        external = self.root / "outside.exe"
+        external.write_bytes(b"outside")
+        (app_dir / "linked.exe").symlink_to(external)
+
+        candidates = WindowsAppAutoSetup.discover_installed_executables(prefix, "Real App")
+        self.assertEqual([candidate.executable for candidate in candidates], [app])
+
+    def test_candidate_scan_uses_bounded_common_install_locations(self) -> None:
+        prefix = self.prefix_manager.create("bounded-scan", "win64")
+        program_files = Path(prefix.path) / "drive_c" / "Program Files" / "Editor"
+        roaming = Path(prefix.path) / "drive_c" / "users" / "user" / "AppData" / "Roaming" / "Helper"
+        program_files.mkdir(parents=True)
+        roaming.mkdir(parents=True)
+        preferred = program_files / "Editor.exe"
+        lower_score = roaming / "Helper.exe"
+        preferred.write_bytes(b"x" * (128 * 1024))
+        lower_score.write_bytes(b"helper")
+        candidates = WindowsAppAutoSetup.discover_installed_executables(prefix, "Editor")
+        self.assertGreaterEqual(len(candidates), 2)
+        self.assertEqual(candidates[0].executable, preferred)
+        self.assertLessEqual(len(candidates), WindowsAppAutoSetup.MAX_CANDIDATES)
+
+    def test_invalid_installer_is_rejected_before_creating_prefix(self) -> None:
+        invalid = self.root / "readme.txt"
+        invalid.write_text("not an installer", encoding="utf-8")
+        with self.assertRaises(WindowsAppError):
+            self.coordinator.install(invalid, "Sample Editor")
+        self.assertEqual(self.prefix_manager.list_prefixes(), ())
+        link = self.root / "linked-installer.exe"
+        link.symlink_to(self.installer)
+        with self.assertRaises(WindowsAppError):
+            self.coordinator.install(link, "Sample Editor")
+        self.assertEqual(self.prefix_manager.list_prefixes(), ())
+
+    def test_nonzero_installer_exit_is_preserved_when_app_was_detected(self) -> None:
+        self.runner.returncode = 1
+        self.runner.process.returncode = 1
+        result = self.coordinator.install(self.installer, "Sample Editor")
+        self.assertEqual(result.installer_returncode, 1)
+        self.assertEqual(len(result.candidates), 1)
+
+    def test_completed_installer_without_executable_keeps_prefix_for_recovery(self) -> None:
+        self.runner.create_candidate = False
+        result = self.coordinator.install(self.installer, "No Entry Point")
+        self.assertEqual(result.prefix.state, "ready")
+        self.assertEqual(result.candidates, ())
+        self.assertEqual(len(self.prefix_manager.list_prefixes()), 1)
+
+    def test_supports_a_32_bit_prefix_when_requested_by_a_future_profile(self) -> None:
+        result = self.coordinator.install(self.installer, "Legacy App", architecture="win32")
+        self.assertEqual(result.prefix.architecture, "win32")
 
 
 if __name__ == "__main__":

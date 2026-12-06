@@ -13,12 +13,12 @@ development target, not a claim of current compatibility or a guarantee that eve
 third-party application will work.
 
 **Implementation status: early development.** The Debian/LXQt preview integrates
-Wine for registered Windows desktop applications, Steam-managed Proton for Steam
-games, and Lutris for supported non-Steam game libraries. It also has a Rust PE
-inspection and non-executing image-preparation foundation. The current runtime
-integration is not universal compatibility or a release-ready installable OS;
-application, anti-cheat, hardware, performance, and low-memory coverage remain
-version- and device-specific.
+Wine for Windows applications, automatic per-app prefix/installer setup,
+Winetricks, Steam-managed Proton for Steam games, and Lutris for supported
+non-Steam game libraries. It also has a Rust PE inspection and non-executing
+image-preparation foundation. This is not universal compatibility or a
+release-ready installable OS; application, anti-cheat, hardware, performance,
+and low-memory coverage remain version- and device-specific.
 
 ## Five co-equal product pillars
 

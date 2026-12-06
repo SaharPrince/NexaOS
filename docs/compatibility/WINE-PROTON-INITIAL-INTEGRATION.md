@@ -28,20 +28,34 @@ Lutris, and Proton installations in Steam's standard per-user locations,
 including `compatibilitytools.d`. It can open only the package-managed Steam
 and Lutris clients.
 
-The Windows Applications manager registers installed `.exe`/`.com` programs
-against a selected NexaOS-managed Wine prefix, launches those programs through
-the system Wine runtime, starts `.exe`/`.msi` installers, and opens Wine's
-uninstaller and configuration tools. Its **Windows components (Winetricks)**
-action opens the upstream Winetricks GUI with the selected prefix in
-`WINEPREFIX`, so the user can install supported redistributables, fonts, DLLs,
-and configuration verbs using Winetricks' own catalog and license prompts.
-NexaOS does not bundle third-party DLL files or maintain a parallel installer
-catalog. It passes paths as individual process arguments and never builds
-shell command strings. Users can create separate 32-bit and 64-bit prefixes;
-Wine's normal WoW64 behavior allows many 32-bit applications to run in a 64-bit
-prefix. A prefix is not a security sandbox: Windows applications currently run
-with the logged-in Linux user's permissions. Per-application filesystem and
-process isolation remains a later security-hardening milestone.
+The Windows Applications manager has an automatic setup path. The user chooses
+an EXE/MSI installer once; NexaOS allocates a unique, dedicated 64-bit prefix,
+initializes it, runs the installer, waits for it to finish, scans bounded common
+Windows application installation locations without following symlinks, ranks
+likely application entry points, registers the selected executable, and offers
+to launch it. The user does not manually create a prefix, select it for each
+operation, or browse for the installed executable afterwards. When multiple
+executables are plausible, NexaOS asks the user to confirm the main entry point;
+when no common entry point is found, it retains the ready prefix for recovery
+instead of deleting application data. A manual prefix and executable workflow
+remains available for unusual installers and custom paths.
+
+The manager also opens Wine's uninstaller and configuration tools. Its
+**Windows components (Winetricks)** action opens the upstream Winetricks GUI
+with the selected prefix in `WINEPREFIX`, so supported redistributables,
+fonts, DLLs, and configuration verbs can be installed using Winetricks' own
+catalog and license prompts. NexaOS does not bundle third-party DLL files or
+maintain a parallel installer catalog. It passes paths as individual process
+arguments and never builds shell command strings. Users can create separate
+32-bit and 64-bit prefixes; the automatic path defaults to 64-bit because many
+32-bit applications run in a 64-bit Wine environment. A prefix is not a
+security sandbox: Windows applications currently run with the logged-in Linux
+user's permissions. Per-application filesystem and process isolation remains a
+later security-hardening milestone.
+
+Installer license, account, activation, and other publisher-specific prompts
+remain interactive when the installer requires them. These cannot be accepted
+or bypassed by NexaOS on the user's behalf.
 
 Steam downloads and updates Proton for Steam-managed games. Lutris is the
 upstream game-library manager for supported non-Steam sources and runner
