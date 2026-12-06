@@ -136,11 +136,9 @@ class NexaAppInspectorTests(unittest.TestCase):
         ).inspect(self.executable)
         self.assertEqual(hints.graphics_requirement, "none")
 
-    def test_detects_clr_managed_executable_without_guessing_framework_target(self) -> None:
-        hints = self.inspector(
-            lambda *_args, **_kwargs: SimpleNamespace(
-                returncode=0,
-                stdout=self.report(clr_runtime=        return json.dumps({
+    @staticmethod
+    def clr_runtime_report() -> dict:
+        return {
             "header_rva": 0x1000,
             "header_size": 72,
             "major_runtime_version": 2,
@@ -148,7 +146,7 @@ class NexaAppInspectorTests(unittest.TestCase):
             "metadata_rva": 0x1080,
             "metadata_size": 0x50,
             "metadata_version": "v4.0.30319",
-            "metadata_stream_count": 5,
+            "metadata_stream_count": 1,
             "flags": 0x0000000B,
             "entry_point_token_or_rva": 0x06000001,
             "il_only": True,
@@ -156,8 +154,13 @@ class NexaAppInspectorTests(unittest.TestCase):
             "prefers_32bit": False,
             "strong_name_signed": True,
             "native_entry_point": False,
-        })),
-                stderr="",
+        }
+
+    def test_detects_clr_managed_executable_without_guessing_framework_target(self) -> None:
+        output = self.report(clr_runtime=self.clr_runtime_report())
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
             )
         ).inspect(self.executable)
 
@@ -167,30 +170,13 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(hints.clr_flags, 0x0000000B)
 
     def test_rejects_inconsistent_clr_runtime_flag_metadata(self) -> None:
-        clr =         return json.dumps({
-            "header_rva": 0x1000,
-            "header_size": 72,
-            "major_runtime_version": 2,
-            "minor_runtime_version": 5,
-            "metadata_rva": 0x1080,
-            "metadata_size": 0x50,
-            "metadata_version": "v4.0.30319",
-            "metadata_stream_count": 5,
-            "flags": 0x0000000B,
-            "entry_point_token_or_rva": 0x06000001,
-            "il_only": True,
-            "requires_32bit": True,
-            "prefers_32bit": False,
-            "strong_name_signed": True,
-            "native_entry_point": False,
-        })
+        clr = self.clr_runtime_report()
         clr["requires_32bit"] = False
+        output = self.report(clr_runtime=clr)
         with self.assertRaisesRegex(PeInspectionError, "inconsistent CLR requires_32bit"):
             self.inspector(
                 lambda *_args, **_kwargs: SimpleNamespace(
-                    returncode=0,
-                    stdout=self.report(clr_runtime=clr),
-                    stderr="",
+                    returncode=0, stdout=output, stderr=""
                 )
             ).inspect(self.executable)
 
