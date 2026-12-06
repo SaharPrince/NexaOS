@@ -250,10 +250,10 @@ class NexaCompatClientTests(unittest.TestCase):
             self.assertEqual(payload["request"]["workload"], "windows_application")
             self.assertEqual(
                 [item["kind"] for item in payload["inventory"]["backends"]],
-                ["wine"],
+                ["wine", "umu_proton"],
             )
-            # UMU is detected separately but is not yet wired to this
-            # desktop install/launch lifecycle, so it cannot be planned here.
+            # Wine remains first preference for graphics-independent workloads;
+            # UMU is available as an internal Proton fallback when required.
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps({
