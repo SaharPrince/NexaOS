@@ -102,8 +102,6 @@ jobs:
   umu-proton-smoke:
     name: UMU-managed Proton execution smoke
     runs-on: ubuntu-24.04
-    container:
-      image: debian:trixie-slim
     timeout-minutes: 50
     steps:
       - name: Check out source
@@ -111,37 +109,58 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install isolated UMU and Proton runtime prerequisites
+      - name: Install UMU dependencies and the restrictive Bubblewrap AppArmor profile
         run: |
-          dpkg --add-architecture i386
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            apparmor-profiles \
+            apparmor-utils \
+            bubblewrap \
             ca-certificates \
             curl \
+            fuse3 \
+            libgl1-mesa-dri:i386 \
+            libglx-mesa0:i386 \
+            libvulkan1 \
+            libvulkan1:i386 \
+            mesa-vulkan-drivers \
+            mesa-vulkan-drivers:i386 \
             passwd \
             util-linux \
-            bubblewrap \
-            fuse3 \
-            libvulkan1 \
-            mesa-vulkan-drivers \
             xz-utils \
             zstd \
             gcc-mingw-w64-x86-64
 
-      - name: Fetch checksum-pinned UMU launcher package
-        run: bash "$GITHUB_WORKSPACE/scripts/fetch-umu-runtime.sh" "$RUNNER_TEMP/umu-package"
+          profile_source="/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+          profile_target="/etc/apparmor.d/bwrap-userns-restrict"
+          if [[ ! -r "$profile_source" ]]; then
+            echo "The distro-provided restrictive Bubblewrap AppArmor profile is unavailable." >&2
+            exit 1
+          fi
+          sudo install -m 0644 "$profile_source" "$profile_target"
+          sudo apparmor_parser -r "$profile_target"
+
+      - name: Verify Bubblewrap namespace creation as an unprivileged user
+        run: |
+          sudo useradd --create-home --shell /bin/bash nexaos-umu
+          sudo -u nexaos-umu -- bwrap \
+            --unshare-user --unshare-pid --unshare-net \
+            --ro-bind / / --proc /proc --dev /dev \
+            /bin/true
+
+      - name: Fetch checksum-pinned UMU launcher package for Ubuntu 24.04
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-umu-runtime.sh" "$RUNNER_TEMP/umu-package" ubuntu-noble
 
       - name: Install and verify the pinned UMU launcher
         run: |
-          package="$RUNNER_TEMP/umu-package/python3-umu-launcher_1.4.4-1_amd64_debian-13.deb"
-          apt-get install --no-install-recommends -y "$package"
+          package="$RUNNER_TEMP/umu-package/python3-umu-launcher_1.4.4-1_amd64_ubuntu-noble.deb"
+          sudo apt-get install --no-install-recommends -y "$package"
           test "$(dpkg-query -W -f='${Version}' python3-umu-launcher)" = "1.4.4-1"
           test -x /usr/bin/umu-run
           test "$(readlink -f /usr/bin/umu-run)" = "/usr/bin/umu-run"
 
       - name: Run real UMU-managed Proton prefix and PE execution smoke as an unprivileged user
         run: |
-          useradd --create-home --shell /bin/bash nexaos-umu
-          chown -R nexaos-umu:nexaos-umu "$GITHUB_WORKSPACE"
           runuser -u nexaos-umu -- env HOME=/home/nexaos-umu \
             bash "$GITHUB_WORKSPACE/scripts/test-umu-proton-compatibility.sh"
