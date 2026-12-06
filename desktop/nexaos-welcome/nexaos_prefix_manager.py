@@ -649,6 +649,98 @@ class WinePrefixManager:
         graphics["vkd3d_backup"] = backup
         return graphics
 
+    def verify_graphics_runtime(self, name: str, requirement: str) -> None:
+        """Verify that one managed prefix actually contains its selected graphics path.
+
+        System-level DLL availability is not enough: the new prefix setup must
+        have completed for this particular prefix. The method is read-only and
+        fails with a repair instruction when the prefix predates that setup.
+        """
+        name = self.validate_name(name)
+        if requirement == "none":
+            return
+        if requirement not in ("direct3d9_to11", "direct3d12"):
+            raise PrefixManagerError("The requested graphics requirement is not supported.")
+
+        selected = next((item for item in self.list_prefixes() if item.name == name), None)
+        if selected is None:
+            raise PrefixManagerError("That is not a valid NexaOS-managed Wine prefix.")
+        if selected.state != "ready":
+            raise PrefixManagerError("The Wine prefix is not ready. Repair it before launching.")
+
+        root_fd, root_path = self._open_root(create=False)
+        prefix_fd = None
+        try:
+            prefix_fd = self._open_prefix(root_fd, name)
+            marker = self._read_marker(prefix_fd, name)
+            if (
+                marker.get("state") != "ready"
+                or marker.get("architecture") != selected.architecture
+            ):
+                raise PrefixManagerError("The Wine prefix metadata changed; repair it before launching.")
+            graphics = marker.get("graphics")
+            if not isinstance(graphics, dict):
+                raise PrefixManagerError(
+                    "This prefix has no verified graphics setup record. Use Repair before launching this program."
+                )
+
+            prefix_path = root_path / name
+            windows_root = prefix_path / "drive_c" / "windows"
+            system32 = windows_root / "system32"
+            self._verify_prefix_component_directory(prefix_path)
+            self._verify_prefix_component_directory(prefix_path / "drive_c")
+            self._verify_prefix_component_directory(windows_root)
+            self._verify_prefix_component_directory(system32)
+            mappings = [system32]
+            if selected.architecture == "win64":
+                syswow64 = windows_root / "syswow64"
+                self._verify_prefix_component_directory(syswow64)
+                mappings.append(syswow64)
+
+            def verify_dlls(directories: list[Path], names: tuple[str, ...]) -> None:
+                for directory in directories:
+                    for dll_name in names:
+                        payload = directory / dll_name
+                        try:
+                            info = payload.lstat()
+                        except OSError as error:
+                            raise PrefixManagerError(
+                                f"The prefix is missing {dll_name}. Use Repair to configure its graphics runtime."
+                            ) from error
+                        if (
+                            not stat.S_ISREG(info.st_mode)
+                            or stat.S_ISLNK(info.st_mode)
+                            or info.st_uid != os.getuid()
+                            or info.st_mode & 0o022
+                            or info.st_size <= 0
+                        ):
+                            raise PrefixManagerError(
+                                f"The prefix graphics file {dll_name} is missing or unsafe. Use Repair before launching."
+                            )
+
+            direct3d9 = graphics.get("direct3d9_to11")
+            if requirement == "direct3d9_to11":
+                if direct3d9 == "wined3d":
+                    return
+                if direct3d9 != "dxvk":
+                    raise PrefixManagerError(
+                        "DXVK/WineD3D was not configured in this prefix. Use Repair before launching."
+                    )
+                verify_dlls(mappings, ("d3d9.dll", "d3d11.dll", "dxgi.dll"))
+                return
+
+            # VKD3D-Proton shares DXGI with DXVK in this prefix integration.
+            if direct3d9 != "dxvk" or graphics.get("direct3d12") != "vkd3d-proton-3.2":
+                raise PrefixManagerError(
+                    "VKD3D-Proton and its shared DXGI path are not configured in this prefix. "
+                    "Use Repair before launching."
+                )
+            verify_dlls(mappings, ("dxgi.dll", "d3d12.dll", "d3d12core.dll"))
+        finally:
+            if prefix_fd is not None:
+                os.close(prefix_fd)
+            os.close(root_fd)
+
     def _stop_prefix_server(self, prefix_path: Path) -> None:
         wineserver = self._resolve_wineserver()
         try:
@@ -857,6 +949,9 @@ class WinePrefixManager:
                     raise PrefixManagerError(
                         f"Wine could not repair this prefix (exit code {result.returncode}).{detail}"
                     )
+                marker["graphics"] = self._configure_graphics_runtime(
+                    root_path / name, selected.architecture
+                )
             except PrefixManagerError:
                 marker["state"] = "failed"
                 marker["updated_at"] = self._timestamp()
