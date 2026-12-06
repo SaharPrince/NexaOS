@@ -164,7 +164,8 @@ class NexaCompatClient:
             # A package or setup executable alone is not proof that this GPU
             # exposes a usable Vulkan device. VKD3D here also depends on DXVK's
             # shared DXGI prefix setup, so do not advertise it without DXVK.
-            dxvk_available = manager.host_supports_dxvk()
+            host_supports_dxvk = getattr(manager, "host_supports_dxvk", None)
+            dxvk_available = bool(host_supports_dxvk()) if callable(host_supports_dxvk) else False
             backends.append({
                 "kind": "wine",
                 "wine_d3d_available": True,
