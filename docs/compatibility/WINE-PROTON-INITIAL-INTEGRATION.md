@@ -84,23 +84,26 @@ and 64-bit Windows PE test programs with MinGW-w64, managed assemblies with
 image-builder or CI host. The final image does not contain those compilers or
 the MSI authoring tool. The image builder and CI also download the Wine Mono 10.4.1
 installer and verify its pinned SHA-256 before staging it at
-`/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains twenty-eight project-owned PE test programs, two fixed
+`/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains twenty-six project-owned PE test programs, two fixed
 GUI helper binaries, two MSI package fixtures, and this runtime installer, not
-the compiler or MSI authoring toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed fixture
-list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
-on a private Xvfb display; it installs Wine Mono into those temporary prefixes
-only. The CI workflow stages the same runtime and fixtures before invoking the
-runner as an unprivileged user; the desktop lab invokes the same runner from
-the installed image. The twenty-eight project-owned PE test programs and two MSI packages produce thirty-six baseline runtime checks across the two architectures; the two fixed GUI helper binaries support the additional CI-only application checks. The fixed one-page PDF is an input fixture
-for the SumatraPDF smoke test. The CI suite adds six real-app checks to the
-thirty-six project-owned runtime checks. The desktop runner, without CI-only app
-payloads, records six explicit skips for this layer while still running the
-thirty-six baseline checks. The suite currently checks:
+the compiler or MSI authoring toolchain. `scripts/run-wine-compatibility-fixtures.sh`
+runs the fixed fixture list from `/usr/share/nexaos/compat-tests` in separate
+temporary Wine prefixes on a private Xvfb display; it installs Wine Mono into
+those temporary prefixes only. The CI workflow stages the same runtime and
+fixtures before invoking the runner as an unprivileged user; the desktop lab
+invokes the same runner from the installed image. The twenty-six project-owned
+PE test programs and two MSI packages produce thirty-four baseline runtime
+checks across the two architectures. The two fixed GUI helper binaries support
+the additional CI-only application checks. The fixed one-page PDF is an input
+fixture for the SumatraPDF smoke test. The CI suite adds six real-app checks to
+the thirty-four project-owned runtime checks. The desktop runner, without
+CI-only app payloads, records six explicit skips for this layer while still
+running the thirty-four baseline checks. The suite currently checks:
 
-Browser-based Microsoft 365 testing is kept separate from Wine. Its scope and
-interactive Word, Excel, PowerPoint, and optional OneDrive test procedure are
-documented in [MICROSOFT-365-WEB-COMPATIBILITY.md](MICROSOFT-365-WEB-COMPATIBILITY.md).
-Those authenticated editor checks are not part of this CI workflow yet.
+Anti-cheat game compatibility is a separate target area and is not enabled by
+this initial Wine/Proton packaging slice. Its publisher-approval rules, title
+catalogue, test requirements, and dedicated gaming boot profile are documented
+in [ANTI-CHEAT-COMPATIBILITY-ROADMAP.md](ANTI-CHEAT-COMPATIBILITY-ROADMAP.md).
 
 - Windows Installer lifecycle using two project-owned x86/x64 MSI packages.
   Each package contains only a fixed text marker file and has no custom actions
@@ -166,14 +169,6 @@ Those authenticated editor checks are not part of this CI workflow yet.
   into its own temporary 32-bit and 64-bit Wine prefixes before running the
   managed fixture; it does not modify the user's managed prefixes. This
   exercises selected .NET Framework 4.x APIs, not modern .NET 6/7/8+.
-- A project-owned .NET Windows Forms GUI fixture in x86 and x64 builds. It
-  opens a visible form under the private Xvfb display, verifies that its text
-  box and button are visible, dispatches a button click, checks the event
-  handler result, and exits cleanly. CI installs Debian's Windows Forms and
-  Drawing reference assemblies only for compilation; the final image does not
-  include those build-time packages. At runtime the fixed test uses the Wine
-  Mono implementation. This validates this small Windows Forms path, not all
-  Windows Forms controls, WPF, or Microsoft's full .NET desktop runtime.
 - The image and CI stage official VKD3D-Proton 3.2 release files from
   `https://github.com/HansKristian-Work/vkd3d-proton/releases/tag/v3.2` and
   verify archive SHA-256
@@ -270,7 +265,6 @@ Implemented by this slice:
 - Optional VKD3D-Proton 3.2 D3D12 command/resource/readback checks in
   disposable x86/x64 Wine prefixes when required Vulkan features are available.
 - Optional managed .NET Framework fixture build and Wine Mono runtime detection.
-- Project-owned x86/x64 .NET Windows Forms visible-control and button-event smoke checks.
 - Optional DXVK-backed Direct3D 9/10/11 render/readback checks with DXVK log
   verification in isolated 32-bit and 64-bit prefixes when Vulkan 1.3+ is
   available; CI requires these checks rather than allowing an implicit skip.

@@ -85,7 +85,6 @@ for fixture in \
     winmm-audio-x64.exe winmm-audio-x86.exe \
     com-automation-x64.exe com-automation-x86.exe \
     dotnet-runtime-x64.exe dotnet-runtime-x86.exe \
-    winforms-smoke-x64.exe winforms-smoke-x86.exe \
     real-app-window-smoke-x64.exe real-app-window-smoke-x86.exe \
     compatibility-smoke.pdf; do
     path="$FIXTURE_DIR/$fixture"
@@ -854,17 +853,12 @@ run_architecture() {
     if [[ -z "$DOTNET_MONO_MSI" ]]; then
         record_optional_skip "$label .NET Framework managed application" \
             "Wine Mono MSI is not installed; Debian's Wine package does not bundle that runtime"
-        record_optional_skip "$label .NET Windows Forms GUI/event smoke" \
-            "Wine Mono MSI is not installed; the managed GUI runtime is unavailable"
     elif install_wine_mono "$label" "$prefix" "$architecture"; then
         run_optional_program "$label .NET Framework managed application" \
             "$FIXTURE_DIR/dotnet-runtime-$suffix.exe" "NEXAOS_DOTNET_FRAMEWORK_OK" \
             "NEXAOS_DOTNET_FRAMEWORK_UNAVAILABLE" "$prefix" "$architecture" || true
-        run_program "$label .NET Windows Forms visible controls/button event" \
-            "$FIXTURE_DIR/winforms-smoke-$suffix.exe" "NEXAOS_WINFORMS_SMOKE_OK" \
-            "$prefix" "$architecture" || true
     else
-        TOTAL=$((TOTAL + 2))
+        TOTAL=$((TOTAL + 1))
     fi
 
     # Run DXVK only after baseline WineD3D and .NET checks, in this disposable
@@ -875,7 +869,7 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 28 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 26 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'

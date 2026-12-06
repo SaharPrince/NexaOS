@@ -13,9 +13,9 @@ preview image**, not an installer and not a release-ready operating system.
   applications such as office suites.
 - NetworkManager UI and a small initial set of common firmware packages.
 - Debian Live's standard live-user/session behavior.
-- No NexaOS Windows runtime, EXE association, executable launcher, custom
-  privileged service, third-party extension framework, or anti-cheat integration.
-
+- The current preview has no publisher-approved anti-cheat integration yet.
+  The supported-game target and EAC Linux v2 requirements are documented in
+  [ANTI-CHEAT-COMPATIBILITY-ROADMAP.md](../../docs/compatibility/ANTI-CHEAT-COMPATIBILITY-ROADMAP.md).
 The desktop is intentionally built from maintained distribution packages.
 LXQt's existing panel, file manager, settings center, themes, and layout options
 are the initial customization surface. NexaOS-specific settings and safer
@@ -71,4 +71,5 @@ image to a host disk.
   shared DXGI. Devices lacking them skip the D3D12 check; DLL presence alone
   does not establish compatibility.
 - Do not add automatic login, privilege elevation, or security-setting changes
-  as a shortcut to desktop convenience.
+  as a shortcut to desktop convenience. Any anti-cheat gaming profile must be
+  separately selected and validated before it can be offered to users.
