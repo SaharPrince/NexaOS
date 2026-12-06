@@ -32,7 +32,6 @@ pub enum BackendKind {
     Wine,
     SteamProton,
     UmuProton,
-    Lutris,
 }
 
 /// Graphics requirements declared by a trusted application profile.
@@ -157,7 +156,6 @@ impl RuntimeInventory {
             BackendKind::Wine,
             BackendKind::UmuProton,
             BackendKind::SteamProton,
-            BackendKind::Lutris,
         ];
 
         PREFERRED.iter().copied().find(|kind| {
@@ -282,22 +280,21 @@ mod tests {
     }
 
     #[test]
-    fn one_workload_can_select_umu_or_lutris_internal_adapters() {
+    fn one_workload_uses_umu_when_wine_is_unavailable() {
         let request = request(
             WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::NotRequired,
         );
-        let with_umu = RuntimeInventory::new(vec![
-            ready_backend(BackendKind::Lutris),
-            ready_backend(BackendKind::UmuProton),
-        ]);
-        assert_eq!(with_umu.plan(request).backend, Some(BackendKind::UmuProton));
+        let umu_only = RuntimeInventory::new(vec![ready_backend(BackendKind::UmuProton)]);
+        let plan = umu_only.plan(request);
+        assert_eq!(plan.backend, Some(BackendKind::UmuProton));
+        assert!(plan.launch_permitted);
 
-        let with_lutris_only = RuntimeInventory::new(vec![ready_backend(BackendKind::Lutris)]);
+        let no_supported_direct_adapter = RuntimeInventory::new(vec![]);
         assert_eq!(
-            with_lutris_only.plan(request).backend,
-            Some(BackendKind::Lutris)
+            no_supported_direct_adapter.plan(request).status,
+            PlanStatus::BackendUnavailable
         );
     }
 
