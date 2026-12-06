@@ -313,6 +313,62 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(plan.status, "backend_unavailable")
         self.assertFalse(plan.launch_permitted)
 
+    def test_graphics_inventory_requires_verified_host_vulkan_capability(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        wine = system / "wine"
+        wine.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        wine.chmod(0o700)
+        components = UpstreamRuntimeComponents("10.4.1", "3.2", "1.4.4-1")
+
+        class FakeRuntimeManager:
+            def __init__(self, supported: bool) -> None:
+                self.supported = supported
+
+            def host_supports_dxvk(self) -> bool:
+                return self.supported
+
+        unsupported = NexaCompatClient.detect_runtime_inventory(
+            self.root / "home",
+            str(system),
+            components,
+            FakeRuntimeManager(False),
+        )
+        self.assertEqual(len(unsupported), 1)
+        self.assertTrue(unsupported[0]["wine_d3d_available"])
+        self.assertFalse(unsupported[0]["dxvk_available"])
+        self.assertFalse(unsupported[0]["vkd3d_proton_available"])
+
+        supported = NexaCompatClient.detect_runtime_inventory(
+            self.root / "home",
+            str(system),
+            components,
+            FakeRuntimeManager(True),
+        )
+        self.assertTrue(supported[0]["dxvk_available"])
+        self.assertTrue(supported[0]["vkd3d_proton_available"])
+
+    def test_vkd3d_is_not_advertised_without_verified_payload(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        wine = system / "wine"
+        wine.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        wine.chmod(0o700)
+
+        class VulkanReadyManager:
+            @staticmethod
+            def host_supports_dxvk() -> bool:
+                return True
+
+        inventory = NexaCompatClient.detect_runtime_inventory(
+            self.root / "home",
+            str(system),
+            UpstreamRuntimeComponents("10.4.1", None, "1.4.4-1"),
+            VulkanReadyManager(),
+        )
+        self.assertTrue(inventory[0]["dxvk_available"])
+        self.assertFalse(inventory[0]["vkd3d_proton_available"])
+
     def test_timeout_fails_closed(self) -> None:
         def timeout(*_args, **_kwargs):
             raise subprocess.TimeoutExpired("nexa-compat", 5)
