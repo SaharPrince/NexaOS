@@ -22,6 +22,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
+| Certificate and SSL policy | Test-only root in an in-memory exclusive trust store, offline two-certificate chain construction, server-auth EKU, matching hostname acceptance, and exact `CERT_E_CN_NO_MATCH` rejection for a mismatched hostname; no TLS handshake |
 | WinHTTP | HTTP GET/200 response and bounded body read through a local loopback server with proxy disabled |
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
 | GDI | Drawing, fonts, text and pixel readback |
@@ -39,6 +40,12 @@ both x86 and x64 Wine prefixes in the 48-test run for commit
 `959168182c8006204c7657f4cdc69ea58f7aad57`. The runner sets `C.UTF-8`
 explicitly so the Unicode path fixture exercises wide-character conversion
 under a deterministic UTF-8 locale.
+
+The offline certificate-chain and SSL hostname-policy fixture uses only an
+embedded public test root in a private in-memory store; it does not alter the
+host trust store or open a network connection. It is a certificate-policy
+test, not a Schannel TLS handshake, and remains pending fresh Wine x86/x64 CI
+execution.
 
 ## Baseline evidence and limitations
 
@@ -65,8 +72,9 @@ tracked separately.
 ## Next shared API gaps
 
 After this batch is validated, expand the shared compatibility matrix around
-certificate/TLS and trust-store behavior, additional CNG primitives,
-process/job semantics, COM registration and activation, service-control
-behavior where supported, display/input/audio devices, and suspend/resume.
+full Schannel TLS handshakes and system trust-store/revocation behavior,
+additional CNG primitives, process/job semantics, COM registration and
+activation, service-control behavior where supported, display/input/audio
+devices, and suspend/resume.
 Prioritize APIs used by many applications rather than implementing features
 for individual titles.

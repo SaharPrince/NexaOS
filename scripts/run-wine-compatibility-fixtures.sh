@@ -81,6 +81,7 @@ for fixture in \
     winhttp-loopback-x64.exe winhttp-loopback-x86.exe \
     wininet-loopback-x64.exe wininet-loopback-x86.exe \
     cryptoapi-sha256-x64.exe cryptoapi-sha256-x86.exe \
+    certificate-tls-policy-x64.exe certificate-tls-policy-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
@@ -841,6 +842,8 @@ run_architecture() {
         "NEXAOS_WININET_LOOPBACK_OK" "$prefix" "$architecture" || true
     run_program "$label CryptoAPI SHA-256 known-answer test" "$FIXTURE_DIR/cryptoapi-sha256-$suffix.exe" \
         "NEXAOS_CRYPTOAPI_SHA256_OK" "$prefix" "$architecture" || true
+    run_program "$label certificate chain and SSL hostname policy" "$FIXTURE_DIR/certificate-tls-policy-$suffix.exe" \
+        "NEXAOS_CERTIFICATE_TLS_POLICY_OK" "$prefix" "$architecture" || true
     run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
         "$FIXTURE_DIR/winsock-loopback-$suffix.exe" "NEXAOS_WINSOCK_LOOPBACK_OK" \
         "$prefix" "$architecture" || true
@@ -884,7 +887,7 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 34 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 36 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
