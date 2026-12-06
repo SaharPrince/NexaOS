@@ -286,7 +286,7 @@ class NexaRuntimeManager:
             return False
         if package.returncode != 0:
             return False
-        return package.stdout.strip() == f"install ok installed\\t{UMU_PACKAGE_VERSION}\\tamd64"
+        return package.stdout.strip() == f"install ok installed\t{UMU_PACKAGE_VERSION}\tamd64"
 
     def inspect_upstream_components(self) -> UpstreamRuntimeComponents:
         """Verify the pre-staged Wine Mono, VKD3D-Proton, and UMU components.
