@@ -117,7 +117,9 @@ class NexaCompatClientTests(unittest.TestCase):
         (proton / "toolmanifest.vdf").write_text('"manifest" {}', encoding="utf-8")
 
         inventory = NexaCompatClient.detect_runtime_inventory(
-            self.root / "home", str(system)
+            self.root / "home",
+            str(system),
+            UpstreamRuntimeComponents(None, None, None),
         )
         self.assertEqual(
             [backend["kind"] for backend in inventory],
@@ -131,7 +133,9 @@ class NexaCompatClientTests(unittest.TestCase):
         steam.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
         steam.chmod(0o700)
         inventory = NexaCompatClient.detect_runtime_inventory(
-            self.root / "home", str(system)
+            self.root / "home",
+            str(system),
+            UpstreamRuntimeComponents(None, None, None),
         )
         self.assertNotIn("steam_proton", [backend["kind"] for backend in inventory])
 
@@ -188,7 +192,9 @@ class NexaCompatClientTests(unittest.TestCase):
 
         client = NexaCompatClient(self.helper, process_runner=process_runner)
         plan = client.plan_steam_game(
-            home=self.root / "home", system_path=str(system)
+            home=self.root / "home",
+            system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, None),
         )
         self.assertEqual(plan.status, "needs_anti_cheat_verification")
         self.assertFalse(plan.launch_permitted)
