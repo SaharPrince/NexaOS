@@ -107,6 +107,7 @@ jobs:
           test -s desktop/nexaos-welcome/tests/test_nexaos_compat_runtime.py
           test -s desktop/nexaos-welcome/nexaos_windows_apps.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_windows_apps.py
+          test -s engine/pe-inspector/src/main.rs
           test -s engine/nexa-compat/src/main.rs
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
@@ -140,6 +141,12 @@ jobs:
 
       - name: Build NexaCompat policy CLI
         run: cargo build --locked --release -p nexa-compat --bin nexa-compat
+
+      - name: Build Nexa PE Inspector
+        run: cargo build --locked --release -p nexa-inspect --bin nexa-inspect
+
+      - name: Smoke-test read-only PE inspector CLI
+        run: target/release/nexa-inspect --help
 
       - name: Smoke-test NexaCompat desktop application planning
         run: |
