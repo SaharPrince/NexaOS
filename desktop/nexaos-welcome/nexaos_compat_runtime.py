@@ -138,10 +138,12 @@ class NexaCompatClient:
         home: Path | None = None,
         system_path: str = SYSTEM_PATH,
         runtime_components: UpstreamRuntimeComponents | None = None,
+        runtime_manager: NexaRuntimeManager | None = None,
     ) -> list[dict[str, object]]:
-        """Return only internal adapters whose host components are detected."""
+        """Return only adapters with verified host components and capabilities."""
         user_home = Path(home) if home is not None else Path.home()
-        components = runtime_components or NexaRuntimeManager().inspect_upstream_components()
+        manager = runtime_manager or NexaRuntimeManager()
+        components = runtime_components or manager.inspect_upstream_components()
         wine = cls._find_system_executable(("wine", "wine64"), system_path)
         steam = cls._find_system_executable(("steam",), system_path)
         umu = cls._find_system_executable(("umu-run",), system_path)
@@ -149,11 +151,17 @@ class NexaCompatClient:
 
         backends: list[dict[str, object]] = []
         if wine is not None:
+            # A package or setup executable alone is not proof that this GPU
+            # exposes a usable Vulkan device. VKD3D here also depends on DXVK's
+            # shared DXGI prefix setup, so do not advertise it without DXVK.
+            dxvk_available = manager.host_supports_dxvk()
             backends.append({
                 "kind": "wine",
                 "wine_d3d_available": True,
-                "dxvk_available": cls._is_executable(Path("/usr/bin/dxvk-setup")),
-                "vkd3d_proton_available": components.vkd3d_proton_available,
+                "dxvk_available": dxvk_available,
+                "vkd3d_proton_available": (
+                    components.vkd3d_proton_available and dxvk_available
+                ),
             })
         if steam is not None and proton_tools:
             backends.append({
@@ -261,6 +269,7 @@ class NexaCompatClient:
         graphics: str = "none",
         system_path: str = SYSTEM_PATH,
         runtime_components: UpstreamRuntimeComponents | None = None,
+        runtime_manager: NexaRuntimeManager | None = None,
     ) -> CompatibilityPlan:
         """Plan any Windows executable through the common direct-execution policy.
 
@@ -270,7 +279,9 @@ class NexaCompatClient:
         the policy core. UMU is detected and repaired, but is not advertised as
         launchable until its dedicated prefix and installer lifecycle is wired.
         """
-        inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
+        inventory = self.detect_runtime_inventory(
+            home, system_path, runtime_components, runtime_manager
+        )
         direct_backends = [
             backend for backend in inventory
             if backend["kind"] == "wine"
@@ -302,9 +313,12 @@ class NexaCompatClient:
         graphics: str = "none",
         system_path: str = SYSTEM_PATH,
         runtime_components: UpstreamRuntimeComponents | None = None,
+        runtime_manager: NexaRuntimeManager | None = None,
     ) -> CompatibilityPlan:
         """Plan a Steam title only when Steam and a complete Proton tool are detected."""
-        inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
+        inventory = self.detect_runtime_inventory(
+            home, system_path, runtime_components, runtime_manager
+        )
         backends = [item for item in inventory if item["kind"] == "steam_proton"]
         return self._run_plan("windows_application", graphics, anti_cheat, backends)
 
@@ -316,9 +330,12 @@ class NexaCompatClient:
         graphics: str = "none",
         system_path: str = SYSTEM_PATH,
         runtime_components: UpstreamRuntimeComponents | None = None,
+        runtime_manager: NexaRuntimeManager | None = None,
     ) -> CompatibilityPlan:
         """Plan a Windows workload through the verified UMU/Proton adapter."""
-        inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
+        inventory = self.detect_runtime_inventory(
+            home, system_path, runtime_components, runtime_manager
+        )
         backends = [
             item for item in inventory
             if item["kind"] == "umu_proton"
