@@ -312,6 +312,7 @@ mod tests {
             import_metadata: Vec::new(),
             delay_imports: Vec::new(),
             delay_import_metadata: Vec::new(),
+            clr_runtime: None,
             exports: Vec::new(),
             export_metadata: None,
             relocation_blocks: 0,
