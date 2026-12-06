@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read-only PE metadata hints for NexaCompat workload planning.
 
-The inspector never executes the Windows file. Its graphics classification is
-based only on static PE import tables; dynamically loaded APIs require runtime
-testing and may not appear in the result.
+The inspector never executes the Windows file. Its graphics classification
+uses ordinary and delay-load PE import tables; APIs loaded dynamically at
+runtime still require runtime testing and may not appear in the result.
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ class WindowsExecutableHints:
     architecture: str
     graphics_requirement: str
     imported_libraries: tuple[str, ...]
+    delay_imported_libraries: tuple[str, ...] = ()
     detection_basis: str = "static_pe_imports"
 
 
@@ -126,30 +127,50 @@ class NexaAppInspector:
                 "This Windows executable uses an architecture that NexaOS cannot currently run."
             )
 
-        raw_imports = report.get("imports")
-        if not isinstance(raw_imports, list) or len(raw_imports) > MAX_IMPORT_LIBRARIES:
-            raise PeInspectionError("The PE inspector returned an invalid import table.")
-        libraries: list[str] = []
-        for item in raw_imports:
-            if not isinstance(item, dict):
-                raise PeInspectionError("The PE inspector returned malformed import metadata.")
-            name = item.get("name")
+        def parse_library_names(raw_libraries: object, table_label: str) -> tuple[str, ...]:
             if (
-                not isinstance(name, str)
-                or not name
-                or len(name) > MAX_LIBRARY_NAME_LENGTH
-                or "\x00" in name
+                not isinstance(raw_libraries, list)
+                or len(raw_libraries) > MAX_IMPORT_LIBRARIES
             ):
-                raise PeInspectionError("The PE inspector returned an invalid imported library name.")
-            normalized = name.replace("/", "\\").rsplit("\\", 1)[-1].strip()
-            if normalized:
-                libraries.append(normalized)
+                raise PeInspectionError(f"The PE inspector returned an invalid {table_label} table.")
+            names: list[str] = []
+            for item in raw_libraries:
+                if not isinstance(item, dict):
+                    raise PeInspectionError(
+                        f"The PE inspector returned malformed {table_label} metadata."
+                    )
+                name = item.get("name")
+                if (
+                    not isinstance(name, str)
+                    or not name
+                    or len(name) > MAX_LIBRARY_NAME_LENGTH
+                    or "\x00" in name
+                ):
+                    raise PeInspectionError(
+                        f"The PE inspector returned an invalid {table_label} library name."
+                    )
+                normalized = name.replace("/", "\\").rsplit("\\", 1)[-1].strip()
+                if normalized:
+                    names.append(normalized)
+            return tuple(sorted(set(names), key=str.casefold))
 
-        imported_libraries = tuple(sorted(set(libraries), key=str.casefold))
+        raw_imports = report.get("imports")
+        normal_libraries = parse_library_names(raw_imports, "import")
+        raw_delay_imports = report.get("delay_imports", [])
+        delay_libraries = parse_library_names(raw_delay_imports, "delay import")
+        imported_libraries = tuple(
+            sorted(set(normal_libraries).union(delay_libraries), key=str.casefold)
+        )
         return WindowsExecutableHints(
             architecture=architecture,
             graphics_requirement=cls._graphics_requirement(imported_libraries),
             imported_libraries=imported_libraries,
+            delay_imported_libraries=delay_libraries,
+            detection_basis=(
+                "static_and_delay_load_pe_imports"
+                if delay_libraries
+                else "static_pe_imports"
+            ),
         )
 
     def inspect(self, executable: Path | str) -> WindowsExecutableHints:

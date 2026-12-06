@@ -34,6 +34,7 @@ class NexaAppInspectorTests(unittest.TestCase):
         machine: str = "AMD64",
         machine_raw: int = 0x8664,
         imports: list[dict] | None = None,
+        delay_imports: list[dict] | None = None,
         execution: str = "NOT_ATTEMPTED",
     ) -> str:
         return json.dumps({
@@ -41,6 +42,7 @@ class NexaAppInspectorTests(unittest.TestCase):
             "machine": machine,
             "machine_raw": machine_raw,
             "imports": imports or [],
+            "delay_imports": delay_imports or [],
         })
 
     def inspector(self, runner):
@@ -83,6 +85,30 @@ class NexaAppInspectorTests(unittest.TestCase):
         ).inspect(self.executable)
         self.assertEqual(hints.graphics_requirement, "direct3d9_to11")
         self.assertEqual(hints.detection_basis, "static_pe_imports")
+
+    def test_detects_direct3d12_from_delay_load_imports(self) -> None:
+        output = self.report(
+            imports=[{"name": "kernel32.dll", "symbols": []}],
+            delay_imports=[{"name": "D3D12.dll", "symbols": []}],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        self.assertEqual(hints.graphics_requirement, "direct3d12")
+        self.assertEqual(hints.imported_libraries, ("D3D12.dll", "kernel32.dll"))
+        self.assertEqual(hints.delay_imported_libraries, ("D3D12.dll",))
+        self.assertEqual(hints.detection_basis, "static_and_delay_load_pe_imports")
+
+    def test_delay_import_list_is_validated_independently(self) -> None:
+        output = self.report(delay_imports=[{"name": 7, "symbols": []}])
+        with self.assertRaisesRegex(PeInspectionError, "delay import library name"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
 
     def test_direct3d12_takes_precedence_when_multiple_apis_are_imported(self) -> None:
         output = self.report(imports=[

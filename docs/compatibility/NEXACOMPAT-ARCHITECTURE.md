@@ -47,20 +47,21 @@ compatibility would duplicate decades of work and delay real compatibility.
    evidence-based support status. NexaOS does not build a game launcher,
    game library, store, or title-specific gameplay features.
 
-The read-only `nexa-inspect` binary provides PE architecture and static
-import metadata through `nexaos_app_inspector.py`. Before a registered program
-launches, NexaOS checks the PE machine type and looks for static imports of
-Direct3D 9–12 libraries. A detected Direct3D 9/10/11 import requests the
+The read-only `nexa-inspect` binary provides PE architecture, ordinary import,
+and delay-load import metadata through `nexaos_app_inspector.py`. Before a
+registered program launches, NexaOS checks the PE machine type and looks for
+Direct3D 9–12 libraries in both PE import tables. A detected Direct3D 9/10/11 import requests the
 Direct3D 9–11 policy path; a detected Direct3D 12 import requests VKD3D-Proton.
 An x64 executable cannot be launched from a 32-bit prefix. The helper uses a
 fixed executable path, an absolute selected-file path, bounded input/output,
 and a timeout; its report must explicitly state `NOT_ATTEMPTED`.
 
 These observations are compatibility hints, not a complete API trace. Windows
-programs can load graphics libraries dynamically or use other APIs; an absent
-static import is not proof that a graphics runtime is unnecessary. Exact
-support still requires running the program and collecting versioned test
-evidence on relevant hardware.
+programs can load graphics libraries dynamically (for example through
+LoadLibrary/GetProcAddress) or use other APIs; an absent ordinary or delay-load
+import is not proof that a graphics runtime is unnecessary. Runtime API
+tracing remains future work. Exact support still requires running the program
+and collecting versioned test evidence on relevant hardware.
 
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
 JSON planner command and one canonical `windows_application` workload type.

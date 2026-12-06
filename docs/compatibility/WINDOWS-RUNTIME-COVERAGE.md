@@ -78,6 +78,12 @@ tracked separately.
 
 ## Next shared API gaps
 
+The read-only PE inspector now reports both ordinary imports and the PE
+Delay Import Descriptor table, including RVA-based and legacy VA-based
+descriptors. This improves static graphics-runtime hints but does not observe
+runtime `LoadLibrary`/`GetProcAddress` calls. Runtime-dynamic API profiling
+remains a separate follow-up requiring controlled execution traces.
+
 After this batch is validated, expand the shared compatibility matrix around
 full Schannel TLS handshakes and system trust-store/revocation behavior,
 additional CNG primitives, process/job semantics, persistent COM registry/DLL activation, service-control
