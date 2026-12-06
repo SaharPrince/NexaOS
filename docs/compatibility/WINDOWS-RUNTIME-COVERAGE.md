@@ -31,28 +31,32 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Managed runtime | .NET Framework smoke application through the installed Wine-compatible runtime |
 | Installer lifecycle | Owned MSI install, repair and uninstall fixtures |
 
-The Unicode file/mapping, Unicode environment, TLS, waitable timer, and CNG
-SHA-256 additions are part of the current PR change. DPAPI and WinHTTP loopback
-fixtures are added as separate x86/x64 test programs. These cases remain
-pending until the corresponding Wine execution workflow passes.
+The Unicode file/mapping, Unicode environment, TLS, waitable timer, CNG
+SHA-256, DPAPI, and WinHTTP cases passed in both x86 and x64 Wine prefixes in
+the 44-test run for commit
+`0fd3e812368e70245d6c8c2b9d2b45acb98ea436`. The runner sets `C.UTF-8`
+explicitly so the Unicode path fixture exercises wide-character conversion
+under a deterministic UTF-8 locale.
 
 ## Baseline evidence and limitations
 
-The last fully validated compatibility baseline, commit
-`09de75e3978f630cbb7afd00daaa1d9a1229e3e6`, passed the real Wine 32-bit/64-bit
-smoke: 40 passed, 0 skipped, 0 failed. It also passed the desktop, Rust, PE
-corpus, parser fuzz, dependency audit, and read-only anti-cheat host-preflight
-workflows. Subsequent Unicode, memory-mapping, timer, CNG, DPAPI, and WinHTTP
-fixture additions are not part of that baseline and must pass a fresh run
-before being counted as validated.
+The latest validated commit `0fd3e812368e70245d6c8c2b9d2b45acb98ea436`
+passed the real Wine 32-bit/64-bit smoke: **44 passed, 0 skipped, 0 failed**.
+This includes checksum-pinned 7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1,
+owned API fixtures, MSI lifecycle checks, Direct3D 9/10/11/12, DXVK, and
+VKD3D-Proton 3.2. DPAPI and WinHTTP local loopback passed in both architectures.
 
-Two intermediate expanded-fixture runs reported 38 passed and 2 failed,
-both at the Unicode-file test in x86 and x64. The current fixture uses a
-pre-created temporary file and a Unicode rename; the Wine test runner now also
-sets an explicit UTF-8 locale. That validation remains pending. It also does not establish universal Windows API coverage, support for
-every .NET version, every Direct3D feature, Windows kernel drivers, UWP/MSIX,
-all services, every GPU/driver combination, or publisher approval for protected
-online software. Physical-hardware and publisher-confirmed results must be
+The same commit passed desktop validation without building an ISO, Linux and
+Windows Rust tests, formatting, Clippy with warnings denied, external PE layout
+validation, Linux and Windows PE corpus validation, parser fuzz smoke,
+dependency audit, and read-only EAC Linux v2 host preflight.
+
+This is CI evidence for the listed software versions and test environment. It
+does not establish universal Windows API coverage, every .NET version, every
+Direct3D feature, Windows kernel drivers, UWP/MSIX, all services, every
+GPU/driver combination, or publisher approval for protected online software.
+Audio coverage currently checks WinMM device discovery and timers, not physical
+audio playback. Physical-hardware and publisher-confirmed results must be
 tracked separately.
 
 ## Next shared API gaps
