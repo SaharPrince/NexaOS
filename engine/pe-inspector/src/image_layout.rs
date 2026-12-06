@@ -310,6 +310,8 @@ mod tests {
             directories: Vec::<DataDirectory>::new(),
             imports: Vec::<ImportLibrary>::new(),
             import_metadata: Vec::new(),
+            delay_imports: Vec::new(),
+            delay_import_metadata: Vec::new(),
             exports: Vec::new(),
             export_metadata: None,
             relocation_blocks: 0,

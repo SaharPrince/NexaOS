@@ -704,9 +704,7 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
         if directory.address != 0 {
             const DESCRIPTOR_SIZE: usize = 32;
             let directory_size = directory.size as usize;
-            if directory_size < DESCRIPTOR_SIZE
-                || !directory_size.is_multiple_of(DESCRIPTOR_SIZE)
-            {
+            if directory_size < DESCRIPTOR_SIZE || !directory_size.is_multiple_of(DESCRIPTOR_SIZE) {
                 return Err(PeError::Invalid(
                     "delay import directory size is not a multiple of descriptor size",
                 ));
@@ -717,8 +715,7 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
                     "delay import descriptor count exceeds safety limit",
                 ));
             }
-            let (directory_offset, _) =
-                map_rva_range(directory.address, directory_size)?;
+            let (directory_offset, _) = map_rva_range(directory.address, directory_size)?;
             let pointer_width = if magic == 0x20b { 8usize } else { 4usize };
             let pointer_width_u8 = pointer_width as u8;
             let mut terminated = false;
@@ -766,30 +763,18 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
                     delay_address_to_rva(module_handle_field, rva_based, image_base)?;
                 let iat_rva = delay_address_to_rva(iat_field, rva_based, image_base)?;
                 let int_rva = delay_address_to_rva(int_field, rva_based, image_base)?;
-                let bound_iat_rva =
-                    delay_address_to_rva(bound_iat_field, rva_based, image_base)?;
-                let unload_iat_rva =
-                    delay_address_to_rva(unload_iat_field, rva_based, image_base)?;
+                let bound_iat_rva = delay_address_to_rva(bound_iat_field, rva_based, image_base)?;
+                let unload_iat_rva = delay_address_to_rva(unload_iat_field, rva_based, image_base)?;
 
                 if name_rva == 0 {
-                    return Err(PeError::Invalid(
-                        "delay import descriptor has no DLL name",
-                    ));
+                    return Err(PeError::Invalid("delay import descriptor has no DLL name"));
                 }
                 if iat_rva == 0 {
-                    return Err(PeError::Invalid(
-                        "delay import descriptor has no IAT",
-                    ));
+                    return Err(PeError::Invalid("delay import descriptor has no IAT"));
                 }
 
                 let (name_offset, name_available) = map_rva_range(name_rva, 1)?;
-                let name = cstr(
-                    d,
-                    name_offset,
-                    name_available,
-                    512,
-                    "delay import DLL name",
-                )?;
+                let name = cstr(d, name_offset, name_available, 512, "delay import DLL name")?;
                 if name.is_empty() {
                     return Err(PeError::Invalid(
                         "delay import descriptor has an empty DLL name",
@@ -885,9 +870,7 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
                         .ok_or(PeError::OutOfBounds("delay import thunk offset"))?;
                 }
                 if !thunk_terminated {
-                    return Err(PeError::Invalid(
-                        "unterminated delay import thunk table",
-                    ));
+                    return Err(PeError::Invalid("unterminated delay import thunk table"));
                 }
 
                 delay_imports.push(ImportLibrary {
@@ -1311,7 +1294,6 @@ mod tests {
         b
     }
 
-
     fn pe64_with_one_delay_import(attributes: u32) -> Vec<u8> {
         let mut b = pe64();
         let delay_dir = 0x98 + 112 + 13 * 8;
@@ -1331,8 +1313,8 @@ mod tests {
         b[0x268..0x270].copy_from_slice(&0u64.to_le_bytes());
         b[0x270..0x278].copy_from_slice(&0u64.to_le_bytes());
         b[0x280..0x294].copy_from_slice(&[
-            0, 0, b'D', b'3', b'D', b'1', b'2', b'C', b'r', b'e',
-            b'a', b't', b'e', b'D', b'e', b'v', b'i', b'c', b'e', 0,
+            0, 0, b'D', b'3', b'D', b'1', b'2', b'C', b'r', b'e', b'a', b't', b'e', b'D', b'e',
+            b'v', b'i', b'c', b'e', 0,
         ]);
         b
     }
@@ -1351,12 +1333,14 @@ mod tests {
         b[0x210..0x214].copy_from_slice(&(image_base + 0x1060).to_le_bytes());
 
         b[0x240..0x24a].copy_from_slice(b"D3D12.dll\0");
-        b[0x260..0x264].copy_from_slice(&(image_base + 0x1080).to_le_bytes());
+        // Delay INT entries keep the standard import thunk encoding (RVA),
+        // while the descriptor's address fields above use legacy VAs.
+        b[0x260..0x264].copy_from_slice(&0x1080u32.to_le_bytes());
         b[0x264..0x268].copy_from_slice(&0u32.to_le_bytes());
         b[0x270..0x274].copy_from_slice(&0u32.to_le_bytes());
         b[0x280..0x294].copy_from_slice(&[
-            0, 0, b'D', b'3', b'D', b'1', b'2', b'C', b'r', b'e',
-            b'a', b't', b'e', b'D', b'e', b'v', b'i', b'c', b'e', 0,
+            0, 0, b'D', b'3', b'D', b'1', b'2', b'C', b'r', b'e', b'a', b't', b'e', b'D', b'e',
+            b'v', b'i', b'c', b'e', 0,
         ]);
         b
     }
@@ -1425,7 +1409,6 @@ mod tests {
         );
         assert_eq!(report.import_metadata[0].symbols[0].pointer_width, 4);
     }
-
 
     #[test]
     fn extracts_pe64_delay_load_library_and_symbol() {
