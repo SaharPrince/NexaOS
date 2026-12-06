@@ -10,13 +10,19 @@
 
 use serde::{Deserialize, Serialize};
 
-/// One user-facing workload category. Backend details stay internal to NexaCompat.
+/// The one user-facing workload category. Backend details stay internal to NexaCompat.
+///
+/// Legacy request names deserialize to this same variant so saved profiles and
+/// older desktop callers converge on one policy path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum WorkloadKind {
-    DesktopApplication,
-    SteamGame,
-    NonSteamGame,
+    #[serde(
+        rename = "windows_application",
+        alias = "desktop_application",
+        alias = "steam_game",
+        alias = "non_steam_game"
+    )]
+    WindowsApplication,
 }
 
 /// Internal execution adapters managed by the NexaCompat control plane.
@@ -108,7 +114,7 @@ impl RuntimeInventory {
     /// Select an internal backend and validate required graphics and anti-cheat
     /// prerequisites without starting any process.
     pub fn plan(&self, request: CompatibilityRequest) -> RuntimePlan {
-        let backend = self.select_backend(request.workload);
+        let backend = self.select_backend();
         let graphics = backend.and_then(|kind| {
             self.backends
                 .iter()
@@ -144,14 +150,17 @@ impl RuntimeInventory {
         }
     }
 
-    fn select_backend(&self, workload: WorkloadKind) -> Option<BackendKind> {
-        let preferred: &[BackendKind] = match workload {
-            WorkloadKind::DesktopApplication => &[BackendKind::Wine],
-            WorkloadKind::SteamGame => &[BackendKind::SteamProton],
-            WorkloadKind::NonSteamGame => &[BackendKind::UmuProton, BackendKind::Lutris],
-        };
+    fn select_backend(&self) -> Option<BackendKind> {
+        // All executable workloads share the same policy. Prefer general
+        // direct-executable adapters before store-specific integrations.
+        const PREFERRED: &[BackendKind] = &[
+            BackendKind::Wine,
+            BackendKind::UmuProton,
+            BackendKind::SteamProton,
+            BackendKind::Lutris,
+        ];
 
-        preferred.iter().copied().find(|kind| {
+        PREFERRED.iter().copied().find(|kind| {
             self.backends
                 .iter()
                 .any(|candidate| candidate.kind == *kind)
@@ -235,7 +244,7 @@ mod tests {
             ready_backend(BackendKind::Wine),
         ]);
         let plan = inventory.plan(request(
-            WorkloadKind::DesktopApplication,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::NotRequired,
         ));
@@ -246,24 +255,36 @@ mod tests {
     }
 
     #[test]
-    fn steam_games_use_the_steam_managed_game_runtime() {
+    fn one_windows_workload_uses_the_first_available_general_adapter() {
         let inventory = RuntimeInventory::new(vec![
             ready_backend(BackendKind::UmuProton),
-            ready_backend(BackendKind::SteamProton),
+            ready_backend(BackendKind::Wine),
         ]);
         let plan = inventory.plan(request(
-            WorkloadKind::SteamGame,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::NotRequired,
         ));
-        assert_eq!(plan.backend, Some(BackendKind::SteamProton));
+        assert_eq!(plan.backend, Some(BackendKind::Wine));
         assert!(plan.launch_permitted);
+
+        let umu_only = RuntimeInventory::new(vec![ready_backend(BackendKind::UmuProton)]);
+        assert_eq!(
+            umu_only
+                .plan(request(
+                    WorkloadKind::WindowsApplication,
+                    GraphicsRequirement::None,
+                    AntiCheatRequirement::NotRequired,
+                ))
+                .backend,
+            Some(BackendKind::UmuProton)
+        );
     }
 
     #[test]
     fn non_steam_games_prefer_unified_proton_then_use_lutris_adapter() {
         let request = request(
-            WorkloadKind::NonSteamGame,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::NotRequired,
         );
@@ -371,6 +392,17 @@ mod tests {
         ));
         assert_eq!(plan.status, PlanStatus::BackendUnavailable);
         assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn legacy_workload_names_deserialize_to_the_single_windows_workload() {
+        for legacy in ["desktop_application", "steam_game", "non_steam_game"] {
+            let json = format!(
+                r#"{{"workload":"{legacy}","graphics":"none","anti_cheat":"not_required"}}"#
+            );
+            let parsed: CompatibilityRequest = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.workload, WorkloadKind::WindowsApplication);
+        }
     }
 
     #[test]
