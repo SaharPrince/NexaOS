@@ -7,9 +7,11 @@ administrator-configured APT repositories after a polkit authorization prompt.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import subprocess
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -21,6 +23,25 @@ ENV = Path("/usr/bin/env")
 PKEXEC = Path("/usr/bin/pkexec")
 SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 SUPPORTED_ARCHITECTURE = "amd64"
+
+WINE_MONO_VERSION = "10.4.1"
+WINE_MONO_PATH = Path("/usr/share/wine/mono/wine-mono-10.4.1-x86.msi")
+WINE_MONO_SHA256 = "071f4b2887e1c97a11d791ff3d65be9429eed6dec4c2708888bfd546ba358e23"
+WINE_MONO_SIZE = 85_504_000
+
+VKD3D_PROTON_VERSION = "3.2"
+VKD3D_PROTON_PATH = Path("/usr/share/wine/vkd3d-proton/vkd3d-proton-3.2")
+VKD3D_REQUIRED_FILES = (
+    "setup_vkd3d_proton.sh",
+    "x64/d3d12.dll",
+    "x64/d3d12core.dll",
+    "x86/d3d12.dll",
+    "x86/d3d12core.dll",
+)
+
+UMU_PACKAGE_NAME = "python3-umu-launcher"
+UMU_PACKAGE_VERSION = "1.4.4-1"
+UMU_EXECUTABLE = Path("/usr/bin/umu-run")
 
 # This allowlist is deliberately limited to the shared Windows execution stack.
 # Debian's signed repository metadata supplies package authenticity and hashes.
@@ -54,6 +75,27 @@ class RuntimeProvisionReport:
     changed_system: bool
 
 
+@dataclass(frozen=True)
+class UpstreamRuntimeComponents:
+    """Integrity-checked optional compatibility components staged by NexaOS."""
+
+    wine_mono_version: str | None
+    vkd3d_proton_version: str | None
+    umu_version: str | None
+
+    @property
+    def wine_mono_available(self) -> bool:
+        return self.wine_mono_version is not None
+
+    @property
+    def vkd3d_proton_available(self) -> bool:
+        return self.vkd3d_proton_version is not None
+
+    @property
+    def umu_available(self) -> bool:
+        return self.umu_version is not None
+
+
 class NexaRuntimeManager:
     """Inspect and repair the fixed amd64 Wine/DXVK runtime dependency set."""
 
@@ -64,6 +106,9 @@ class NexaRuntimeManager:
         timeout_seconds: float = 1200.0,
         effective_uid: Callable[[], int] = os.geteuid,
         trusted_program: Callable[[Path], bool] | None = None,
+        trusted_artifact: Callable[[Path], bool] | None = None,
+        wine_root: Path = Path("/usr/share/wine"),
+        umu_executable: Path = UMU_EXECUTABLE,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -71,6 +116,27 @@ class NexaRuntimeManager:
         self.timeout_seconds = timeout_seconds
         self._effective_uid = effective_uid
         self._trusted_program = trusted_program or self._is_trusted_system_program
+        self._trusted_artifact = trusted_artifact or self._is_trusted_system_artifact
+        self.wine_root = Path(wine_root)
+        self.umu_executable = Path(umu_executable)
+
+    @staticmethod
+    def _is_trusted_system_artifact(path: Path) -> bool:
+        """Require root-owned, non-writable directories/files with no symlink components."""
+        try:
+            resolved = path.absolute()
+            current = Path(resolved.anchor)
+            for part in resolved.parts[1:]:
+                current = current / part
+                info = current.lstat()
+                if stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                    return False
+                if current != resolved and not stat.S_ISDIR(info.st_mode):
+                    return False
+            final = resolved.lstat()
+            return stat.S_ISDIR(final.st_mode) or stat.S_ISREG(final.st_mode)
+        except OSError:
+            return False
 
     @staticmethod
     def _is_trusted_system_program(path: Path) -> bool:
@@ -160,6 +226,80 @@ class NexaRuntimeManager:
             if result.returncode == 0 and result.stdout.strip() == "install ok installed":
                 installed.append(package)
         return tuple(installed)
+
+    @staticmethod
+    @lru_cache(maxsize=16)
+    def _cached_sha256(path_text: str, expected_size: int, modified_ns: int) -> str:
+        digest = hashlib.sha256()
+        with open(path_text, "rb") as payload:
+            for chunk in iter(lambda: payload.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _wine_mono_is_verified(self) -> bool:
+        payload = self.wine_root / "mono" / WINE_MONO_PATH.name
+        if not self._trusted_artifact(payload):
+            return False
+        try:
+            info = payload.stat()
+        except OSError:
+            return False
+        if not stat.S_ISREG(info.st_mode) or info.st_size != WINE_MONO_SIZE:
+            return False
+        try:
+            digest = self._cached_sha256(str(payload), info.st_size, info.st_mtime_ns)
+        except OSError:
+            return False
+        return digest == WINE_MONO_SHA256
+
+    def _vkd3d_proton_is_verified(self) -> bool:
+        runtime = self.wine_root / "vkd3d-proton" / f"vkd3d-proton-{VKD3D_PROTON_VERSION}"
+        if not self._trusted_artifact(runtime):
+            return False
+        for relative in VKD3D_REQUIRED_FILES:
+            payload = runtime / relative
+            if not self._trusted_artifact(payload):
+                return False
+            try:
+                info = payload.stat()
+            except OSError:
+                return False
+            if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+                return False
+            if relative.endswith(".sh") and not os.access(payload, os.X_OK):
+                return False
+        return True
+
+    def _umu_is_verified(self) -> bool:
+        if not self._trusted_artifact(self.umu_executable) or not os.access(
+            self.umu_executable, os.X_OK
+        ):
+            return False
+        try:
+            package = self._run([
+                str(DPKG_QUERY),
+                "-W",
+                "-f=\${Status}\\t\${Version}\\t\${Architecture}",
+                UMU_PACKAGE_NAME,
+            ], timeout=30.0)
+        except RuntimeProvisionError:
+            return False
+        if package.returncode != 0:
+            return False
+        return package.stdout.strip() == f"install ok installed\\t{UMU_PACKAGE_VERSION}\\tamd64"
+
+    def inspect_upstream_components(self) -> UpstreamRuntimeComponents:
+        """Verify the pre-staged Wine Mono, VKD3D-Proton, and UMU components.
+
+        The fetch scripts verify published SHA-256 values and package metadata
+        at image-build time. Runtime checks reject incomplete, symlinked,
+        non-root-owned, or user-writable staged files. Wine Mono is also
+        re-hashed, cached by path/size/mtime to avoid repeatedly reading 85 MB.
+        """
+        mono_version = WINE_MONO_VERSION if self._wine_mono_is_verified() else None
+        vkd3d_version = VKD3D_PROTON_VERSION if self._vkd3d_proton_is_verified() else None
+        umu_version = UMU_PACKAGE_VERSION if self._umu_is_verified() else None
+        return UpstreamRuntimeComponents(mono_version, vkd3d_version, umu_version)
 
     def inspect(self) -> RuntimeProvisionReport:
         """Return verified package state without changing the machine."""
