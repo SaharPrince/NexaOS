@@ -157,6 +157,26 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_runtime_manager.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_runtime_manager.py"
+RUNTIME_FETCHERS_DEST="$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/runtime-fetchers"
+install -D -m 0644 \
+    "$ROOT_DIR/scripts/fetch-wine-mono-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-wine-mono-runtime.sh"
+install -D -m 0644 \
+    "$ROOT_DIR/scripts/fetch-vkd3d-proton-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-vkd3d-proton-runtime.sh"
+install -D -m 0644 \
+    "$ROOT_DIR/scripts/fetch-umu-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-umu-runtime.sh"
+install -D -m 0755 \
+    "$ROOT_DIR/scripts/nexaos-runtime-repair.sh" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos-runtime-repair"
+sudo chown root:root \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos-runtime-repair"
+sudo chown -R root:root -- "$RUNTIME_FETCHERS_DEST"
+sudo chmod 0644 \
+    "$RUNTIME_FETCHERS_DEST/fetch-wine-mono-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-vkd3d-proton-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-umu-runtime.sh"
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compat_launchers.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compat_launchers.py"
