@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -218,6 +219,28 @@ class WindowsAppRunnerTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def _write_vkd3d_prefix_fixture(self) -> None:
+        marker = {
+            "format": 1,
+            "managed_by": "NexaOS",
+            "name": self.prefix.name,
+            "architecture": "win64",
+            "state": "ready",
+            "created_at": self.prefix.created_at,
+            "graphics": {
+                "direct3d9_to11": "dxvk",
+                "direct3d12": "vkd3d-proton-3.2",
+            },
+        }
+        marker_path = self.prefix_path / ".nexaos-prefix.json"
+        marker_path.write_text(json.dumps(marker), encoding="utf-8")
+        marker_path.chmod(0o600)
+        for relative_directory in ("drive_c/windows/system32", "drive_c/windows/syswow64"):
+            directory = self.prefix_path / relative_directory
+            directory.mkdir(parents=True, exist_ok=True)
+            for name in ("dxgi.dll", "d3d12.dll", "d3d12core.dll"):
+                (directory / name).write_bytes(b"verified runtime fixture")
+
     def test_builds_direct_wine_command_without_a_shell(self) -> None:
         command = WindowsAppRunner.build_application_command(self.wine, self.app)
         self.assertEqual(command, [str(self.wine), str(self.app_path)])
@@ -300,8 +323,23 @@ class WindowsAppRunnerTests(unittest.TestCase):
                 imported_libraries=("d3d12.dll", "dxgi.dll"),
             )
         )
+        self._write_vkd3d_prefix_fixture()
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             self.runner.launch_application(self.app, self.prefix)
+        self.assertEqual(self.compatibility_client.graphics_calls, ["direct3d12"])
+
+    def test_direct3d12_launch_is_blocked_when_selected_prefix_is_unconfigured(self) -> None:
+        self.runner.app_inspector = FakeAppInspector(
+            WindowsExecutableHints(
+                architecture="x64",
+                graphics_requirement="direct3d12",
+                imported_libraries=("d3d12.dll", "dxgi.dll"),
+            )
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "graphics runtime"):
+                self.runner.launch_application(self.app, self.prefix)
+        self.assertEqual(self.calls, [])
         self.assertEqual(self.compatibility_client.graphics_calls, ["direct3d12"])
 
     def test_x64_executable_is_rejected_by_a_32_bit_prefix(self) -> None:
