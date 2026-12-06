@@ -100,7 +100,8 @@ class NexaRuntimeManagerTests(unittest.TestCase):
         report = self.manager(runner).ensure_ready()
         self.assertEqual(report.missing, ())
         self.assertFalse(report.changed_system)
-        self.assertFalse(any(str(APT_GET) in command for command in runner.commands))
+        self.assertTrue(any(command[0] == str(PKEXEC) for command in runner.commands))
+        self.assertFalse(any(command[0] == str(APT_GET) for command in runner.commands))
         self.assertEqual(len(report.installed), len(REQUIRED_PACKAGES))
 
     def test_missing_components_are_installed_from_fixed_apt_allowlist(self) -> None:
