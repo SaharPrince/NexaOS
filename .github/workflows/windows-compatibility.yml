@@ -113,6 +113,7 @@ jobs:
 
       - name: Install isolated UMU and Proton runtime prerequisites
         run: |
+          dpkg --add-architecture i386
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
             ca-certificates \
