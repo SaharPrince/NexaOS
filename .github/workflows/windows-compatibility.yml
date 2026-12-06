@@ -162,5 +162,5 @@ jobs:
 
       - name: Run real UMU-managed Proton prefix and PE execution smoke as an unprivileged user
         run: |
-          runuser -u nexaos-umu -- env HOME=/home/nexaos-umu \
+          sudo -u nexaos-umu -- env HOME=/home/nexaos-umu \
             bash "$GITHUB_WORKSPACE/scripts/test-umu-proton-compatibility.sh"
