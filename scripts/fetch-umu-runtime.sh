@@ -7,7 +7,7 @@ if [[ "$#" -lt 1 || "$#" -gt 2 || -z "$1" ]]; then
 fi
 
 DESTINATION_DIRECTORY="$1"
-TARGET="\${2:-debian-13}"
+TARGET="${2:-debian-13}"
 
 case "$TARGET" in
     debian-13)
