@@ -1,6 +1,8 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
+#include <bcrypt.h>
 
 #define API_SUCCESS_MARKER "NEXAOS_WIN32_API_OK"
 #define REGISTRY_PATH "Software\\NexaOS\\CompatibilitySmoke"
@@ -169,12 +171,261 @@ static int test_process_creation(void) {
     return 1;
 }
 
+
+static int test_unicode_file_and_memory_mapping(void) {
+    WCHAR directory[MAX_PATH] = {0};
+    WCHAR path[MAX_PATH] = {0};
+    DWORD directory_length = GetTempPathW((DWORD)(sizeof(directory) / sizeof(directory[0])), directory);
+    if (directory_length == 0 || directory_length >= MAX_PATH) {
+        return fail_win32("GetTempPathW");
+    }
+    if (GetTempFileNameW(directory, L"nxa", 0, path) == 0) {
+        return fail_win32("GetTempFileNameW(W)");
+    }
+    if (!DeleteFileW(path)) {
+        return fail_win32("DeleteFileW(temp placeholder)");
+    }
+
+    static const WCHAR unicode_suffix[] = L".NexaOS-\x00e9-\x6d4b\x8bd5.tmp";
+    size_t path_length = wcslen(path);
+    size_t suffix_length = (sizeof(unicode_suffix) / sizeof(unicode_suffix[0])) - 1;
+    if (path_length + suffix_length + 1 > (sizeof(path) / sizeof(path[0]))) {
+        fprintf(stderr, "Unicode temporary file path exceeded MAX_PATH\n");
+        return 0;
+    }
+    wcscat(path, unicode_suffix);
+
+    static const char payload[] = "NexaOS memory-mapped file compatibility data";
+    char readback[sizeof(payload)] = {0};
+    HANDLE file = CreateFileW(
+        path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
+        FILE_ATTRIBUTE_TEMPORARY, NULL
+    );
+    if (file == INVALID_HANDLE_VALUE) {
+        return fail_win32("CreateFileW(Unicode path)");
+    }
+
+    HANDLE mapping = NULL;
+    void *view = NULL;
+    int ok = 0;
+    DWORD written = 0;
+    if (!WriteFile(file, payload, (DWORD)sizeof(payload), &written, NULL)
+        || written != (DWORD)sizeof(payload)) {
+        fail_win32("WriteFile(mapped file)");
+        goto cleanup;
+    }
+    if (!FlushFileBuffers(file)) {
+        fail_win32("FlushFileBuffers(mapped file)");
+        goto cleanup;
+    }
+
+    mapping = CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, 0, NULL);
+    if (mapping == NULL) {
+        fail_win32("CreateFileMappingW");
+        goto cleanup;
+    }
+    view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(payload));
+    if (view == NULL) {
+        fail_win32("MapViewOfFile");
+        goto cleanup;
+    }
+    if (memcmp(view, payload, sizeof(payload)) != 0) {
+        fprintf(stderr, "Mapped file contents did not match the written payload\n");
+        goto cleanup;
+    }
+
+    ((char *)view)[0] = 'n';
+    if (!FlushViewOfFile(view, sizeof(payload))) {
+        fail_win32("FlushViewOfFile");
+        goto cleanup;
+    }
+    if (!UnmapViewOfFile(view)) {
+        fail_win32("UnmapViewOfFile");
+        view = NULL;
+        goto cleanup;
+    }
+    view = NULL;
+    CloseHandle(mapping);
+    mapping = NULL;
+
+    if (SetFilePointer(file, 0, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER
+        || !ReadFile(file, readback, (DWORD)sizeof(readback), &written, NULL)) {
+        fail_win32("ReadFile(mapped file readback)");
+        goto cleanup;
+    }
+    if (written != (DWORD)sizeof(readback)
+        || readback[0] != 'n'
+        || memcmp(readback + 1, payload + 1, sizeof(payload) - 1) != 0) {
+        fprintf(stderr, "Memory-mapped update was not visible through file I/O\n");
+        goto cleanup;
+    }
+    ok = 1;
+
+cleanup:
+    if (view != NULL) UnmapViewOfFile(view);
+    if (mapping != NULL) CloseHandle(mapping);
+    CloseHandle(file);
+    if (!DeleteFileW(path) && ok) {
+        return fail_win32("DeleteFileW(Unicode file)");
+    }
+    return ok;
+}
+
+static int test_unicode_environment(void) {
+    static const WCHAR variable_name[] = L"NEXAOS_COMPAT_UNICODE_TEST_7C2A";
+    static const WCHAR expected[] = L"NexaOS-\x00e9-\x6d4b\x8bd5";
+    WCHAR actual[128] = {0};
+
+    if (!SetEnvironmentVariableW(variable_name, expected)) {
+        return fail_win32("SetEnvironmentVariableW");
+    }
+    DWORD length = GetEnvironmentVariableW(
+        variable_name, actual, (DWORD)(sizeof(actual) / sizeof(actual[0]))
+    );
+    BOOL removed = SetEnvironmentVariableW(variable_name, NULL);
+    if (!removed) {
+        return fail_win32("SetEnvironmentVariableW(remove)");
+    }
+    if (length != (DWORD)(sizeof(expected) / sizeof(expected[0]) - 1)
+        || wcscmp(actual, expected) != 0) {
+        fprintf(stderr, "Unicode environment variable round-trip did not match\n");
+        return 0;
+    }
+    return 1;
+}
+
+static int test_waitable_timer_and_thread_local_storage(void) {
+    DWORD slot = TlsAlloc();
+    if (slot == TLS_OUT_OF_INDEXES) {
+        return fail_win32("TlsAlloc");
+    }
+    LPVOID expected = (LPVOID)(ULONG_PTR)0x4e455841UL;
+    BOOL tls_ok = TlsSetValue(slot, expected)
+        && TlsGetValue(slot) == expected
+        && TlsSetValue(slot, NULL)
+        && TlsGetValue(slot) == NULL;
+    BOOL tls_freed = TlsFree(slot);
+    if (!tls_ok || !tls_freed) {
+        return fail_win32("TLS allocation/set/get/free");
+    }
+
+    HANDLE timer = CreateWaitableTimerW(NULL, TRUE, NULL);
+    if (timer == NULL) {
+        return fail_win32("CreateWaitableTimerW");
+    }
+    LARGE_INTEGER due_time;
+    due_time.QuadPart = -200000LL; /* 20 ms relative timeout in 100 ns units. */
+    BOOL armed = SetWaitableTimer(timer, &due_time, 0, NULL, NULL, FALSE);
+    DWORD wait_result = armed ? WaitForSingleObject(timer, 5000) : WAIT_FAILED;
+    if (wait_result != WAIT_OBJECT_0) {
+        DWORD error = GetLastError();
+        CancelWaitableTimer(timer);
+        CloseHandle(timer);
+        if (!armed) {
+            fprintf(stderr, "SetWaitableTimer failed (Win32 error %lu)\n",
+                    (unsigned long)error);
+        } else {
+            fprintf(stderr, "Waitable timer did not signal (wait result %lu)\n",
+                    (unsigned long)wait_result);
+        }
+        return 0;
+    }
+    if (!CancelWaitableTimer(timer)) {
+        CloseHandle(timer);
+        return fail_win32("CancelWaitableTimer");
+    }
+    CloseHandle(timer);
+    return 1;
+}
+
+
+static int test_cng_sha256(void) {
+    static const UCHAR input[] = "abc";
+    static const UCHAR expected[32] = {
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+        0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+        0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad
+    };
+    BCRYPT_ALG_HANDLE algorithm = NULL;
+    BCRYPT_HASH_HANDLE hash = NULL;
+    PUCHAR hash_object = NULL;
+    UCHAR actual[sizeof(expected)] = {0};
+    ULONG object_length = 0;
+    ULONG hash_length = 0;
+    ULONG returned = 0;
+    NTSTATUS status = BCryptOpenAlgorithmProvider(
+        &algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0
+    );
+    if (!BCRYPT_SUCCESS(status)) {
+        fprintf(stderr, "BCryptOpenAlgorithmProvider(SHA256) failed (NTSTATUS 0x%08lx)\n",
+                (unsigned long)status);
+        return 0;
+    }
+
+    status = BCryptGetProperty(
+        algorithm, BCRYPT_OBJECT_LENGTH, (PUCHAR)&object_length,
+        (ULONG)sizeof(object_length), &returned, 0
+    );
+    if (!BCRYPT_SUCCESS(status) || returned != sizeof(object_length)
+        || object_length == 0 || object_length > 1024 * 1024) {
+        fprintf(stderr, "BCryptGetProperty(ObjectLength) failed or returned invalid data\n");
+        BCryptCloseAlgorithmProvider(algorithm, 0);
+        return 0;
+    }
+    returned = 0;
+    status = BCryptGetProperty(
+        algorithm, BCRYPT_HASH_LENGTH, (PUCHAR)&hash_length,
+        (ULONG)sizeof(hash_length), &returned, 0
+    );
+    if (!BCRYPT_SUCCESS(status) || returned != sizeof(hash_length)
+        || hash_length != sizeof(expected)) {
+        fprintf(stderr, "BCryptGetProperty(HashLength) failed or returned unexpected SHA-256 length\n");
+        BCryptCloseAlgorithmProvider(algorithm, 0);
+        return 0;
+    }
+
+    hash_object = (PUCHAR)HeapAlloc(
+        GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)object_length
+    );
+    if (hash_object == NULL) {
+        BCryptCloseAlgorithmProvider(algorithm, 0);
+        return fail_win32("HeapAlloc(CNG hash object)");
+    }
+    status = BCryptCreateHash(
+        algorithm, &hash, hash_object, object_length, NULL, 0, 0
+    );
+    if (BCRYPT_SUCCESS(status)) {
+        status = BCryptHashData(hash, (PUCHAR)input, (ULONG)(sizeof(input) - 1), 0);
+    }
+    if (BCRYPT_SUCCESS(status)) {
+        status = BCryptFinishHash(hash, actual, (ULONG)sizeof(actual), 0);
+    }
+
+    if (hash != NULL) BCryptDestroyHash(hash);
+    HeapFree(GetProcessHeap(), 0, hash_object);
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fprintf(stderr, "CNG SHA-256 operation failed (NTSTATUS 0x%08lx)\n",
+                (unsigned long)status);
+        return 0;
+    }
+    if (memcmp(actual, expected, sizeof(expected)) != 0) {
+        fprintf(stderr, "CNG SHA-256 returned an incorrect digest\n");
+        return 0;
+    }
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--child") == 0) {
         return 23;
     }
-    if (!test_file_io() || !test_registry()
-        || !test_thread_synchronization() || !test_process_creation()) {
+    if (!test_file_io() || !test_unicode_file_and_memory_mapping()
+        || !test_unicode_environment()
+        || !test_registry() || !test_thread_synchronization()
+        || !test_waitable_timer_and_thread_local_storage()
+        || !test_cng_sha256() || !test_process_creation()) {
         return 1;
     }
     puts(API_SUCCESS_MARKER);

@@ -2,16 +2,22 @@
 
 ## Product direction
 
-NexaCompat is the single Windows application and game compatibility platform
-presented by NexaOS. Users install, configure, launch, update, and troubleshoot
-Windows software through one NexaCompat experience. Users should not need to
-choose between separate Wine, Proton, DXVK, VKD3D, Winetricks, or Lutris
-workflows.
+NexaCompat is the single general-purpose Windows compatibility platform
+presented by NexaOS. Its purpose is to make existing third-party Windows
+applications and games run as reliably as possible through one compatibility
+control plane. NexaOS does not develop games, distribute game content, or
+build title-specific game features. Applications and games are workloads that
+exercise the same Windows APIs, runtimes, graphics translation, device
+interfaces, and system services.
 
-NexaCompat owns the control plane and keeps execution engines behind internal
-adapters. It does not pretend that a new user interface is a replacement for
-the Windows API implementation and graphics runtimes maintained by upstream
-projects. Reimplementing those components before delivering useful app
+Users should not need to choose between separate Wine, Proton, DXVK, VKD3D,
+Winetricks, or Lutris workflows. Those mature upstream components remain
+replaceable internal execution adapters, while NexaCompat owns detection,
+selection, compatibility policy, provisioning, diagnostics, and evidence.
+
+NexaCompat does not pretend that a new user interface is a replacement for the
+Windows API implementation and graphics runtimes maintained by upstream
+projects. Reimplementing those components before delivering useful
 compatibility would duplicate decades of work and delay real compatibility.
 
 ## Architecture
@@ -25,17 +31,20 @@ compatibility would duplicate decades of work and delay real compatibility.
    NexaOS UI.
 3. **Windows application runtime** — delegates Windows API compatibility to a
    Wine-family implementation behind a stable NexaCompat adapter.
-4. **Game runtime** — delegates Steam titles to Steam-managed Proton and
-   non-Steam Proton-capable titles to a standardized runtime adapter such as
-   UMU, with Lutris installer integration where useful.
+4. **Optional Proton handoff** — when an existing third-party game uses a
+   Proton-compatible execution path, NexaCompat can delegate to Steam-managed
+   Proton or UMU. This is runtime integration only; NexaOS does not implement
+   games, game content, game stores, or title-specific gameplay features.
 5. **Graphics translation** — automatically chooses a verified available path:
    DXVK for Direct3D 9/10/11, VKD3D-Proton for Direct3D 12, or WineD3D where
    appropriate. GPU and driver capability checks are mandatory.
 6. **Compatibility intelligence** — exact application/game identifiers,
    version/build, architecture, runtime build, GPU/driver, required components,
    anti-cheat state, test evidence, source URL, and last verification date.
-7. **One UI and launcher** — a single app/game library, automatic setup,
-   per-title settings, updates, logs, recovery, and clear support status.
+7. **One compatibility experience** — a single software library and launch
+   entry point for user-installed Windows workloads, automatic setup,
+   diagnostics, recovery, and clear evidence-based support status. It is not a
+   game store or content catalogue.
 
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
 JSON planner command. NexaOS Welcome calls that fixed system helper through
@@ -46,11 +55,10 @@ invalid, timed-out, or blocked plans fail closed. The helper itself never
 starts a program.
 
 The runtime detector also discovers a complete Steam-managed Proton tool,
-UMU's `umu-run` entry point, and Lutris plus the Wine runtime. It can submit
-Steam and non-Steam game plans through the same Rust policy core. Game plans
-default anti-cheat to `unknown`, which blocks launch permission until a
-source-backed title profile supplies verified publisher state. Game launching
-and unified game-library integration are not yet connected.
+UMU's `umu-run` entry point, and Lutris plus the Wine runtime. These are
+internal runtime handoffs for existing software, not NexaOS game-development
+features. Any per-title anti-cheat fact remains evidence-driven and defaults to
+`unknown` until a trusted source establishes the publisher's documented state.
 
 ## Runtime selection policy
 
@@ -246,28 +254,28 @@ compatibility and real-world validation stages.
 - Detect actual engine/runtime versions and architecture support.
 - Keep the current tested installer workflow functioning during migration.
 
-### Workstream B — verified profiles and unified provisioning
-- Define a versioned local application and game profile schema.
-- Add source-backed profiles with dependency, architecture, graphics, and
-  anti-cheat evidence.
-- Make one installer/setup path for EXE/MSI desktop apps and supported game
-  sources.
-- Let NexaCompat provision and update internal runtime components without
-  asking users to manage prefixes or engine settings.
-- Generate one application/game library and desktop launchers.
-- Preserve account sign-in, purchases, publisher prompts, and license consent
-  as user-controlled steps.
+### Workstream B — verified application profiles and runtime provisioning
+- Define a versioned compatibility-profile schema for existing Windows
+  applications and other supported Windows workloads. Profiles are technical
+  metadata and test evidence, not a game store or content catalogue.
+- Record architecture, runtime requirements, graphics interfaces, dependency
+  provenance, known limitations, and exact test evidence.
+- Make one reliable setup path for user-provided EXE/MSI desktop applications.
+- Let NexaCompat provision and update verified internal runtime components
+  without asking users to manage engine-specific settings.
+- Preserve publishers' installers, sign-in, license prompts, and user consent.
 - Never install arbitrary DLLs or Winetricks verbs from untrusted profile data.
 
-### Workstream C — integrated launch and real compatibility testing
-- Route the existing Windows Applications manager through NexaCompat.
-- Add Steam and non-Steam game installation and launch adapters behind the
-  same API.
-- Run genuine, permitted applications and games and maintain title-specific
-  compatibility evidence.
+### Workstream C — shared compatibility and real-world validation
+- Route existing Windows application execution through NexaCompat.
+- Improve shared Win32, COM, .NET, graphics, networking, multimedia, and
+  system-library behavior through maintained upstream runtimes and NexaOS
+  integration tests.
+- Run genuine, permitted third-party applications and games as compatibility
+  workloads; do not develop game content or title-specific gameplay features.
 - Test supported GPU/driver combinations on physical hardware.
-- Record publisher-confirmed anti-cheat support separately from host preflight
-  and ordinary game launch results.
+- Record publisher-confirmed anti-cheat facts separately from host preflight
+  and ordinary program launch results.
 
 ### Workstream D — later optimization and hardening
 - Measure before optimizing and preserve the full validated compatibility
