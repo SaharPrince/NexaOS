@@ -170,11 +170,11 @@ int main(void) {
         || !CertCompareCertificate(
             X509_ASN_ENCODING,
             leaf_certificate->pCertInfo,
-            chain->rgpChain[0]->rgpElement[0]->pCertInfo)
+            chain->rgpChain[0]->rgpElement[0]->pCertContext->pCertInfo)
         || !CertCompareCertificate(
             X509_ASN_ENCODING,
             root_certificate->pCertInfo,
-            chain->rgpChain[0]->rgpElement[1]->pCertInfo)) {
+            chain->rgpChain[0]->rgpElement[1]->pCertContext->pCertInfo)) {
         fprintf(stderr, "Offline certificate chain did not contain the expected leaf and exclusive test root\n");
         goto cleanup;
     }
