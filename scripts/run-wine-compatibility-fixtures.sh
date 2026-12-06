@@ -194,9 +194,13 @@ run_msi_installer_suite() {
         rm -f -- "${marker_paths[0]}"
     fi
 
-    # Use the fixed source package and retain a verbose installer log.
+    # Wine's msiexec /f dispatcher currently routes package paths into
+    # MsiReinstallProduct (which expects a ProductCode), while its ProductCode
+    # repair branch is unfinished. Use the supported package-install path with
+    # the standard REINSTALL properties to exercise the same MSI repair engine.
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 120s wine msiexec /fa "$installer" /qn /norestart /L*V "$repair_log" 2>&1)"; then
+        timeout 120s wine msiexec /i "$installer" REINSTALL=ALL REINSTALLMODE=amus \
+        /qn /norestart /L*V "$repair_log" 2>&1)"; then
         marker_path="$(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print -quit)"
         if [[ -z "$marker_path" ]]; then
             failure_reason="repair did not restore the marker file"
