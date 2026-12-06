@@ -460,7 +460,7 @@ class WindowsAppRunner:
         selected = selected.resolve(strict=True)
         self.ensure_runtime_ready()
         wine = self._resolve_wine()
-        self._ensure_compatibility_plan(wine)
+        self._ensure_compatibility_plan()
         command = self.build_installer_command(wine, selected)
         return self._start(command, prefix, working_directory=selected.parent)
 
