@@ -1,0 +1,117 @@
+//! Bounded JSON command-line boundary for the NexaCompat policy core.
+use std::io::{self, Read};
+
+use nexa_compat::{CompatibilityRequest, RuntimeInventory};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanInput {
+    protocol_version: u32,
+    request: CompatibilityRequest,
+    inventory: RuntimeInventory,
+}
+
+fn handle(input: &[u8]) -> Result<Value, &'static str> {
+    let command: PlanInput =
+        serde_json::from_slice(input).map_err(|_| "invalid_request_json")?;
+    if command.protocol_version != 1 {
+        return Err("unsupported_protocol_version");
+    }
+
+    let plan = command.inventory.plan(command.request);
+    serde_json::to_value(plan)
+        .map(|plan| json!({"protocol_version": 1, "plan": plan}))
+        .map_err(|_| "response_serialization_failed")
+}
+
+fn main() {
+    let mut arguments = std::env::args();
+    let _program = arguments.next();
+    if arguments.next().as_deref() != Some("plan") || arguments.next().is_some() {
+        println!(
+            "{}",
+            json!({"protocol_version": 1, "status": "error", "error": "unsupported_command"})
+        );
+        std::process::exit(2);
+    }
+
+    let mut input = Vec::new();
+    let read_result = io::stdin()
+        .take((MAX_REQUEST_BYTES + 1) as u64)
+        .read_to_end(&mut input);
+    let result = match read_result {
+        Err(_) => Err("request_read_failed"),
+        Ok(_) if input.len() > MAX_REQUEST_BYTES => Err("request_too_large"),
+        Ok(_) => handle(&input),
+    };
+
+    match result {
+        Ok(response) => println!("{response}"),
+        Err(code) => {
+            println!(
+                "{}",
+                json!({"protocol_version": 1, "status": "error", "error": code})
+            );
+            std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn planner_command_returns_a_ready_wine_plan() {
+        let input = json!({
+            "protocol_version": 1,
+            "request": {
+                "workload": "desktop_application",
+                "graphics": "none",
+                "anti_cheat": "not_required"
+            },
+            "inventory": {
+                "backends": [{
+                    "kind": "wine",
+                    "wine_d3d_available": true,
+                    "dxvk_available": false,
+                    "vkd3d_proton_available": false
+                }]
+            }
+        });
+        let response = handle(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(response["protocol_version"], 1);
+        assert_eq!(response["plan"]["status"], "ready");
+        assert_eq!(response["plan"]["backend"], "wine");
+        assert_eq!(response["plan"]["launch_permitted"], true);
+    }
+
+    #[test]
+    fn planner_command_fails_closed_when_wine_is_missing() {
+        let input = json!({
+            "protocol_version": 1,
+            "request": {
+                "workload": "desktop_application",
+                "graphics": "none",
+                "anti_cheat": "not_required"
+            },
+            "inventory": {"backends": []}
+        });
+        let response = handle(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(response["plan"]["status"], "backend_unavailable");
+        assert_eq!(response["plan"]["launch_permitted"], false);
+    }
+
+    #[test]
+    fn planner_command_rejects_unknown_fields_and_protocol_versions() {
+        let extra = br#"{"protocol_version":1,"request":{"workload":"desktop_application","graphics":"none","anti_cheat":"not_required","unexpected":true},"inventory":{"backends":[]}}"#;
+        assert_eq!(handle(extra), Err("invalid_request_json"));
+
+        let version = br#"{"protocol_version":2,"request":{"workload":"desktop_application","graphics":"none","anti_cheat":"not_required"},"inventory":{"backends":[]}}"#;
+        assert_eq!(handle(version), Err("unsupported_protocol_version"));
+    }
+}

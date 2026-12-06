@@ -9,6 +9,4 @@ description = "Unified Windows application and game compatibility planner for Ne
 
 [dependencies]
 serde.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
