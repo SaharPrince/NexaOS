@@ -42,6 +42,7 @@ from nexaos_prefix_manager import (
     PrefixManagerError,
 )
 from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
+from nexaos_app_inspector import NexaAppInspector, PeInspectionError
 from nexaos_runtime_manager import NexaRuntimeManager, RuntimeProvisionError
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\Z")
@@ -313,6 +314,7 @@ class WindowsAppRunner:
         launcher: Callable | None = None,
         compatibility_client: NexaCompatClient | None = None,
         runtime_manager: NexaRuntimeManager | None = None,
+        app_inspector: NexaAppInspector | None = None,
     ) -> None:
         self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
         self.winetricks_path = (
@@ -322,6 +324,7 @@ class WindowsAppRunner:
         self._launcher = launcher or subprocess.Popen
         self.compatibility_client = compatibility_client or NexaCompatClient()
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
+        self.app_inspector = app_inspector or NexaAppInspector()
 
     def ensure_runtime_ready(self) -> None:
         """Repair the fixed system runtime before a prefix or app is launched."""
@@ -340,11 +343,12 @@ class WindowsAppRunner:
             raise WindowsAppError("The system Wine runtime is missing or not executable.")
         return resolved
 
-    def _ensure_compatibility_plan(self) -> None:
-        """Require one canonical Windows-workload plan before install or launch."""
+    def _ensure_compatibility_plan(self, graphics: str = "none") -> None:
+        """Require one canonical workload plan for the detected graphics APIs."""
         try:
             plan = self.compatibility_client.plan_windows_workload(
-                anti_cheat="not_required"
+                anti_cheat="not_required",
+                graphics=graphics,
             )
         except NexaCompatError as error:
             raise WindowsAppError(f"NexaCompat could not verify the runtime: {error}") from error
@@ -442,7 +446,17 @@ class WindowsAppRunner:
             raise WindowsAppError("The registered application is no longer a regular Windows executable.")
         self.ensure_runtime_ready()
         wine = self._resolve_wine()
-        self._ensure_compatibility_plan()
+        try:
+            hints = self.app_inspector.inspect(executable)
+        except PeInspectionError as error:
+            raise WindowsAppError(
+                f"NexaOS could not safely inspect this Windows executable: {error}"
+            ) from error
+        if hints.architecture == "x64" and prefix.architecture != "win64":
+            raise WindowsAppError(
+                "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
+            )
+        self._ensure_compatibility_plan(hints.graphics_requirement)
         return self._start(
             self.build_application_command(wine, app),
             prefix,
