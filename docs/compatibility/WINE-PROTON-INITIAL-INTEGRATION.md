@@ -84,9 +84,9 @@ and 64-bit Windows PE test programs with MinGW-w64, managed assemblies with
 image-builder or CI host. The final image does not contain those compilers or
 the MSI authoring tool. The image builder and CI also download the Wine Mono 10.4.1
 installer and verify its pinned SHA-256 before staging it at
-`/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains the twenty-six PE test programs, two MSI package
-fixtures, and this runtime installer, not the compiler or MSI authoring
-toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed fixture
+`/usr/share/wine/mono/wine-mono-10.4.1-x86.msi`. The live image contains twenty-eight project-owned PE test programs, two fixed
+GUI helper binaries, two MSI package fixtures, and this runtime installer, not
+the compiler or MSI authoring toolchain. `scripts/run-wine-compatibility-fixtures.sh` runs the fixed fixture
 list from `/usr/share/nexaos/compat-tests` in separate temporary Wine prefixes
 on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
@@ -96,6 +96,11 @@ for the SumatraPDF smoke test. The CI suite adds six real-app checks to the
 thirty-six project-owned runtime checks. The desktop runner, without CI-only app
 payloads, records six explicit skips for this layer while still running the
 thirty-six baseline checks. The suite currently checks:
+
+Browser-based Microsoft 365 testing is kept separate from Wine. Its scope and
+interactive Word, Excel, PowerPoint, and optional OneDrive test procedure are
+documented in [MICROSOFT-365-WEB-COMPATIBILITY.md](MICROSOFT-365-WEB-COMPATIBILITY.md).
+Those authenticated editor checks are not part of this CI workflow yet.
 
 - Windows Installer lifecycle using two project-owned x86/x64 MSI packages.
   Each package contains only a fixed text marker file and has no custom actions
@@ -271,7 +276,6 @@ Implemented by this slice:
   available; CI requires these checks rather than allowing an implicit skip.
 - WinMM audio device discovery and multimedia timer API checks.
 - CI-only x86/x64 real-application smoke checks for 7-Zip, Notepad++, and SumatraPDF.
-- Project-owned x86/x64 .NET Windows Forms visible-window and button-event checks.
 - COM/OLE Automation VARIANT, BSTR, SAFEARRAY, and IStream round-trip checks.
 - WinSock 2.2 local-loopback TCP client/server round-trip checks in both architectures.
 - Windows Installer install/uninstall lifecycle checks for project-owned x86/x64 MSI packages.

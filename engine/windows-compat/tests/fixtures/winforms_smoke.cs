@@ -13,7 +13,6 @@ internal static class NexaOSWindowsFormsSmoke
         bool passed = false;
         try
         {
-            Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
             using (Form form = new Form())
@@ -75,6 +74,7 @@ internal static class NexaOSWindowsFormsSmoke
                         passed = true;
                         result.Text = "PASS: WinForms controls and event dispatch";
                         form.Text = SuccessMarker;
+                        form.Close();
                     }
                     else
                     {
