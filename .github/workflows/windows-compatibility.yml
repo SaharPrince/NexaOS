@@ -64,7 +64,6 @@ jobs:
             wixl \
             xvfb \
             xauth \
-            unzip \
             xfonts-base \
             dxvk \
             dxvk-wine32:i386 \

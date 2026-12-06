@@ -339,20 +339,44 @@ run_real_app_7zip() {
 
 run_real_app_notepadpp() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
-    local source_dir="$REAL_APP_DIR/notepadpp-$suffix"
-    local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/notepadpp-$suffix"
-    local app_win_path="C:\NexaOSCompat\real-apps\notepadpp-$suffix\Notepad++.exe"
-    local document_win_path="C:\NexaOSCompat\NexaOS-Compatibility-Smoke.txt"
-    local output
+    local installer target_dir app_path app_win_path output
+    if [[ "$suffix" == "x64" ]]; then
+        installer="$REAL_APP_DIR/npp.8.9.9.1.Installer.x64.exe"
+    else
+        installer="$REAL_APP_DIR/npp.8.9.9.1.Installer.exe"
+    fi
+    target_dir="$prefix/drive_c/NexaOSCompat/real-apps/notepadpp-$suffix"
+    app_path="$target_dir/Notepad++.exe"
+    app_win_path="C:\NexaOSCompat\real-apps\notepadpp-$suffix\Notepad++.exe"
+
     TOTAL=$((TOTAL + 1))
-    if [[ ! -f "$source_dir/Notepad++.exe" || -L "$source_dir/Notepad++.exe" || ! -s "$source_dir/Notepad++.exe" || ! -f "$source_dir/SciLexer.dll" ]]; then
-        printf 'FAIL: %s Notepad++ portable files are missing or invalid\n' "$label" >&2
+    if [[ ! -f "$installer" || -L "$installer" || ! -s "$installer" ]]; then
+        printf 'FAIL: %s Notepad++ installer is missing or invalid\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    mkdir -p -- "$target_dir" "$prefix/drive_c/NexaOSCompat"
-    cp -a -- "$source_dir/." "$target_dir/"
-    printf 'NexaOS Notepad++ GUI application smoke test\n' > "$prefix/drive_c/NexaOSCompat/NexaOS-Compatibility-Smoke.txt"
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wine "$FIXTURE_DIR/real-app-window-smoke-$suffix.exe" "$app_win_path" "$document_win_path" 2>&1)"; then
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 90s wine "$installer" /S "/D=C:\NexaOSCompat\real-apps\notepadpp-$suffix" 2>&1)"; then
+        printf 'FAIL: %s Notepad++ 8.9.9.1 silent installation\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ ! -f "$app_path" ]]; then
+        app_path="$(find "$target_dir" -type f -iname 'notepad++.exe' -print -quit)"
+    fi
+    if [[ -z "$app_path" || ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s Notepad++ installer completed but executable is missing\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if ! find "$target_dir" -type f -iname 'scilexer.dll' -print -quit | grep -q .; then
+        printf 'FAIL: %s Notepad++ installation is missing SciLexer.dll\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+
+    mkdir -p -- "$prefix/drive_c/NexaOSCompat"
+    printf 'NexaOS Notepad++ real-application GUI smoke test\n' \
+        > "$prefix/drive_c/NexaOSCompat/NexaOS-Compatibility-Smoke.txt"
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s \
+        wine "$FIXTURE_DIR/real-app-window-smoke-$suffix.exe" \
+        "$app_win_path" "C:\NexaOSCompat\NexaOS-Compatibility-Smoke.txt" 2>&1)"; then
         printf 'FAIL: %s Notepad++ GUI/document startup\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -361,7 +385,7 @@ run_real_app_notepadpp() {
         FAILED=$((FAILED + 1)); return 1
     fi
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s Notepad++ 8.9.9.1 GUI/document startup\n' "$label"
+    printf 'PASS: %s Notepad++ 8.9.9.1 install/GUI/document startup/shutdown\n' "$label"
     return 0
 }
 

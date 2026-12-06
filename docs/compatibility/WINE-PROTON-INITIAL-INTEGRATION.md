@@ -55,11 +55,12 @@ image, desktop launcher, or user's Wine prefixes.
   disposable prefixes. The installed Windows 7z.exe creates a 7z archive,
   tests its integrity, extracts it, and the runner compares extracted bytes
   with the original file.
-- **Notepad++ 8.9.9.1:** official x86 and x64 portable archives are verified
-  and unpacked on the CI host. A project-owned Windows helper starts the real
-  editor, opens a known text document, verifies a visible window owned by that
-  process whose title contains the document name, sends WM_CLOSE, and checks
-  that the editor exits cleanly.
+- **Notepad++ 8.9.9.1:** official x86 and x64 installers are SHA-256 verified
+  and run silently into dedicated folders in the matching Wine prefixes. A
+  project-owned Windows helper starts the installed editor, opens a known text
+  document, verifies a visible window owned by that process whose title
+  contains the document name, sends WM_CLOSE, and checks that the editor exits
+  cleanly.
 
 These add four real-application checks: two applications across x86 and x64.
 All executions remain inside disposable Wine prefixes, Xvfb, and the
