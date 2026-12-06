@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from nexaos_app_inspector import (
     MAX_REPORT_BYTES,
+    MAX_RUNTIME_CONFIG_BYTES,
     NexaAppInspector,
     PeInspectionError,
 )
@@ -174,6 +175,208 @@ class NexaAppInspectorTests(unittest.TestCase):
         clr["requires_32bit"] = False
         output = self.report(clr_runtime=clr)
         with self.assertRaisesRegex(PeInspectionError, "inconsistent CLR requires_32bit"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+    def inspect_with_runtime_config(
+        self,
+        document: dict,
+        *,
+        clr_runtime: dict | None = None,
+    ):
+        runtime_config = self.executable.with_suffix(".runtimeconfig.json")
+        runtime_config.write_text(json.dumps(document), encoding="utf-8")
+        output = self.report(clr_runtime=clr_runtime)
+        return self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+    def test_reads_framework_dependent_runtimeconfig_for_native_apphost(self) -> None:
+        hints = self.inspect_with_runtime_config({
+            "runtimeOptions": {
+                "tfm": "net8.0-windows",
+                "framework": {
+                    "name": "Microsoft.NETCore.App",
+                    "version": "8.0.5",
+                },
+                "rollForward": "LatestPatch",
+            }
+        })
+
+        profile = hints.runtime_requirements
+        self.assertEqual(hints.managed_runtime, "dotnet")
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile.schema_version, 1)
+        self.assertEqual(profile.runtime_family, "dotnet")
+        self.assertEqual(profile.deployment_model, "framework_dependent")
+        self.assertEqual(profile.target_framework, "net8.0-windows")
+        self.assertEqual(
+            [(item.name, item.version) for item in profile.frameworks],
+            [("Microsoft.NETCore.App", "8.0.5")],
+        )
+        self.assertEqual(profile.roll_forward, "LatestPatch")
+        self.assertEqual(profile.evidence, ("runtimeconfig_json",))
+        self.assertIsNone(hints.clr_header_version)
+
+    def test_reads_multiple_framework_dependencies_and_combines_clr_evidence(self) -> None:
+        hints = self.inspect_with_runtime_config(
+            {
+                "runtimeOptions": {
+                    "tfm": "net8.0",
+                    "frameworks": [
+                        {"name": "Microsoft.NETCore.App", "version": "8.0.5"},
+                        {"name": "Microsoft.AspNetCore.App", "version": "8.0.5"},
+                    ],
+                }
+            },
+            clr_runtime=self.clr_runtime_report(),
+        )
+
+        profile = hints.runtime_requirements
+        self.assertEqual(hints.managed_runtime, "dotnet")
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile.deployment_model, "framework_dependent")
+        self.assertEqual(
+            [item.name for item in profile.frameworks],
+            ["Microsoft.NETCore.App", "Microsoft.AspNetCore.App"],
+        )
+        self.assertEqual(
+            profile.evidence,
+            ("pe_clr_descriptor", "runtimeconfig_json"),
+        )
+        self.assertEqual(hints.clr_metadata_version, "v4.0.30319")
+
+    def test_reports_self_contained_runtime_declaration_without_claiming_files_exist(self) -> None:
+        hints = self.inspect_with_runtime_config({
+            "runtimeOptions": {
+                "tfm": "net9.0",
+                "includedFrameworks": [
+                    {"name": "Microsoft.NETCore.App", "version": "9.0.0"},
+                ],
+            }
+        })
+
+        profile = hints.runtime_requirements
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile.deployment_model, "self_contained_declared")
+        self.assertEqual(profile.target_framework, "net9.0")
+        self.assertEqual(profile.frameworks[0].version, "9.0.0")
+        self.assertEqual(profile.evidence, ("runtimeconfig_json",))
+
+    def test_clr_header_without_runtimeconfig_stays_unknown_not_a_guessed_framework(self) -> None:
+        output = self.report(clr_runtime=self.clr_runtime_report())
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        profile = hints.runtime_requirements
+        self.assertEqual(hints.managed_runtime, "clr")
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile.runtime_family, "clr")
+        self.assertEqual(profile.deployment_model, "unknown")
+        self.assertIsNone(profile.target_framework)
+        self.assertEqual(profile.frameworks, ())
+        self.assertEqual(profile.evidence, ("pe_clr_descriptor",))
+
+    def test_no_clr_header_and_no_runtimeconfig_has_no_managed_runtime_profile(self) -> None:
+        output = self.report()
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        self.assertIsNone(hints.runtime_requirements)
+        self.assertIsNone(hints.managed_runtime)
+
+    def test_rejects_duplicate_runtimeconfig_json_keys(self) -> None:
+        runtime_config = self.executable.with_suffix(".runtimeconfig.json")
+        runtime_config.write_text(
+            '{"runtimeOptions":{"tfm":"net8.0"},"runtimeOptions":{}}',
+            encoding="utf-8",
+        )
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "duplicate keys"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+    def test_rejects_oversized_runtimeconfig(self) -> None:
+        runtime_config = self.executable.with_suffix(".runtimeconfig.json")
+        runtime_config.write_bytes(b" " * (MAX_RUNTIME_CONFIG_BYTES + 1))
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "1 MiB size limit"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+    def test_rejects_symlinked_runtimeconfig(self) -> None:
+        runtime_config = self.executable.with_suffix(".runtimeconfig.json")
+        external = self.root / "external.runtimeconfig.json"
+        external.write_text('{"runtimeOptions":{}}', encoding="utf-8")
+        runtime_config.symlink_to(external)
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "cannot be opened safely"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+    def test_rejects_invalid_tfm_and_conflicting_framework_declarations(self) -> None:
+        invalid_tfm = self.executable.with_suffix(".runtimeconfig.json")
+        invalid_tfm.write_text(
+            json.dumps({"runtimeOptions": {"tfm": "not-a-tfm"}}),
+            encoding="utf-8",
+        )
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "target framework moniker"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+        invalid_tfm.write_text(
+            json.dumps({
+                "runtimeOptions": {
+                    "framework": {"name": "Microsoft.NETCore.App", "version": "8.0.0"},
+                    "frameworks": [
+                        {"name": "Microsoft.AspNetCore.App", "version": "8.0.0"}
+                    ],
+                }
+            }),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(PeInspectionError, "conflicting framework dependency forms"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+    def test_rejects_malformed_framework_name_or_version(self) -> None:
+        runtime_config = self.executable.with_suffix(".runtimeconfig.json")
+        runtime_config.write_text(
+            json.dumps({
+                "runtimeOptions": {
+                    "framework": {"name": "Microsoft.NETCore.App", "version": "eight"}
+                }
+            }),
+            encoding="utf-8",
+        )
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "invalid framework name or version"):
             self.inspector(
                 lambda *_args, **_kwargs: SimpleNamespace(
                     returncode=0, stdout=output, stderr=""
