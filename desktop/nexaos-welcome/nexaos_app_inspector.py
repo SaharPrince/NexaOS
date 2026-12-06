@@ -152,6 +152,8 @@ class NexaAppInspector:
 
     def inspect(self, executable: Path | str) -> WindowsExecutableHints:
         selected = Path(executable)
+        if not selected.is_absolute():
+            raise PeInspectionError("Choose the Windows executable using an absolute file path.")
         try:
             info = selected.lstat()
         except OSError as error:
