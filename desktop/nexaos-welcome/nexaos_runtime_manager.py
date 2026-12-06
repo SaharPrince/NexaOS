@@ -42,6 +42,8 @@ VKD3D_REQUIRED_FILES = (
 UMU_PACKAGE_NAME = "python3-umu-launcher"
 UMU_PACKAGE_VERSION = "1.4.4-1"
 UMU_EXECUTABLE = Path("/usr/bin/umu-run")
+DXVK_SETUP_EXECUTABLE = Path("/usr/bin/dxvk-setup")
+VULKANINFO_EXECUTABLE = Path("/usr/bin/vulkaninfo")
 
 # This allowlist is deliberately limited to the shared Windows execution stack.
 # Debian's signed repository metadata supplies package authenticity and hashes.
@@ -314,6 +316,53 @@ class NexaRuntimeManager:
         if package.returncode != 0:
             return False
         return package.stdout.strip() == f"install ok installed\t{UMU_PACKAGE_VERSION}\tamd64"
+
+    def verified_vkd3d_proton_payload(self) -> Path | None:
+        """Return the pinned VKD3D-Proton tree only when all required files verify."""
+        runtime = self.wine_root / "vkd3d-proton" / f"vkd3d-proton-{VKD3D_PROTON_VERSION}"
+        return runtime if self._vkd3d_proton_is_verified() else None
+
+    def verified_dxvk_setup_executable(self) -> Path | None:
+        """Return the package-managed DXVK setup tool when all core packages exist."""
+        required = {
+            "dxvk",
+            "dxvk-wine32:i386",
+            "dxvk-wine64:amd64",
+            "libvulkan1",
+            "libvulkan1:i386",
+        }
+        try:
+            installed = set(self._installed_packages())
+        except RuntimeProvisionError:
+            return None
+        if not required.issubset(installed):
+            return None
+        if not self._trusted_program(DXVK_SETUP_EXECUTABLE):
+            return None
+        return DXVK_SETUP_EXECUTABLE
+
+    def host_supports_dxvk(self) -> bool:
+        """Require packaged DXVK and a reported Vulkan 1.3+ physical device."""
+        if self.verified_dxvk_setup_executable() is None:
+            return False
+        if not self._trusted_program(VULKANINFO_EXECUTABLE):
+            return False
+        try:
+            result = self._run(
+                [str(VULKANINFO_EXECUTABLE), "--summary"],
+                timeout=20.0,
+            )
+        except RuntimeProvisionError:
+            return False
+        if result.returncode != 0:
+            return False
+        import re
+        versions = re.findall(
+            r"apiVersion\\s*=\\s*(\\d+)\\.(\\d+)\\.",
+            result.stdout or "",
+        )
+        return any(int(major) > 1 or (int(major) == 1 and int(minor) >= 3)
+                   for major, minor in versions)
 
     def verified_wine_mono_payload(self) -> Path | None:
         """Return the exact pinned Wine Mono MSI only after full integrity checks."""
