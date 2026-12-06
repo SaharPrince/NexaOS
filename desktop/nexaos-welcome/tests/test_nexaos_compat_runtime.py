@@ -146,10 +146,20 @@ class NexaCompatClientTests(unittest.TestCase):
             executable = system / name
             executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
             executable.chmod(0o700)
+        class VerifiedRuntimeManager:
+            @staticmethod
+            def verified_umu_executable() -> Path:
+                return system / "umu-run"
+
+            @staticmethod
+            def host_supports_vulkan_13() -> bool:
+                return False
+
         inventory = NexaCompatClient.detect_runtime_inventory(
             self.root / "home",
             str(system),
             UpstreamRuntimeComponents(None, None, "1.4.4-1"),
+            VerifiedRuntimeManager(),
         )
         self.assertEqual(
             [backend["kind"] for backend in inventory],
@@ -228,11 +238,21 @@ class NexaCompatClientTests(unittest.TestCase):
                 stderr="",
             )
 
+        class VerifiedRuntimeManager:
+            @staticmethod
+            def verified_umu_executable() -> Path:
+                return system / "umu-run"
+
+            @staticmethod
+            def host_supports_vulkan_13() -> bool:
+                return True
+
         client = NexaCompatClient(self.helper, process_runner=process_runner)
         plan = client.plan_non_steam_game(
             home=self.root / "home", anti_cheat="not_required",
             system_path=str(system),
             runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
+            runtime_manager=VerifiedRuntimeManager(),
         )
         self.assertEqual(plan.backend, "umu_proton")
         self.assertTrue(plan.launch_permitted)
@@ -268,12 +288,22 @@ class NexaCompatClientTests(unittest.TestCase):
                 stderr="",
             )
 
+        class VerifiedRuntimeManager:
+            @staticmethod
+            def verified_umu_executable() -> Path:
+                return system / "umu-run"
+
+            @staticmethod
+            def host_supports_vulkan_13() -> bool:
+                return True
+
         client = NexaCompatClient(self.helper, process_runner=process_runner)
         plan = client.plan_windows_workload(
             home=self.root / "home",
             anti_cheat="not_required",
             system_path=str(system),
             runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
+            runtime_manager=VerifiedRuntimeManager(),
         )
         self.assertEqual(plan.backend, "wine")
         self.assertTrue(plan.launch_permitted)
@@ -286,6 +316,10 @@ class NexaCompatClientTests(unittest.TestCase):
         umu.chmod(0o700)
 
         class VulkanReadyRuntimeManager:
+            @staticmethod
+            def verified_umu_executable() -> Path:
+                return umu
+
             @staticmethod
             def host_supports_vulkan_13() -> bool:
                 return True
