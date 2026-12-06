@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_apps_use_the_internal_desktop_runtime() {
+    fn windows_workloads_use_the_internal_policy_runtime() {
         let inventory = RuntimeInventory::new(vec![
             ready_backend(BackendKind::SteamProton),
             ready_backend(BackendKind::Wine),
@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn non_steam_games_prefer_unified_proton_then_use_lutris_adapter() {
+    fn one_workload_can_select_umu_or_lutris_internal_adapters() {
         let request = request(
             WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
@@ -305,7 +305,7 @@ mod tests {
     fn direct3d_9_to_11_prefers_dxvk_and_falls_back_to_wined3d() {
         let dxvk = BackendAvailability::new(BackendKind::Wine).with_graphics(true, true, false);
         let plan = RuntimeInventory::new(vec![dxvk]).plan(request(
-            WorkloadKind::DesktopApplication,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::Direct3d9To11,
             AntiCheatRequirement::NotRequired,
         ));
@@ -314,7 +314,7 @@ mod tests {
 
         let wined3d = BackendAvailability::new(BackendKind::Wine).with_graphics(true, false, false);
         let plan = RuntimeInventory::new(vec![wined3d]).plan(request(
-            WorkloadKind::DesktopApplication,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::Direct3d9To11,
             AntiCheatRequirement::NotRequired,
         ));
@@ -327,7 +327,7 @@ mod tests {
         let backend =
             BackendAvailability::new(BackendKind::SteamProton).with_graphics(true, true, false);
         let plan = RuntimeInventory::new(vec![backend]).plan(request(
-            WorkloadKind::SteamGame,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::Direct3d12,
             AntiCheatRequirement::NotRequired,
         ));
@@ -339,7 +339,7 @@ mod tests {
     fn publisher_enabled_user_mode_anti_cheat_can_be_planned() {
         let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
         let plan = inventory.plan(request(
-            WorkloadKind::SteamGame,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::UserModeLinuxModuleEnabled,
         ));
@@ -351,7 +351,7 @@ mod tests {
     fn publisher_opt_in_is_never_assumed() {
         let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
         let plan = inventory.plan(request(
-            WorkloadKind::SteamGame,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::PublisherEnablementRequired,
         ));
@@ -363,7 +363,7 @@ mod tests {
     fn unknown_anti_cheat_state_requires_title_verification() {
         let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
         let plan = inventory.plan(request(
-            WorkloadKind::SteamGame,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::Unknown,
         ));
@@ -375,7 +375,7 @@ mod tests {
     fn kernel_mode_anti_cheat_is_not_given_a_linux_compatibility_fallback() {
         let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
         let plan = inventory.plan(request(
-            WorkloadKind::SteamGame,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::KernelModeDriverRequired,
         ));
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn missing_backend_prevents_launch() {
         let plan = RuntimeInventory::default().plan(request(
-            WorkloadKind::DesktopApplication,
+            WorkloadKind::WindowsApplication,
             GraphicsRequirement::None,
             AntiCheatRequirement::NotRequired,
         ));
