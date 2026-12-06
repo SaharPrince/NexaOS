@@ -57,8 +57,9 @@ safe_remove_tree() {
     rm -rf -- "$path"
 }
 
-for tool in /usr/bin/bash /usr/bin/curl /usr/bin/sha256sum /usr/bin/stat /usr/bin/install /usr/bin/mkdir /usr/bin/mktemp /usr/bin/rm /usr/bin/tar /usr/bin/zstd /usr/bin/dpkg-deb /usr/bin/apt-get; do
-    [[ -x "$tool" && ! -L "$tool" ]] || fail "required system tool is missing or unsafe: $tool"
+for tool in /usr/bin/bash /usr/bin/curl /usr/bin/sha256sum /usr/bin/stat /usr/bin/install /usr/bin/mkdir /usr/bin/mktemp /usr/bin/rm /usr/bin/tar /usr/bin/zstd /usr/bin/dpkg-deb /usr/bin/apt-get /usr/bin/dpkg-query /usr/bin/chown /usr/bin/chmod; do
+    [[ -x "$tool" ]] || fail "required system tool is missing: $tool"
+    require_secure_file "$tool"
 done
 
 require_secure_directory "/usr/lib/nexaos"
@@ -111,6 +112,14 @@ if [[ "${requested[vkd3d-proton]:-}" == "1" ]]; then
 fi
 
 if [[ "${requested[umu]:-}" == "1" ]]; then
+    require_secure_directory "/var"
+    require_secure_directory "/var/cache"
+    if [[ -e "/var/cache/nexaos" || -L "/var/cache/nexaos" ]]; then
+        require_secure_directory "/var/cache/nexaos"
+    else
+        install -d -o root -g root -m 0755 -- "/var/cache/nexaos"
+        require_secure_directory "/var/cache/nexaos"
+    fi
     if [[ -e "$UMU_CACHE" || -L "$UMU_CACHE" ]]; then
         require_secure_directory "$UMU_CACHE"
     else
