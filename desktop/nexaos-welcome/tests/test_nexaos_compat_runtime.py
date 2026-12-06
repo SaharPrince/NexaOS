@@ -56,7 +56,7 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(options["env"]["PATH"], "/usr/bin:/usr/games:/bin")
         payload = json.loads(options["input"])
         self.assertEqual(payload["protocol_version"], 1)
-        self.assertEqual(payload["request"]["workload"], "desktop_application")
+        self.assertEqual(payload["request"]["workload"], "windows_application")
         self.assertEqual(payload["inventory"]["backends"][0]["kind"], "wine")
 
     def test_missing_wine_is_reported_to_policy_core_as_unavailable(self) -> None:
@@ -200,10 +200,10 @@ class NexaCompatClientTests(unittest.TestCase):
 
         def process_runner(_command, **kwargs):
             payload = json.loads(kwargs["input"])
-            self.assertEqual(payload["request"]["workload"], "non_steam_game")
+            self.assertEqual(payload["request"]["workload"], "windows_application")
             self.assertEqual(
                 [b["kind"] for b in payload["inventory"]["backends"]],
-                ["wine", "umu_proton", "lutris"],
+                ["umu_proton", "lutris"],
             )
             return SimpleNamespace(
                 returncode=0,
@@ -225,6 +225,44 @@ class NexaCompatClientTests(unittest.TestCase):
             system_path=str(system),
         )
         self.assertEqual(plan.backend, "umu_proton")
+        self.assertTrue(plan.launch_permitted)
+
+    def test_generic_windows_workload_uses_one_policy_type_and_direct_adapters(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        for name in ("wine", "umu-run", "steam", "lutris"):
+            executable = system / name
+            executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            executable.chmod(0o700)
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(payload["request"]["workload"], "windows_application")
+            self.assertEqual(
+                [item["kind"] for item in payload["inventory"]["backends"]],
+                ["wine", "umu_proton"],
+            )
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "ready",
+                        "backend": "wine",
+                        "graphics": "none",
+                        "launch_permitted": True,
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_windows_workload(
+            home=self.root / "home",
+            anti_cheat="not_required",
+            system_path=str(system),
+        )
+        self.assertEqual(plan.backend, "wine")
         self.assertTrue(plan.launch_permitted)
 
     def test_timeout_fails_closed(self) -> None:
