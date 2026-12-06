@@ -1,35 +1,71 @@
-# NexaCompat UMU/Proton execution adapter
+# Internal Proton/UMU runtime adapters
 
-## Current implementation
+## Product boundary
 
-The Python module \`desktop/nexaos-welcome/nexaos_compat_launchers.py\` provides the first executable game-runtime adapter:
+NexaCompat has one Windows-workload model for both applications and games. UMU
+and Steam are optional internal runtime adapters, not separate NexaOS
+launchers, game libraries, or user-managed profiles. Users interact with the
+Windows Applications experience; NexaCompat owns runtime choice and setup.
 
-- \`UmuProtonAdapter\` only proceeds when the policy result is \`ready\`, launch is explicitly permitted, and the selected backend is \`umu_proton\`.
-- It launches the selected Windows \`.exe\` through the supported \`umu-run <exe> [args...]\` interface, passing each argument separately without a shell.
-- Each NexaCompat profile receives its own prefix under \`~/.local/share/nexaos/compat/prefixes/<profile-id>\`.
-- \`WINEPREFIX\` and \`GAMEID\` are set for the process. \`STORE\` and \`PROTONPATH\` are included only when explicitly supplied and validated. When no Proton path is selected, UMU keeps its documented default Proton selection.
-- Launch arguments are bounded and validated; executable and prefix paths are resolved; the adapter filters inherited environment variables to preserve common desktop-session needs without forwarding loader and Python injection variables.
-- The launcher is injectable for unit tests, so CI tests command construction and rejection paths without executing a game.
+## UMU adapter
+
+The Python module `desktop/nexaos-welcome/nexaos_compat_launchers.py`
+provides `UmuProtonAdapter` and the internal `UmuWorkloadProfile` data
+structure.
+
+- A workload can proceed only when the policy plan is `ready`, launch is
+  explicitly permitted, and the chosen backend is `umu_proton`.
+- The adapter starts a selected Windows `.exe` through the public
+  `umu-run <FILE> [ARG...]` interface and passes each argument separately.
+- Profile/workload identifiers are validated and passed to UMU's documented
+  `GAMEID` environment key. `STORE` and `PROTONPATH` are optional internal
+  profile metadata, not user-facing runtime selectors.
+- Each workload gets a private prefix under
+  `~/.local/share/nexaos/compat/prefixes/<profile-id>`. Unifying this with
+  the Windows Applications prefix lifecycle is still pending.
+- Inherited environment variables are filtered to preserve the desktop
+  session without forwarding loader and Python injection overrides.
+- Tests use a stub executable and never start a real commercial application.
+
+UMU documents `umu-run <FILE> [ARG...]`, and documents `WINEPREFIX`,
+`GAMEID`, `PROTONPATH`, and `STORE` as optional environment settings:
+https://github.com/Open-Wine-Components/umu-launcher/blob/main/docs/umu.1.scd
+
+When `PROTONPATH` is omitted, UMU's documented default is its UMU-Proton
+runtime. NexaOS currently pins and verifies the UMU launcher package
+(`python3-umu-launcher 1.4.4-1`) but does not yet pre-stage or version-lock
+the separate UMU-Proton distribution and its Steam Linux Runtime cache. Full
+offline-ready provisioning, integrity checks, updates, and rollback for those
+payloads remain required before claiming that the UMU path is completely
+preconfigured.
 
 ## Steam-managed runtime handoff
 
-`SteamProtonAdapter` hands Steam the canonical `steam://run/<AppID>` URI through the desktop URL handler. The profile accepts only a numeric, nonzero 32-bit Steam App ID and a bounded NexaCompat profile identifier. It requires a ready plan whose backend is exactly `steam_proton`; the adapter does not construct a custom Wine prefix or start Steam Proton directly. Steam remains responsible for login, entitlement checks, downloads, updates, installed Proton selection, and game lifecycle. CI verifies URI construction and all refusal paths without opening the Steam client.
+`SteamProtonAdapter` is a narrow internal handoff to the official Steam
+client for workloads whose account, license, or entitlement lifecycle is
+owned by Steam. It validates the numeric App ID and sends the canonical
+`steam://run/<AppID>` URI only after NexaCompat approves the
+`steam_proton` backend. Steam retains responsibility for login, entitlements,
+downloads, updates, and its own Proton lifecycle.
 
-Steam's Steamworks documentation describes `steam://run/<AppID>` as the Steam relaunch route used by `SteamAPI_RestartAppIfNecessary`: https://partner.steamgames.com/doc/api/steam_api
+Steam's public Steamworks documentation describes the relaunch URI:
+https://partner.steamgames.com/doc/api/steam_api
 
-## Deliberate limits
+NexaOS does not expose a separate Steam launcher control inside the NexaCompat
+status screen, and does not redistribute Steam client files or game content.
 
-This is an adapter primitive, not yet the complete game-library integration. The Welcome UI does not yet register and launch game profiles through this adapter. Profiles still need a trusted, versioned catalog and evidence-validation flow; a manually constructed \`CompatibilityPlan\` is not a substitute for that profile trust layer. Steam-managed launch, Lutris install/launch delegation, dependency provisioning, process supervision, and game lifecycle management remain follow-on work. CI tests here do not certify any commercial game or anti-cheat service.
+## Current integration limits
 
-## Upstream interface
+These adapters are not yet a complete automatic backend failover system.
+The primary Windows Applications manager currently installs and launches
+through system Wine after repairing the fixed Wine/DXVK baseline. It does not
+yet automatically switch an application to UMU or Steam when a per-application
+profile requires a different backend. The unified planner, internal adapter
+primitives, and component inventory are in place, but capability-aware profile
+selection, shared prefix lifecycle, and full Proton runtime provisioning
+remain follow-on work.
 
-UMU documents \`umu-run <FILE> [ARG...]\` and the \`WINEPREFIX\`, \`GAMEID\`, \`PROTONPATH\`, and \`STORE\` environment settings. NexaCompat uses that public interface rather than copying UMU implementation code:
-
-- https://github.com/Open-Wine-Components/umu-launcher/blob/main/docs/umu.1.scd
-- https://github.com/Open-Wine-Components/umu-launcher/blob/main/docs/umu.5.scd
-
-## NexaOS image integration
-
-The Debian 13 amd64 live-image build stages upstream UMU Launcher 1.4.4 as a local live-build package. The fetch script verifies the package's SHA-256 against the digest published on the upstream release page and checks its Debian package name, version, and architecture before placing it in `config/packages.chroot/`. The normal no-ISO CI job checks script syntax and the adapter tests; it does not download the package or rebuild the image. Because this is a locally staged third-party package rather than a Debian archive package, upgrades and redistribution notices must continue to be tracked explicitly.
-
-UMU and Proton remain separate upstream components under their own licenses and notices.
+A ready policy plan means only that the currently represented prerequisites
+are present. It is not evidence that a specific application/game runs, that a
+graphics path works on a particular GPU, or that any publisher has enabled
+anti-cheat support.
