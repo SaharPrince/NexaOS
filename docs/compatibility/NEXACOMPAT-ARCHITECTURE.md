@@ -6,9 +6,10 @@ NexaCompat is the single general-purpose Windows compatibility platform
 presented by NexaOS. Its purpose is to make existing third-party Windows
 applications and games run as reliably as possible through one compatibility
 control plane. NexaOS does not develop games, distribute game content, or
-build title-specific game features. Applications and games are workloads that
+build title-specific game features. Every Windows executable is handled as one workload type. Apps and games
 exercise the same Windows APIs, runtimes, graphics translation, device
-interfaces, and system services.
+interfaces, and system services; NexaCompat does not need separate product
+categories or user-facing game management.
 
 Users should not need to choose between separate Wine, Proton, DXVK, VKD3D,
 Winetricks, or Lutris workflows. Those mature upstream components remain
@@ -41,18 +42,29 @@ compatibility would duplicate decades of work and delay real compatibility.
 6. **Compatibility intelligence** — exact application/game identifiers,
    version/build, architecture, runtime build, GPU/driver, required components,
    anti-cheat state, test evidence, source URL, and last verification date.
-7. **One compatibility experience** — a single software library and launch
-   entry point for user-installed Windows workloads, automatic setup,
-   diagnostics, recovery, and clear evidence-based support status. It is not a
-   game store or content catalogue.
+7. **One compatibility experience** — one Windows-workload registration and
+   execution path, automatic setup, diagnostics, recovery, and clear
+   evidence-based support status. NexaOS does not build a game launcher,
+   game library, store, or title-specific gameplay features.
 
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
-JSON planner command. NexaOS Welcome calls that fixed system helper through
+JSON planner command and one canonical `windows_application` workload type.
+Legacy workload strings deserialize to that same type during migration.
+NexaOS Welcome calls the fixed system helper through
 `nexaos_compat_runtime.py` before installing or launching a registered
-desktop application. The Python adapter supplies the Wine availability
-snapshot; the policy core returns the backend and launch decision. Missing,
-invalid, timed-out, or blocked plans fail closed. The helper itself never
-starts a program.
+Windows program. Internal adapters are selected from the detected inventory;
+missing, invalid, timed-out, or blocked plans fail closed. The helper itself
+never starts a program.
+
+`nexaos_runtime_manager.py` checks a fixed amd64/i386 Wine and DXVK package
+manifest. If packages are missing, it requests administrator authorization
+through `pkexec`, uses fixed absolute APT/dpkg commands and configured signed
+repositories, and verifies the installed package state before continuing. The
+manifest is not caller-extensible and the repair path accepts no arbitrary
+package name, URL, shell command, or installer. The current manifest does not
+yet manage every upstream component: Wine Mono, VKD3D-Proton, UMU/Proton
+versions, architecture expansion, component rollback, and atomic runtime
+updates remain follow-up work.
 
 The runtime detector also discovers a complete Steam-managed Proton tool,
 UMU's `umu-run` entry point, and Lutris plus the Wine runtime. These are
@@ -62,16 +74,17 @@ features. Any per-title anti-cheat fact remains evidence-driven and defaults to
 
 ## Runtime selection policy
 
-| Workload | Internal preferred adapter |
-|---|---|
-| Windows desktop application | Wine-family desktop adapter |
-| Steam game | Steam-managed Proton adapter |
-| Non-Steam game | UMU/Proton adapter, then Lutris integration |
+There is one workload type: `windows_application`. The current policy tries
+general direct-executable adapters in a deterministic order (Wine first, then
+UMU/Proton when available). A backend is an implementation detail and is never
+a separate user setup workflow. Store-owned or library-owned handoffs are
+legacy integration points only; do not expand them into NexaOS game-launcher,
+store, or profile features.
 
-The order is internal policy, not a user-facing engine selector. The runtime
-inventory must be detected from actual installed, verified components. A
-missing adapter is a missing prerequisite, not a reason to run a random
-executable or silently switch to an untested engine.
+The runtime inventory must be detected from actual installed, verified
+components. A missing adapter is a missing prerequisite, not a reason to run a
+random executable or silently switch to an untested engine. Runtime selection
+will become profile- and capability-aware as verified evidence is added.
 
 For Direct3D 9–11, prefer DXVK when installed and usable; WineD3D is an explicit
 fallback. Direct3D 12 requires a usable VKD3D-Proton path. Selecting a graphics
@@ -147,7 +160,7 @@ be sent during the early compatibility build. The NexaOS team completes and
 validates the platform in the following order first.
 
 ### Stage 1 — build the complete integrated compatibility platform
-- Complete the unified app/game library, installer, launcher, runtime manager,
+- Complete the unified Windows-workload installer, runtime manager,
   profile service, graphics selection, dependency provisioning, updates,
   diagnostics, recovery, and lifecycle management.
 - Integrate the necessary upstream Windows API and game runtime components
