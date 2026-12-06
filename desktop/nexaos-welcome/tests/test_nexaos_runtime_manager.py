@@ -16,8 +16,10 @@ from nexaos_runtime_manager import (
     ENV,
     PKEXEC,
     REQUIRED_PACKAGES,
+    RUNTIME_REPAIR_HELPER,
     NexaRuntimeManager,
     RuntimeProvisionError,
+    UpstreamRuntimeComponents,
 )
 
 
@@ -256,6 +258,70 @@ class NexaRuntimeManagerTests(unittest.TestCase):
             components = manager.inspect_upstream_components()
             self.assertFalse(components.vkd3d_proton_available)
             self.assertFalse(components.umu_available)
+
+    def test_missing_upstream_components_use_only_fixed_repair_identifiers(self) -> None:
+        runner = FakePackageRunner()
+        manager = self.manager(runner)
+        states = iter((
+            UpstreamRuntimeComponents(None, "3.2", None),
+            UpstreamRuntimeComponents("10.4.1", "3.2", "1.4.4-1"),
+        ))
+        manager.inspect_upstream_components = lambda: next(states)
+
+        verified = manager.ensure_all_components_ready()
+
+        self.assertEqual(verified.wine_mono_version, "10.4.1")
+        self.assertEqual(verified.vkd3d_proton_version, "3.2")
+        self.assertEqual(verified.umu_version, "1.4.4-1")
+        helper_calls = [
+            command for command in runner.commands
+            if command[0] == str(RUNTIME_REPAIR_HELPER)
+        ]
+        self.assertEqual(helper_calls, [[str(RUNTIME_REPAIR_HELPER), "wine-mono", "umu"]])
+
+    def test_complete_upstream_stack_does_not_request_privileged_repair(self) -> None:
+        runner = FakePackageRunner()
+        manager = self.manager(runner)
+        manager.inspect_upstream_components = lambda: UpstreamRuntimeComponents(
+            "10.4.1", "3.2", "1.4.4-1"
+        )
+
+        result = manager.ensure_all_components_ready()
+
+        self.assertTrue(result.wine_mono_available)
+        self.assertTrue(result.vkd3d_proton_available)
+        self.assertTrue(result.umu_available)
+        self.assertFalse(any(
+            command[0] in {str(PKEXEC), str(RUNTIME_REPAIR_HELPER)}
+            for command in runner.commands
+        ))
+
+    def test_failed_upstream_repair_never_reports_runtime_ready(self) -> None:
+        class FailedRepairRunner(FakePackageRunner):
+            def __call__(self, command, **kwargs):
+                if list(command)[0] == str(RUNTIME_REPAIR_HELPER):
+                    self.commands.append(list(command))
+                    return SimpleNamespace(returncode=1, stdout="", stderr="repair failed")
+                return super().__call__(command, **kwargs)
+
+        runner = FailedRepairRunner()
+        manager = self.manager(runner)
+        manager.inspect_upstream_components = lambda: UpstreamRuntimeComponents(
+            None, None, None
+        )
+
+        with self.assertRaisesRegex(RuntimeProvisionError, "could not repair"):
+            manager.ensure_all_components_ready()
+
+    def test_repair_that_does_not_restore_every_component_fails_verification(self) -> None:
+        runner = FakePackageRunner()
+        manager = self.manager(runner)
+        manager.inspect_upstream_components = lambda: UpstreamRuntimeComponents(
+            None, "3.2", "1.4.4-1"
+        )
+
+        with self.assertRaisesRegex(RuntimeProvisionError, "without verifying: Wine Mono"):
+            manager.ensure_all_components_ready()
 
     def test_unprivileged_repair_uses_pkexec_and_fixed_environment_wrapper(self) -> None:
         runner = FakePackageRunner(missing={"wine"})
