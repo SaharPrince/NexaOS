@@ -76,6 +76,7 @@ jobs:
             desktop/nexaos-welcome/nexaos_prefix_manager.py \
             desktop/nexaos-welcome/nexaos_compat_runtime.py \
             desktop/nexaos-welcome/nexaos_runtime_manager.py \
+            desktop/nexaos-welcome/nexaos_app_inspector.py \
             desktop/nexaos-welcome/nexaos_compat_launchers.py \
             desktop/session-smoke/nexaos-session-smoke.py \
             scripts/check_live_session.py \
@@ -98,6 +99,8 @@ jobs:
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s desktop/nexaos-welcome/nexaos_compat_runtime.py
           test -s desktop/nexaos-welcome/nexaos_runtime_manager.py
+          test -s desktop/nexaos-welcome/nexaos_app_inspector.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_app_inspector.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_runtime_manager.py
           test -s desktop/nexaos-welcome/nexaos_compat_launchers.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_compat_launchers.py
