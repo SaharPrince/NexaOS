@@ -326,7 +326,7 @@ class WindowsAppRunner:
     def ensure_runtime_ready(self) -> None:
         """Repair the fixed system runtime before a prefix or app is launched."""
         try:
-            self.runtime_manager.ensure_ready()
+            self.runtime_manager.ensure_all_components_ready()
         except RuntimeProvisionError as error:
             raise WindowsAppError(f"NexaOS could not prepare the Windows runtime: {error}") from error
 
