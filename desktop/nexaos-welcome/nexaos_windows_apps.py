@@ -315,6 +315,7 @@ class WindowsAppRunner:
         compatibility_client: NexaCompatClient | None = None,
         runtime_manager: NexaRuntimeManager | None = None,
         app_inspector: NexaAppInspector | None = None,
+        runtime_initializer: Callable | None = None,
     ) -> None:
         self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
         self.winetricks_path = (
@@ -325,6 +326,7 @@ class WindowsAppRunner:
         self.compatibility_client = compatibility_client or NexaCompatClient()
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
         self.app_inspector = app_inspector or NexaAppInspector()
+        self._runtime_initializer = runtime_initializer or subprocess.run
 
     def ensure_runtime_ready(self) -> None:
         """Repair the fixed system runtime before a prefix or app is launched."""
@@ -343,7 +345,7 @@ class WindowsAppRunner:
             raise WindowsAppError("The system Wine runtime is missing or not executable.")
         return resolved
 
-    def _ensure_compatibility_plan(self, graphics: str = "none") -> None:
+    def _ensure_compatibility_plan(self, graphics: str = "none"):
         """Require one canonical workload plan for the detected graphics APIs."""
         try:
             plan = self.compatibility_client.plan_windows_workload(
@@ -354,7 +356,7 @@ class WindowsAppRunner:
             raise WindowsAppError(f"NexaCompat could not verify the runtime: {error}") from error
         if (
             plan.status != "ready"
-            or plan.backend != "wine"
+            or plan.backend not in {"wine", "umu_proton"}
             or not plan.launch_permitted
         ):
             reason = {
@@ -365,6 +367,23 @@ class WindowsAppRunner:
                 "blocked_kernel_mode_anti_cheat": "This application requires an unsupported Windows kernel anti-cheat driver.",
             }.get(plan.status, "NexaCompat did not approve this application runtime plan.")
             raise WindowsAppError(reason)
+        return plan
+
+    def _resolve_umu(self) -> Path:
+        """Resolve only the runtime-manager-verified UMU executable."""
+        resolver = getattr(self.runtime_manager, "verified_umu_executable", None)
+        candidate = resolver() if callable(resolver) else None
+        if candidate is None:
+            raise WindowsAppError("The verified UMU/Proton runtime is unavailable.")
+        try:
+            resolved = Path(candidate).resolve(strict=True)
+        except OSError as error:
+            raise WindowsAppError(
+                f"The verified UMU runtime could not be resolved: {error}"
+            ) from error
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise WindowsAppError("The verified UMU runtime is missing or not executable.")
+        return resolved
 
     @staticmethod
     def _validate_prefix(prefix: WinePrefix) -> Path:
@@ -397,6 +416,24 @@ class WindowsAppRunner:
                 environment[key] = value
         return environment
 
+    @classmethod
+    def build_umu_environment(cls, prefix: WinePrefix) -> dict[str, str]:
+        """Build a narrow UMU environment pinned to one private NexaOS prefix."""
+        prefix_path = cls._validate_prefix(prefix)
+        environment = {
+            "HOME": str(Path.home()),
+            "PATH": _SYSTEM_PATH,
+            "WINEPREFIX": str(prefix_path),
+            # Unknown workloads receive no title-specific Proton fixes.
+            "GAMEID": "0",
+            "PROTON_VERB": "waitforexitandrun",
+        }
+        for key in cls.SESSION_ENVIRONMENT:
+            value = os.environ.get(key)
+            if value:
+                environment[key] = value
+        return environment
+
     @staticmethod
     def build_application_command(wine: Path, app: WindowsApp) -> list[str]:
         return [str(wine), app.executable]
@@ -410,12 +447,61 @@ class WindowsAppRunner:
             return [str(wine), str(installer)]
         raise WindowsAppError("Choose a Windows .exe or .msi installer.")
 
+    @staticmethod
+    def build_umu_application_command(umu: Path, app: WindowsApp) -> list[str]:
+        return [str(umu), app.executable]
+
+    @staticmethod
+    def build_umu_installer_command(umu: Path, installer: Path) -> list[str]:
+        extension = installer.suffix.lower()
+        if extension == ".msi":
+            return [str(umu), "msiexec", "/i", str(installer)]
+        if extension == ".exe":
+            return [str(umu), str(installer)]
+        raise WindowsAppError("Choose a Windows .exe or .msi installer.")
+
+    def _prepare_umu_prefix(self, umu: Path, prefix: WinePrefix) -> None:
+        """Let UMU provision Proton and initialize this exact prefix."""
+        environment = self.build_umu_environment(prefix)
+        try:
+            result = self._runtime_initializer(
+                [str(umu), ""],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                close_fds=True,
+                env=environment,
+                timeout=600,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise WindowsAppError(
+                "UMU/Proton runtime preparation timed out. The Windows program was not launched."
+            ) from error
+        except OSError as error:
+            raise WindowsAppError(
+                f"Could not initialize the selected prefix through UMU/Proton: {error}"
+            ) from error
+        if result.returncode != 0:
+            detail = (
+                (result.stderr or "").strip()[-800:]
+                if isinstance(result.stderr, str)
+                else ""
+            )
+            suffix = f" Details: {detail}" if detail else ""
+            raise WindowsAppError(
+                "UMU/Proton could not prepare its compatibility runtime. "
+                f"The Windows program was not launched.{suffix}"
+            )
+
     def _start(
         self,
         command: list[str],
         prefix: WinePrefix,
         *,
         working_directory: Path,
+        environment: dict[str, str] | None = None,
     ):
         prefix_path = self._validate_prefix(prefix)
         if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
@@ -424,7 +510,7 @@ class WindowsAppRunner:
             return self._launcher(
                 command,
                 cwd=str(working_directory),
-                env=self.build_environment(prefix),
+                env=environment if environment is not None else self.build_environment(prefix),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -432,7 +518,7 @@ class WindowsAppRunner:
                 start_new_session=True,
             )
         except OSError as error:
-            raise WindowsAppError(f"Could not start the Wine application: {error}") from error
+            raise WindowsAppError(f"Could not start the Windows application: {error}") from error
 
     def launch_application(self, app: WindowsApp, prefix: WinePrefix):
         if app.prefix_name != prefix.name or app.architecture != prefix.architecture:
@@ -445,7 +531,6 @@ class WindowsAppRunner:
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or executable.suffix.lower() not in _APP_EXTENSIONS:
             raise WindowsAppError("The registered application is no longer a regular Windows executable.")
         self.ensure_runtime_ready()
-        wine = self._resolve_wine()
         try:
             hints = self.app_inspector.inspect(executable)
         except PeInspectionError as error:
@@ -456,23 +541,39 @@ class WindowsAppRunner:
             raise WindowsAppError(
                 "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
             )
-        self._ensure_compatibility_plan(hints.graphics_requirement)
-        try:
-            prefix_manager = WinePrefixManager(
-                root=prefix.path.parent,
-                runtime_manager=self.runtime_manager,
-            )
-            prefix_manager.verify_graphics_runtime(
-                prefix.name, hints.graphics_requirement
-            )
-        except (PrefixManagerError, OSError) as error:
+
+        plan = self._ensure_compatibility_plan(hints.graphics_requirement)
+        if plan.backend == "wine":
+            wine = self._resolve_wine()
+            try:
+                prefix_manager = WinePrefixManager(
+                    root=prefix.path.parent,
+                    runtime_manager=self.runtime_manager,
+                )
+                prefix_manager.verify_graphics_runtime(
+                    prefix.name, hints.graphics_requirement
+                )
+            except (PrefixManagerError, OSError) as error:
+                raise WindowsAppError(
+                    f"NexaCompat could not verify this prefix's graphics runtime: {error}"
+                ) from error
+            command = self.build_application_command(wine, app)
+            environment = self.build_environment(prefix)
+        elif plan.backend == "umu_proton":
+            umu = self._resolve_umu()
+            self._prepare_umu_prefix(umu, prefix)
+            command = self.build_umu_application_command(umu, app)
+            environment = self.build_umu_environment(prefix)
+        else:
             raise WindowsAppError(
-                f"NexaCompat could not verify this prefix's graphics runtime: {error}"
-            ) from error
+                "NexaCompat selected an execution backend that has no desktop adapter."
+            )
+
         return self._start(
-            self.build_application_command(wine, app),
+            command,
             prefix,
             working_directory=executable.parent,
+            environment=environment,
         )
 
     def install_program(self, installer: Path | str, prefix: WinePrefix):
@@ -485,10 +586,40 @@ class WindowsAppRunner:
             raise WindowsAppError("Choose a non-empty installer file using an absolute path.")
         selected = selected.resolve(strict=True)
         self.ensure_runtime_ready()
-        wine = self._resolve_wine()
-        self._ensure_compatibility_plan()
-        command = self.build_installer_command(wine, selected)
-        return self._start(command, prefix, working_directory=selected.parent)
+        graphics = "none"
+        if selected.suffix.lower() == ".exe":
+            try:
+                hints = self.app_inspector.inspect(selected)
+            except PeInspectionError as error:
+                raise WindowsAppError(
+                    f"NexaOS could not safely inspect this installer: {error}"
+                ) from error
+            if hints.architecture == "x64" and prefix.architecture != "win64":
+                raise WindowsAppError(
+                    "This 64-bit Windows installer requires a 64-bit NexaOS prefix."
+                )
+            graphics = hints.graphics_requirement
+
+        plan = self._ensure_compatibility_plan(graphics)
+        if plan.backend == "wine":
+            wine = self._resolve_wine()
+            command = self.build_installer_command(wine, selected)
+            environment = self.build_environment(prefix)
+        elif plan.backend == "umu_proton":
+            umu = self._resolve_umu()
+            self._prepare_umu_prefix(umu, prefix)
+            command = self.build_umu_installer_command(umu, selected)
+            environment = self.build_umu_environment(prefix)
+        else:
+            raise WindowsAppError(
+                "NexaCompat selected an execution backend that has no installer adapter."
+            )
+        return self._start(
+            command,
+            prefix,
+            working_directory=selected.parent,
+            environment=environment,
+        )
 
     def open_wine_tool(self, tool: str, prefix: WinePrefix):
         if tool not in ("uninstaller", "winecfg"):
