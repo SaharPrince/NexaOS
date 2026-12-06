@@ -1656,7 +1656,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn extracts_clr_runtime_metadata_from_pe32_plus() {
         let report = inspect(&pe_with_clr_metadata(false)).unwrap();
         let clr = report.clr_runtime.unwrap();
