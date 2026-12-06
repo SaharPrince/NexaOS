@@ -7,7 +7,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - A compact Qt 6 welcome hub exposed through the LXQt application menu.
 - A home-confined file browser with folder navigation, hidden-file toggle, folder-first sorting, bounded directory listings, and a narrowly scoped **New folder** operation.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
-- A Windows Applications manager with automatic install/setup: it creates a dedicated Wine prefix, runs the selected EXE/MSI installer, scans common install folders, registers the likely main executable, and can launch it. Manual prefix creation and EXE registration remain available as advanced recovery paths.
+- A Windows Applications manager with automatic install/setup: it creates a dedicated application prefix, checks the NexaCompat policy engine, runs the selected EXE/MSI installer through the internal Wine adapter, scans common install folders, registers the likely main executable, and can launch it. Manual prefix creation and EXE registration remain available as advanced recovery paths.
 - Per-prefix Wine configuration, uninstaller, and upstream Winetricks component management.
 - Wine prefix management, Steam/Proton discovery, and Lutris integration for supported non-Steam game libraries.
 - A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
@@ -24,6 +24,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - The automatic Windows application setup asks the user to select an installer and confirm the operation, then creates a dedicated prefix, initializes Wine, runs the installer, scans common installation locations, registers the likely main executable, and offers to launch it. License, account, activation, and publisher-specific prompts remain interactive when the installer requires them. Programs run with the logged-in user's normal Linux permissions; a Wine prefix is not a sandbox. Per-application isolation is a later hardening milestone.
 - No file association is registered for .exe files.
 - The Python browser calls a fixed, unprivileged Rust controller helper using bounded JSON, a structured argument array, closed inherited file descriptors, and a short timeout. The helper remains preview-only and never starts a process.
+- The Windows app runner calls the fixed NexaCompat policy CLI using a bounded, versioned JSON request. It requires a ready Wine plan before installing or launching a desktop app; missing, malformed, blocked, or timed-out plans fail closed. The policy CLI plans only and never starts the selected Windows program.
 - Lab runs use disposable Wine prefixes under `/tmp`, a private virtual X display, and remove temporary data when finished. They do not use the user's managed Wine prefixes.
 - The app does not elevate privileges or modify security policy.
 

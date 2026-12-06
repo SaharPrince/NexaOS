@@ -11,6 +11,7 @@ on:
       - "scripts/tests/**"
       - "scripts/validate-desktop-config.py"
       - "engine/desktop-shell/**"
+      - "engine/nexa-compat/**"
       - "engine/windows-compat/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -67,6 +68,7 @@ jobs:
             desktop/nexaos-welcome/nexaos_compatibility_lab.py \
             desktop/nexaos-welcome/nexaos_anticheat_catalog.py \
             desktop/nexaos-welcome/nexaos_prefix_manager.py \
+            desktop/nexaos-welcome/nexaos_compat_runtime.py \
             desktop/session-smoke/nexaos-session-smoke.py \
             scripts/check_live_session.py \
             scripts/qemu_send_boot_key.py
@@ -83,8 +85,11 @@ jobs:
           test -s scripts/run-wine-compatibility-fixtures.sh
           test -s scripts/fetch-wine-mono-runtime.sh
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
+          test -s desktop/nexaos-welcome/nexaos_compat_runtime.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_compat_runtime.py
           test -s desktop/nexaos-welcome/nexaos_windows_apps.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_windows_apps.py
+          test -s engine/nexa-compat/src/main.rs
           grep -Fxq 'lutris' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
@@ -106,6 +111,15 @@ jobs:
           PYTHONPATH: desktop/nexaos-welcome
           QT_QPA_PLATFORM: offscreen
         run: python3 -m unittest discover -s desktop/nexaos-welcome/tests -v
+
+      - name: Build NexaCompat policy CLI
+        run: cargo build --locked --release -p nexa-compat --bin nexa-compat
+
+      - name: Smoke-test NexaCompat desktop application planning
+        run: |
+          printf '%s' '{"protocol_version":1,"request":{"workload":"desktop_application","graphics":"none","anti_cheat":"not_required"},"inventory":{"backends":[{"kind":"wine","wine_d3d_available":true,"dxvk_available":false,"vkd3d_proton_available":false}]}}' \
+            | target/release/nexa-compat plan \
+            | python3 -c 'import json,sys; result=json.load(sys.stdin); assert result["plan"]["status"] == "ready" and result["plan"]["launch_permitted"]'
 
       - name: Build preview-only Rust desktop controller
         run: cargo build --locked --release -p nexa-desktop-shell --bin nexa-desktop-controller

@@ -37,11 +37,14 @@ compatibility would duplicate decades of work and delay real compatibility.
 7. **One UI and launcher** — a single app/game library, automatic setup,
    per-title settings, updates, logs, recovery, and clear support status.
 
-The first implementation commit adds the Rust policy planner in
-`engine/nexa-compat`. It chooses an internal backend by workload and refuses
-to mark a plan launchable when required graphics components are missing or
-anti-cheat support is unknown, publisher-disabled, or kernel-mode-only. It
-does not launch processes or claim title compatibility yet.
+The Rust policy crate in `engine/nexa-compat` now exposes a bounded, versioned
+JSON planner command. NexaOS Welcome calls that fixed system helper through
+`nexaos_compat_runtime.py` before installing or launching a registered
+desktop application. The Python adapter supplies the Wine availability
+snapshot; the policy core returns the backend and launch decision. Missing,
+invalid, timed-out, or blocked plans fail closed. The helper itself never
+starts a program. Game profile planning and game runtime adapters remain to
+be integrated.
 
 ## Runtime selection policy
 
@@ -128,6 +131,8 @@ as part of this work; NexaCompat integration code is maintained in NexaOS.
 - Add the Rust NexaCompat policy crate.
 - Model workloads, internal adapters, graphics paths, and anti-cheat gates.
 - Add deterministic unit tests for selection and fail-closed policy.
+- Expose the policy through a bounded JSON CLI and connect desktop application
+  install/launch to it.
 - Keep the current tested installer workflow functioning during migration.
 
 ### Phase 2 — runtime inventory and verified profiles
@@ -147,7 +152,9 @@ as part of this work; NexaCompat integration code is maintained in NexaOS.
   as user-controlled steps.
 
 ### Phase 4 — integration and real compatibility validation
-- Route the existing Windows Applications manager through NexaCompat.
+- Route the existing Windows Applications manager through NexaCompat (initial
+  launch/install planning hook now exists; complete profile and provisioning
+  lifecycle remains).
 - Add Steam and non-Steam game integration behind the same API.
 - Run actual, legally obtained applications and games only where permitted.
 - Test supported GPU/driver combinations on physical hardware.

@@ -111,6 +111,24 @@ class WindowsAppRegistryTests(unittest.TestCase):
             self.registry.list_applications()
 
 
+class FakeCompatibilityClient:
+    def __init__(self, *, status: str = "ready", backend: str | None = "wine",
+                 launch_permitted: bool = True) -> None:
+        self.status = status
+        self.backend = backend
+        self.launch_permitted = launch_permitted
+        self.calls: list[Path] = []
+
+    def plan_desktop_application(self, wine_executable: Path):
+        self.calls.append(wine_executable)
+        return SimpleNamespace(
+            status=self.status,
+            backend=self.backend,
+            graphics="none",
+            launch_permitted=self.launch_permitted,
+        )
+
+
 class WindowsAppRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="nexaos-windows-runner-")
@@ -133,8 +151,12 @@ class WindowsAppRunnerTests(unittest.TestCase):
             self.calls.append((list(command), kwargs))
             return SimpleNamespace(pid=1234, poll=lambda: None)
 
+        self.compatibility_client = FakeCompatibilityClient()
         self.runner = WindowsAppRunner(
-            self.wine, winetricks_path=self.winetricks, launcher=launcher
+            self.wine,
+            winetricks_path=self.winetricks,
+            launcher=launcher,
+            compatibility_client=self.compatibility_client,
         )
         self.prefix = WinePrefix(
             name="desktop-apps",
@@ -201,6 +223,23 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertEqual(options["stderr"], subprocess.DEVNULL)
         self.assertTrue(options["close_fds"])
         self.assertTrue(options["start_new_session"])
+        self.assertEqual(self.compatibility_client.calls, [self.wine.resolve()])
+
+    def test_blocked_nexa_compat_plan_prevents_application_launch(self) -> None:
+        blocked_client = FakeCompatibilityClient(
+            status="needs_anti_cheat_verification",
+            backend="wine",
+            launch_permitted=False,
+        )
+        runner = WindowsAppRunner(
+            self.wine,
+            launcher=lambda *_args, **_kwargs: self.fail("blocked app was launched"),
+            compatibility_client=blocked_client,
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "anti-cheat requirements"):
+                runner.launch_application(self.app, self.prefix)
+        self.assertEqual(blocked_client.calls, [self.wine.resolve()])
 
     def test_installs_selected_msi_in_the_chosen_prefix(self) -> None:
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
@@ -208,6 +247,7 @@ class WindowsAppRunnerTests(unittest.TestCase):
         command, options = self.calls[0]
         self.assertEqual(command, [str(self.wine.resolve()), "msiexec", "/i", str(self.msi_path)])
         self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(self.compatibility_client.calls, [self.wine.resolve()])
 
     def test_rejects_wrong_prefix_and_not_ready_prefix(self) -> None:
         with self.assertRaisesRegex(WindowsAppError, "different Wine prefix"):

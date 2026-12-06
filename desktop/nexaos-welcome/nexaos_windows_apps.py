@@ -41,6 +41,7 @@ from nexaos_prefix_manager import (
     WinePrefixManager,
     PrefixManagerError,
 )
+from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\Z")
 _PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}\Z")
@@ -309,6 +310,7 @@ class WindowsAppRunner:
         wine_path: Path | None = None,
         winetricks_path: Path | None = None,
         launcher: Callable | None = None,
+        compatibility_client: NexaCompatClient | None = None,
     ) -> None:
         self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
         self.winetricks_path = (
@@ -316,6 +318,7 @@ class WindowsAppRunner:
             else Path("/usr/bin/winetricks")
         )
         self._launcher = launcher or subprocess.Popen
+        self.compatibility_client = compatibility_client or NexaCompatClient()
 
     def _resolve_wine(self) -> Path:
         candidate = self.wine_path
@@ -326,6 +329,26 @@ class WindowsAppRunner:
         if not resolved.is_file() or not os.access(resolved, os.X_OK):
             raise WindowsAppError("The system Wine runtime is missing or not executable.")
         return resolved
+
+    def _ensure_compatibility_plan(self, wine: Path) -> None:
+        """Require a ready NexaCompat plan before installing or launching an app."""
+        try:
+            plan = self.compatibility_client.plan_desktop_application(wine)
+        except NexaCompatError as error:
+            raise WindowsAppError(f"NexaCompat could not verify the runtime: {error}") from error
+        if (
+            plan.status != "ready"
+            or plan.backend != "wine"
+            or not plan.launch_permitted
+        ):
+            reason = {
+                "backend_unavailable": "No supported Windows application runtime is available.",
+                "graphics_runtime_unavailable": "The selected application profile requires an unavailable graphics runtime.",
+                "needs_publisher_enablement": "The publisher has not enabled the required compatibility support.",
+                "needs_anti_cheat_verification": "The application's anti-cheat requirements have not been verified.",
+                "blocked_kernel_mode_anti_cheat": "This application requires an unsupported Windows kernel anti-cheat driver.",
+            }.get(plan.status, "NexaCompat did not approve this application runtime plan.")
+            raise WindowsAppError(reason)
 
     @staticmethod
     def _validate_prefix(prefix: WinePrefix) -> Path:
@@ -406,6 +429,7 @@ class WindowsAppRunner:
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or executable.suffix.lower() not in _APP_EXTENSIONS:
             raise WindowsAppError("The registered application is no longer a regular Windows executable.")
         wine = self._resolve_wine()
+        self._ensure_compatibility_plan(wine)
         return self._start(
             self.build_application_command(wine, app),
             prefix,
@@ -422,6 +446,7 @@ class WindowsAppRunner:
             raise WindowsAppError("Choose a non-empty installer file using an absolute path.")
         selected = selected.resolve(strict=True)
         wine = self._resolve_wine()
+        self._ensure_compatibility_plan(wine)
         command = self.build_installer_command(wine, selected)
         return self._start(command, prefix, working_directory=selected.parent)
 
