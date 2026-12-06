@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 from nexaos_compat_runtime import CompatibilityPlan, NexaCompatError
 from nexaos_compat_launchers import (
-    UmuWorkloadProfile,
     SteamManagedWorkloadReference,
     SteamProtonAdapter,
     UmuProtonAdapter,
+    UmuWorkloadProfile,
 )
 
 
@@ -23,8 +23,8 @@ class UmuProtonAdapterTests(unittest.TestCase):
         self.runtime = Path(self.temporary.name) / "umu-run"
         self.runtime.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         self.runtime.chmod(0o700)
-        self.game = Path(self.temporary.name) / "Workload.exe"
-        self.game.write_bytes(b"MZ-test-executable")
+        self.executable = Path(self.temporary.name) / "WindowsApp.exe"
+        self.executable.write_bytes(b"MZ-test-executable")
         self.calls: list[tuple[list[str], dict]] = []
 
         def runner(command, **kwargs):
@@ -36,12 +36,12 @@ class UmuProtonAdapterTests(unittest.TestCase):
             umu_executable=self.runtime,
             process_runner=runner,
         )
-        self.profile = NonSteamGameProfile(
-            profile_id="sample-game",
-            workload_id="umu-sample-game",
-            executable=self.game,
+        self.profile = UmuWorkloadProfile(
+            profile_id="sample-workload",
+            workload_id="umu-sample-workload",
+            executable=self.executable,
             arguments=("-windowed", "--config", "user settings.ini"),
-            store="gog",
+            store_id="gog",
         )
         self.ready_plan = CompatibilityPlan(
             status="ready",
@@ -53,19 +53,19 @@ class UmuProtonAdapterTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def test_launches_through_umu_with_separate_arguments_and_private_prefix(self) -> None:
+    def test_launches_windows_workload_through_umu_with_separate_arguments(self) -> None:
         self.adapter.launch(self.profile, self.ready_plan)
         command, options = self.calls[0]
         self.assertEqual(command, [
-            str(self.runtime.resolve()), str(self.game.resolve()),
+            str(self.runtime.resolve()), str(self.executable.resolve()),
             "-windowed", "--config", "user settings.ini",
         ])
-        self.assertEqual(options["cwd"], str(self.game.parent))
+        self.assertEqual(options["cwd"], str(self.executable.parent))
         self.assertTrue(options["close_fds"])
         environment = options["env"]
         prefix = Path(environment["WINEPREFIX"])
         self.assertTrue(prefix.is_dir())
-        self.assertEqual(environment["GAMEID"], "umu-sample-game")
+        self.assertEqual(environment["GAMEID"], "umu-sample-workload")
         self.assertEqual(environment["STORE"], "gog")
         self.assertEqual(environment["HOME"], str(self.home))
         self.assertEqual(environment["PATH"], "/usr/bin:/usr/games:/bin")
@@ -73,10 +73,10 @@ class UmuProtonAdapterTests(unittest.TestCase):
         self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
 
     def test_custom_proton_path_is_resolved_and_passed_without_shell_parsing(self) -> None:
-        proton = Path(self.temporary.name) / "GE-Proton"
+        proton = Path(self.temporary.name) / "UMU-Proton"
         proton.mkdir()
-        profile = NonSteamGameProfile(
-            "sample-game", "umu-sample-game", self.game,
+        profile = UmuWorkloadProfile(
+            "sample-workload", "umu-sample-workload", self.executable,
             arguments=("argument with spaces",), proton_path=proton,
         )
         self.adapter.launch(profile, self.ready_plan)
@@ -95,11 +95,11 @@ class UmuProtonAdapterTests(unittest.TestCase):
                     self.adapter.launch(self.profile, plan)
         self.assertEqual(self.calls, [])
 
-    def test_rejects_path_traversal_invalid_workload_id_and_unsupported_store(self) -> None:
+    def test_rejects_invalid_workload_ids_and_unsupported_store(self) -> None:
         invalid_profiles = (
-            NonSteamGameProfile("../escape", "umu-game", self.game),
-            NonSteamGameProfile("sample-game", "../escape", self.game),
-            NonSteamGameProfile("sample-game", "umu-game", self.game, store="unknown"),
+            UmuWorkloadProfile("../escape", "umu-workload", self.executable),
+            UmuWorkloadProfile("sample-workload", "../escape", self.executable),
+            UmuWorkloadProfile("sample-workload", "umu-workload", self.executable, store_id="unknown"),
         )
         for profile in invalid_profiles:
             with self.subTest(profile=profile):
@@ -107,13 +107,13 @@ class UmuProtonAdapterTests(unittest.TestCase):
                     self.adapter.launch(profile, self.ready_plan)
         self.assertEqual(self.calls, [])
 
-    def test_rejects_missing_or_non_exe_game_targets(self) -> None:
-        missing = NonSteamGameProfile(
-            "missing-game", "umu-missing", self.game.with_name("missing.exe")
+    def test_rejects_missing_or_non_exe_windows_targets(self) -> None:
+        missing = UmuWorkloadProfile(
+            "missing-workload", "umu-missing", self.executable.with_name("missing.exe")
         )
         not_exe = Path(self.temporary.name) / "workload.bin"
-        not_exe.write_bytes(b"game")
-        wrong_type = NonSteamGameProfile("wrong-type", "umu-wrong", not_exe)
+        not_exe.write_bytes(b"fixture")
+        wrong_type = UmuWorkloadProfile("wrong-type", "umu-wrong", not_exe)
         for profile in (missing, wrong_type):
             with self.subTest(profile=profile):
                 with self.assertRaises(NexaCompatError):
@@ -140,20 +140,19 @@ class UmuProtonAdapterTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_rejects_excessive_or_invalid_argument_data(self) -> None:
-        too_many = NonSteamGameProfile(
-            "sample-game", "umu-game", self.game,
+        too_many = UmuWorkloadProfile(
+            "sample-workload", "umu-workload", self.executable,
             arguments=tuple("x" for _ in range(129)),
         )
-        nul_argument = NonSteamGameProfile(
-            "sample-game", "umu-game", self.game, arguments=("bad\x00argument",)
+        nul_argument = UmuWorkloadProfile(
+            "sample-workload", "umu-workload", self.executable,
+            arguments=("bad\x00argument",),
         )
         for profile in (too_many, nul_argument):
             with self.subTest(profile=profile):
                 with self.assertRaises(NexaCompatError):
                     self.adapter.launch(profile, self.ready_plan)
         self.assertEqual(self.calls, [])
-
-
 
 
 class SteamProtonAdapterTests(unittest.TestCase):
@@ -172,7 +171,9 @@ class SteamProtonAdapterTests(unittest.TestCase):
             xdg_open_executable=self.xdg_open,
             process_runner=runner,
         )
-        self.profile = SteamGameProfile(profile_id="sample-steam-game", app_id=570)
+        self.reference = SteamManagedWorkloadReference(
+            profile_id="sample-steam-workload", app_id=570
+        )
         self.ready_plan = CompatibilityPlan(
             status="ready",
             backend="steam_proton",
@@ -183,8 +184,8 @@ class SteamProtonAdapterTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def test_uses_steam_run_uri_for_the_profile_app_id(self) -> None:
-        self.adapter.launch(self.profile, self.ready_plan)
+    def test_uses_steam_run_uri_for_the_workload_reference(self) -> None:
+        self.adapter.launch(self.reference, self.ready_plan)
         command, options = self.calls[0]
         self.assertEqual(
             command,
@@ -201,22 +202,22 @@ class SteamProtonAdapterTests(unittest.TestCase):
         for plan in (blocked, wrong_backend):
             with self.subTest(plan=plan):
                 with self.assertRaises(NexaCompatError):
-                    self.adapter.launch(self.profile, plan)
+                    self.adapter.launch(self.reference, plan)
         self.assertEqual(self.calls, [])
 
     def test_rejects_invalid_profile_ids_and_app_ids(self) -> None:
-        invalid_profiles = (
-            SteamGameProfile("../escape", 570),
-            SteamGameProfile("sample-game", 0),
-            SteamGameProfile("sample-game", -1),
-            SteamGameProfile("sample-game", 0x1_0000_0000),
-            SteamGameProfile("sample-game", True),
-            SteamGameProfile("sample-game", "570"),
+        invalid_references = (
+            SteamManagedWorkloadReference("../escape", 570),
+            SteamManagedWorkloadReference("sample-workload", 0),
+            SteamManagedWorkloadReference("sample-workload", -1),
+            SteamManagedWorkloadReference("sample-workload", 0x1_0000_0000),
+            SteamManagedWorkloadReference("sample-workload", True),
+            SteamManagedWorkloadReference("sample-workload", "570"),
         )
-        for profile in invalid_profiles:
-            with self.subTest(profile=profile):
+        for reference in invalid_references:
+            with self.subTest(reference=reference):
                 with self.assertRaises(NexaCompatError):
-                    self.adapter.launch(profile, self.ready_plan)
+                    self.adapter.launch(reference, self.ready_plan)
         self.assertEqual(self.calls, [])
 
     def test_drops_loader_and_python_environment_overrides(self) -> None:
@@ -225,7 +226,7 @@ class SteamProtonAdapterTests(unittest.TestCase):
             {"LD_PRELOAD": "/tmp/untrusted.so", "PYTHONPATH": "/tmp/untrusted"},
             clear=False,
         ):
-            self.adapter.launch(self.profile, self.ready_plan)
+            self.adapter.launch(self.reference, self.ready_plan)
         environment = self.calls[0][1]["env"]
         self.assertNotIn("LD_PRELOAD", environment)
         self.assertNotIn("PYTHONPATH", environment)
