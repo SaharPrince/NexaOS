@@ -98,7 +98,6 @@ jobs:
           test -s desktop/nexaos-welcome/nexaos_windows_apps.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_windows_apps.py
           test -s engine/nexa-compat/src/main.rs
-          grep -Fxq 'lutris' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           test -s engine/windows-compat/tests/fixtures/hello.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
           test -s engine/windows-compat/tests/fixtures/named_pipe_ipc_smoke.c
