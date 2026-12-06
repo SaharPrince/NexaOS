@@ -116,11 +116,15 @@ class FakeRuntimeManager:
         self.error = error
         self.calls = 0
 
-    def ensure_ready(self):
+    def ensure_all_components_ready(self):
         self.calls += 1
         if self.error is not None:
             raise self.error
-        return SimpleNamespace(installed=(), missing=(), changed_system=False)
+        return SimpleNamespace(
+            wine_mono_version="10.4.1",
+            vkd3d_proton_version="3.2",
+            umu_version="1.4.4-1",
+        )
 
 
 class FakeCompatibilityClient:
