@@ -20,7 +20,9 @@ on:
       - "scripts/run-wine-compatibility-fixtures.sh"
       - "scripts/test-wine-compatibility.sh"
       - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-vkd3d-proton-runtime.sh"
       - "scripts/fetch-umu-runtime.sh"
+      - "scripts/nexaos-runtime-repair.sh"
       - "scripts/smoke-boot-live-image.sh"
       - ".github/workflows/desktop-validation.yml"
       - ".github/workflows/desktop-image.yml"
@@ -59,7 +61,9 @@ jobs:
           bash -n scripts/build-wine-compatibility-fixtures.sh
           bash -n scripts/run-wine-compatibility-fixtures.sh
           bash -n scripts/fetch-wine-mono-runtime.sh
+          bash -n scripts/fetch-vkd3d-proton-runtime.sh
           bash -n scripts/fetch-umu-runtime.sh
+          bash -n scripts/nexaos-runtime-repair.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
           python3 -m py_compile \
@@ -88,6 +92,9 @@ jobs:
           test -s scripts/build-wine-compatibility-fixtures.sh
           test -s scripts/run-wine-compatibility-fixtures.sh
           test -s scripts/fetch-wine-mono-runtime.sh
+          test -s scripts/fetch-vkd3d-proton-runtime.sh
+          test -s scripts/fetch-umu-runtime.sh
+          test -s scripts/nexaos-runtime-repair.sh
           test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
           test -s desktop/nexaos-welcome/nexaos_compat_runtime.py
           test -s desktop/nexaos-welcome/nexaos_runtime_manager.py
@@ -113,6 +120,8 @@ jobs:
           test -s engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs
           test -s engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs
           test -s engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt
+          grep -Fxq 'curl' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'zstd' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'libgl1:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
           grep -Fxq 'xvfb' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
