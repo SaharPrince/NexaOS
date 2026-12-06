@@ -9,7 +9,7 @@ The first graphical NexaOS desktop application for the Debian 13 + LXQt preview.
 - Appearance, display, keyboard/mouse, and system-settings shortcuts.
 - A Windows Applications manager with automatic install/setup: it creates a dedicated application prefix, checks the NexaCompat policy engine, runs the selected EXE/MSI installer through the internal Wine adapter, scans common install folders, registers the likely main executable, and can launch it. Manual prefix creation and EXE registration remain available as advanced recovery paths.
 - Per-prefix Wine configuration, uninstaller, and upstream Winetricks component management.
-- Wine prefix management, Steam/Proton discovery, and Lutris integration for supported non-Steam game libraries.
+- NexaCompat's shared runtime detector and planning bridge for desktop apps, Steam-managed Proton, UMU, and Lutris. Desktop installs and launches require an approved NexaCompat plan; game planning defaults anti-cheat state to unknown and does not yet launch games.
 - A Compatibility Test Lab that runs only the NexaOS-owned 32-bit and 64-bit Windows fixture suite.
 - A headless self-test mode used by CI to construct the UI and verify the file browser and Compatibility Test Lab entry point.
 

@@ -120,7 +120,7 @@ class NexaCompatClientTests(unittest.TestCase):
         )
         self.assertEqual(
             [backend["kind"] for backend in inventory],
-            ["steam_proton", "wine"],
+            ["wine", "steam_proton"],
         )
 
     def test_steam_without_a_proton_tool_is_not_reported_as_game_ready(self) -> None:

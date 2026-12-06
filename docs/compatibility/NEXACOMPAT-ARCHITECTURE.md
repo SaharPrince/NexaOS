@@ -37,14 +37,20 @@ compatibility would duplicate decades of work and delay real compatibility.
 7. **One UI and launcher** — a single app/game library, automatic setup,
    per-title settings, updates, logs, recovery, and clear support status.
 
-The Rust policy crate in `engine/nexa-compat` now exposes a bounded, versioned
+The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
 JSON planner command. NexaOS Welcome calls that fixed system helper through
 `nexaos_compat_runtime.py` before installing or launching a registered
 desktop application. The Python adapter supplies the Wine availability
 snapshot; the policy core returns the backend and launch decision. Missing,
 invalid, timed-out, or blocked plans fail closed. The helper itself never
-starts a program. Game profile planning and game runtime adapters remain to
-be integrated.
+starts a program.
+
+The runtime detector also discovers a complete Steam-managed Proton tool,
+UMU's `umu-run` entry point, and Lutris plus the Wine runtime. It can submit
+Steam and non-Steam game plans through the same Rust policy core. Game plans
+default anti-cheat to `unknown`, which blocks launch permission until a
+source-backed title profile supplies verified publisher state. Game launching
+and unified game-library integration are not yet connected.
 
 ## Runtime selection policy
 
