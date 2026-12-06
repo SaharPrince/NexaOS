@@ -45,6 +45,31 @@ remains disabled. No unknown installers are used as compatibility probes.
 
 ## Repeatable Wine validation
 
+### Real Windows application smoke tests (CI-only)
+
+The Windows-compatibility workflow stages two real upstream applications after
+verifying pinned SHA-256 digests. These binaries are not included in the live
+image, desktop launcher, or user's Wine prefixes.
+
+- **7-Zip 26.06:** official x86 and x64 installers run silently in the matching
+  disposable prefixes. The installed Windows 7z.exe creates a 7z archive,
+  tests its integrity, extracts it, and the runner compares extracted bytes
+  with the original file.
+- **Notepad++ 8.9.9.1:** official x86 and x64 portable archives are verified
+  and unpacked on the CI host. A project-owned Windows helper starts the real
+  editor, opens a known text document, verifies a visible window owned by that
+  process whose title contains the document name, sends WM_CLOSE, and checks
+  that the editor exits cleanly.
+
+These add four real-application checks: two applications across x86 and x64.
+All executions remain inside disposable Wine prefixes, Xvfb, and the
+unprivileged CI account. The fixed downloader accepts no caller-provided URL or
+executable path, and app payloads are not shipped in the ISO. This is
+representative application evidence, not a claim of universal Windows
+software compatibility. The desktop Compatibility Test Lab continues to run
+only NexaOS-owned fixtures unless CI explicitly stages the app payload.
+
+
 `scripts/build-wine-compatibility-fixtures.sh` compiles project-owned 32-bit
 and 64-bit Windows PE test programs with MinGW-w64, managed assemblies with
 `mono-mcs`, and two minimal MSI packages with Debian's `wixl` on the
@@ -59,7 +84,7 @@ on a private Xvfb display; it installs Wine Mono into those temporary prefixes
 only. The CI workflow stages the same runtime and fixtures before invoking the
 runner as an unprivileged user; the desktop lab invokes the same runner from
 the installed image. The twenty-six PE binaries and two MSI packages produce thirty-four runtime
-checks across the two architectures. The suite currently checks:
+checks across the two architectures. The CI suite adds four real-app checks to the thirty-four project-owned runtime checks. The desktop suite, without CI-only app payloads, retains thirty-four checks. The suite currently checks:
 
 - Windows Installer lifecycle using two project-owned x86/x64 MSI packages.
   Each package contains only a fixed text marker file and has no custom actions

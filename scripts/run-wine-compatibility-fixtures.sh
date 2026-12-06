@@ -12,6 +12,7 @@ if [[ "$#" -ne 0 ]]; then
     exit 2
 fi
 FIXTURE_DIR="/usr/share/nexaos/compat-tests"
+REAL_APP_DIR="/usr/share/nexaos/real-apps"
 MSI_PRODUCT_CODE="{3C7D5EB3-23D5-4C4E-9E19-4A2F67A7D201}"
 MSI_MARKER_FILE="nexaos-msi-marker.txt"
 MSI_MARKER_CONTENT="NEXAOS_MSI_COMPATIBILITY_FIXTURE_V1"
@@ -83,7 +84,8 @@ for fixture in \
     d3d12-vkd3d-x64.exe d3d12-vkd3d-x86.exe \
     winmm-audio-x64.exe winmm-audio-x86.exe \
     com-automation-x64.exe com-automation-x86.exe \
-    dotnet-runtime-x64.exe dotnet-runtime-x86.exe; do
+    dotnet-runtime-x64.exe dotnet-runtime-x86.exe \
+    real-app-window-smoke-x64.exe real-app-window-smoke-x86.exe; do
     path="$FIXTURE_DIR/$fixture"
     if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
         printf 'A required NexaOS-owned test fixture is missing or invalid: %s\n' "$fixture" >&2
@@ -166,7 +168,10 @@ run_msi_installer_suite() {
     local output=""
     local marker_path=""
     local failure_reason=""
-    local -a marker_paths=()
+    local repair_log="$TEMP_DIR/msi-repair-$architecture.log"
+    local repair_status=0
+    local repair_details=""
+    local marker_paths=()
 
     TOTAL=$((TOTAL + 1))
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
@@ -189,18 +194,31 @@ run_msi_installer_suite() {
         rm -f -- "${marker_paths[0]}"
     fi
 
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 120s wine msiexec /fa "$MSI_PRODUCT_CODE" /qn /norestart 2>&1)"; then
-        failure_reason="${failure_reason:+$failure_reason; }MSI repair failed: $output"
+    # Use the fixed source package and retain a verbose installer log.
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s wine msiexec /fa "$installer" /qn /norestart /L*V "$repair_log" 2>&1)"; then
+        marker_path="$(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print -quit)"
+        if [[ -z "$marker_path" ]]; then
+            failure_reason="repair did not restore the marker file"
+        elif ! grep -Fqx -- "$MSI_MARKER_CONTENT" "$marker_path"; then
+            failure_reason="repaired marker contents did not match"
+        fi
     else
-        marker_paths=()
-        while IFS= read -r -d '' marker_path; do
-            marker_paths+=("$marker_path")
-        done < <(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print0)
-        if [[ "${#marker_paths[@]}" -ne 1 ]]; then
-            failure_reason="${failure_reason:+$failure_reason; }repair restored ${#marker_paths[@]} marker files; expected exactly one"
-        elif ! grep -Fqx -- "$MSI_MARKER_CONTENT" "${marker_paths[0]}"; then
-            failure_reason="${failure_reason:+$failure_reason; }repaired marker contents did not match"
+        repair_status=$?
+        repair_details=""
+        if [[ -s "$repair_log" ]]; then
+            repair_details="$(grep -Ei 'error|return value 3|repair|product|failed|not supported' "$repair_log" | tail -20 || true)"
+        fi
+        if [[ -n "$failure_reason" ]]; then
+            failure_reason="$failure_reason; MSI repair failed (exit $repair_status)"
+        else
+            failure_reason="MSI repair failed (exit $repair_status)"
+        fi
+        if [[ -n "$repair_details" ]]; then
+            failure_reason="$failure_reason; MSI log: $repair_details"
+        fi
+        if [[ -n "$output" ]]; then
+            failure_reason="$failure_reason; command output: $output"
         fi
     fi
 
@@ -269,6 +287,98 @@ record_optional_skip() {
     SKIPPED=$((SKIPPED + 1))
     OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
     printf 'SKIP: %s — %s\n' "$label" "$reason"
+}
+
+
+run_real_app_7zip() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local installer app_path work_dir output
+    TOTAL=$((TOTAL + 1))
+    if [[ "$suffix" == "x64" ]]; then installer="$REAL_APP_DIR/7z2606-x64.exe"; else installer="$REAL_APP_DIR/7z2606.exe"; fi
+    if [[ ! -f "$installer" || -L "$installer" || ! -s "$installer" ]]; then
+        printf 'FAIL: %s 7-Zip installer missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 90s wine "$installer" /S 2>&1)"; then
+        printf 'FAIL: %s 7-Zip installation\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    app_path="$prefix/drive_c/Program Files/7-Zip/7z.exe"
+    if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s 7-Zip installed but expected 7z.exe is missing\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    work_dir="$prefix/drive_c/NexaOSCompat/real-apps/7zip-$suffix"
+    mkdir -p -- "$work_dir"
+    printf 'NexaOS real-app archive round-trip %s\n' "$suffix" > "$work_dir/input.txt"
+    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$app_path" a -t7z app-smoke.7z input.txt 2>&1)"; then
+        printf 'FAIL: %s 7-Zip archive creation\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ ! -s "$work_dir/app-smoke.7z" ]]; then
+        printf 'FAIL: %s 7-Zip archive not created\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$app_path" t app-smoke.7z 2>&1)"; then
+        printf 'FAIL: %s 7-Zip integrity test\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    mkdir -p -- "$work_dir/extracted"
+    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$app_path" x app-smoke.7z -oextracted -y 2>&1)"; then
+        printf 'FAIL: %s 7-Zip extraction\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ ! -f "$work_dir/extracted/input.txt" ]] || ! cmp -s "$work_dir/input.txt" "$work_dir/extracted/input.txt"; then
+        printf 'FAIL: %s 7-Zip extraction did not match original data\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s 7-Zip 26.06 install/archive/test/extract\n' "$label"
+    return 0
+}
+
+run_real_app_notepadpp() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local source_dir="$REAL_APP_DIR/notepadpp-$suffix"
+    local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/notepadpp-$suffix"
+    local app_win_path="C:\NexaOSCompat\real-apps\notepadpp-$suffix\Notepad++.exe"
+    local document_win_path="C:\NexaOSCompat\NexaOS-Compatibility-Smoke.txt"
+    local output
+    TOTAL=$((TOTAL + 1))
+    if [[ ! -f "$source_dir/Notepad++.exe" || -L "$source_dir/Notepad++.exe" || ! -s "$source_dir/Notepad++.exe" || ! -f "$source_dir/SciLexer.dll" ]]; then
+        printf 'FAIL: %s Notepad++ portable files are missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    mkdir -p -- "$target_dir" "$prefix/drive_c/NexaOSCompat"
+    cp -a -- "$source_dir/." "$target_dir/"
+    printf 'NexaOS Notepad++ GUI application smoke test\n' > "$prefix/drive_c/NexaOSCompat/NexaOS-Compatibility-Smoke.txt"
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wine "$FIXTURE_DIR/real-app-window-smoke-$suffix.exe" "$app_win_path" "$document_win_path" 2>&1)"; then
+        printf 'FAIL: %s Notepad++ GUI/document startup\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
+        printf 'FAIL: %s Notepad++ document window was not verified\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s Notepad++ 8.9.9.1 GUI/document startup\n' "$label"
+    return 0
+}
+
+run_real_app_suite() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    if [[ ! -d "$REAL_APP_DIR" || -L "$REAL_APP_DIR" ]]; then
+        if [[ "$(printenv NEXAOS_REQUIRE_REAL_APPS 2>/dev/null || true)" == "1" ]]; then
+            printf 'FAIL: required checksum-pinned real applications are not staged\n' >&2
+            TOTAL=$((TOTAL + 2)); FAILED=$((FAILED + 2))
+        else
+            record_optional_skip "$label 7-Zip real-app workflow" "CI-only app payload is not staged in the desktop image"
+            record_optional_skip "$label Notepad++ real GUI workflow" "CI-only app payload is not staged in the desktop image"
+        fi
+        return 0
+    fi
+    run_real_app_7zip "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_notepadpp "$label" "$prefix" "$architecture" "$suffix" || true
 }
 
 run_dxvk_program() {
@@ -616,6 +726,7 @@ run_architecture() {
 
     run_msi_installer_suite "$label" "$FIXTURE_DIR/nexaos-msi-smoke-$suffix.msi" \
         "$prefix" "$architecture" || true
+    run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
     run_program "$label basic process startup" "$FIXTURE_DIR/hello-$suffix.exe" \
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
