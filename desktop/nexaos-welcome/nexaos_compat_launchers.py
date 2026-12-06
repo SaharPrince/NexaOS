@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Reviewed internal runtime adapters for Windows workloads managed by NexaCompat.
+"""Internal runtime adapters for Windows workloads managed by NexaCompat.
 
-The adapters never infer compatibility. A caller must supply a Ready plan
-from the NexaCompat policy client, and the selected backend must match the
-adapter. Commands are passed as argv arrays; no shell is involved.
+These adapters are implementation details, not separate user-facing launchers.
+The policy engine must approve the selected backend before any process starts.
+Commands are passed as argument arrays; no shell is involved.
 """
 from __future__ import annotations
 
@@ -38,18 +38,18 @@ _SESSION_ENV_KEYS = {
 
 @dataclass(frozen=True)
 class UmuWorkloadProfile:
-    """Launch data from a NexaCompat workload profile, not from a shell string."""
+    """Internal launch metadata for one Windows executable handled by UMU."""
 
     profile_id: str
     workload_id: str
     executable: Path
     arguments: tuple[str, ...] = ()
-    store: str | None = None
+    store_id: str | None = None
     proton_path: Path | None = None
 
 
 class UmuProtonAdapter:
-    """Launch one profiled Windows workload through UMU's supported interface."""
+    """Run a Windows executable through UMU's supported runtime interface."""
 
     def __init__(
         self,
@@ -63,7 +63,9 @@ class UmuProtonAdapter:
             raise NexaCompatError("The NexaCompat home directory is not a directory.")
         discovered = umu_executable or shutil.which("umu-run", path=SYSTEM_PATH)
         if discovered is None:
-            raise NexaCompatError("UMU is not installed. Install or repair the NexaCompat runtime components.")
+            raise NexaCompatError(
+                "UMU is not installed. Repair the NexaCompat runtime components."
+            )
         self.umu_executable = self._resolve_executable(Path(discovered))
         self._process_runner = process_runner
 
@@ -73,9 +75,9 @@ class UmuProtonAdapter:
             resolved = path.resolve(strict=True)
             info = resolved.stat()
         except OSError as error:
-            raise NexaCompatError("The UMU launcher executable could not be resolved.") from error
+            raise NexaCompatError("The runtime executable could not be resolved.") from error
         if not stat.S_ISREG(info.st_mode) or not os.access(resolved, os.X_OK):
-            raise NexaCompatError("The UMU launcher is not an executable regular file.")
+            raise NexaCompatError("The runtime entry point is not an executable regular file.")
         return resolved
 
     @staticmethod
@@ -84,29 +86,29 @@ class UmuProtonAdapter:
             resolved = path.resolve(strict=True)
             info = resolved.stat()
         except OSError as error:
-            raise NexaCompatError("The selected game executable could not be opened.") from error
+            raise NexaCompatError("The selected Windows executable could not be opened.") from error
         if not stat.S_ISREG(info.st_mode) or resolved.suffix.casefold() != ".exe":
             raise NexaCompatError("A Windows workload profile must target a regular .exe file.")
         if info.st_size <= 0:
-            raise NexaCompatError("The selected game executable is empty.")
+            raise NexaCompatError("The selected Windows executable is empty.")
         return resolved
 
     @staticmethod
-    def _validate_profile(profile: NonSteamManagedWorkloadReference) -> None:
-        if not _PROFILE_ID.fullmatch(profile.profile_id):
+    def _validate_profile(profile: UmuWorkloadProfile) -> None:
+        if not isinstance(profile.profile_id, str) or not _PROFILE_ID.fullmatch(profile.profile_id):
             raise NexaCompatError("The workload profile identifier is invalid.")
-        if not _GAME_ID.fullmatch(profile.game_id):
+        if not isinstance(profile.workload_id, str) or not _WORKLOAD_ID.fullmatch(profile.workload_id):
             raise NexaCompatError("The UMU workload identifier is invalid.")
         if len(profile.arguments) > _MAX_ARGUMENTS:
             raise NexaCompatError("The workload profile contains too many launch arguments.")
         total_bytes = 0
         for argument in profile.arguments:
             if not isinstance(argument, str) or "\x00" in argument:
-                raise NexaCompatError("A game launch argument is invalid.")
+                raise NexaCompatError("A Windows workload launch argument is invalid.")
             total_bytes += len(argument.encode("utf-8"))
         if total_bytes > _MAX_ARGUMENT_BYTES:
             raise NexaCompatError("The workload profile launch arguments exceed the size limit.")
-        if profile.store is not None and profile.store not in _ALLOWED_STORES:
+        if profile.store_id is not None and profile.store_id not in _ALLOWED_STORES:
             raise NexaCompatError("The workload profile specifies an unsupported store identifier.")
 
     def _prefix_for(self, profile_id: str) -> Path:
@@ -115,7 +117,9 @@ class UmuProtonAdapter:
         try:
             resolved_root.relative_to(self.home)
         except ValueError as error:
-            raise NexaCompatError("The NexaCompat prefix directory resolves outside the user's home.") from error
+            raise NexaCompatError(
+                "The NexaCompat prefix directory resolves outside the user's home."
+            ) from error
 
         try:
             resolved_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -141,17 +145,19 @@ class UmuProtonAdapter:
         except OSError as error:
             raise NexaCompatError("The NexaCompat workload prefix could not be prepared.") from error
 
-    def launch(self, profile: NonSteamGameProfile, plan: CompatibilityPlan):
-        """Start a game only after the policy engine explicitly approved UMU."""
+    def launch(self, profile: UmuWorkloadProfile, plan: CompatibilityPlan):
+        """Start a Windows workload only after NexaCompat approves the UMU backend."""
         self._validate_profile(profile)
         if (
             plan.status != "ready"
             or plan.launch_permitted is not True
             or plan.backend != "umu_proton"
         ):
-            raise NexaCompatError("NexaCompat did not approve this game for the UMU runtime.")
+            raise NexaCompatError(
+                "NexaCompat did not approve this Windows workload for the UMU runtime."
+            )
 
-        windows_executable = self._resolve_game_executable(Path(profile.executable))
+        executable = self._resolve_windows_executable(Path(profile.executable))
         prefix = self._prefix_for(profile.profile_id)
 
         environment = {
@@ -162,9 +168,11 @@ class UmuProtonAdapter:
         environment["HOME"] = str(self.home)
         environment["PATH"] = SYSTEM_PATH
         environment["WINEPREFIX"] = str(prefix)
-        environment["GAMEID"] = profile.game_id
-        if profile.store is not None:
-            environment["STORE"] = profile.store
+        # GAMEID is UMU's upstream environment variable. NexaCompat supplies an
+        # internal workload identifier; users never configure it themselves.
+        environment["GAMEID"] = profile.workload_id
+        if profile.store_id is not None:
+            environment["STORE"] = profile.store_id
 
         if profile.proton_path is not None:
             try:
@@ -175,28 +183,28 @@ class UmuProtonAdapter:
                 raise NexaCompatError("The selected Proton runtime is not a directory.")
             environment["PROTONPATH"] = str(proton_path)
 
-        command = [str(self.umu_executable), str(game_executable), *profile.arguments]
+        command = [str(self.umu_executable), str(executable), *profile.arguments]
         try:
             return self._process_runner(
                 command,
-                cwd=str(game_executable.parent),
+                cwd=str(executable.parent),
                 env=environment,
                 close_fds=True,
             )
         except OSError as error:
-            raise NexaCompatError("The UMU game process could not be started.") from error
+            raise NexaCompatError("The UMU Windows workload could not be started.") from error
 
 
 @dataclass(frozen=True)
-class SteamGameProfile:
-    """Steam App ID captured from the user's Steam library or a trusted profile."""
+class SteamManagedWorkloadReference:
+    """Internal Steam App ID handoff for a workload owned by Steam."""
 
     profile_id: str
     app_id: int
 
 
 class SteamProtonAdapter:
-    """Ask the Steam client to launch its own installed Proton-managed title."""
+    """Delegate Steam-owned workload startup to the official Steam client."""
 
     def __init__(
         self,
@@ -206,29 +214,33 @@ class SteamProtonAdapter:
     ) -> None:
         discovered = xdg_open_executable or shutil.which("xdg-open", path=SYSTEM_PATH)
         if discovered is None:
-            raise NexaCompatError("The desktop URL handler is unavailable; repair the NexaOS desktop integration.")
+            raise NexaCompatError(
+                "The desktop URL handler is unavailable; repair the NexaOS desktop integration."
+            )
         self.xdg_open_executable = UmuProtonAdapter._resolve_executable(Path(discovered))
         self._process_runner = process_runner
 
     @staticmethod
-    def _validate_profile(profile: SteamGameProfile) -> None:
-        if not isinstance(profile.profile_id, str) or not _PROFILE_ID.fullmatch(profile.profile_id):
+    def _validate_reference(reference: SteamManagedWorkloadReference) -> None:
+        if not isinstance(reference.profile_id, str) or not _PROFILE_ID.fullmatch(reference.profile_id):
             raise NexaCompatError("The Steam workload profile identifier is invalid.")
-        # bool is an int subclass in Python; explicitly reject it.
-        if type(profile.app_id) is not int or not 1 <= profile.app_id <= 0xFFFFFFFF:
+        # bool is an int subclass; explicitly reject it.
+        if type(reference.app_id) is not int or not 1 <= reference.app_id <= 0xFFFFFFFF:
             raise NexaCompatError("The Steam App ID must be a valid nonzero 32-bit unsigned integer.")
 
-    def launch(self, profile: SteamGameProfile, plan: CompatibilityPlan):
-        """Open the canonical Steam run URI only after NexaCompat approves Proton."""
-        self._validate_profile(profile)
+    def launch(self, reference: SteamManagedWorkloadReference, plan: CompatibilityPlan):
+        """Hand off to Steam only after NexaCompat approves the Steam backend."""
+        self._validate_reference(reference)
         if (
             plan.status != "ready"
             or plan.launch_permitted is not True
             or plan.backend != "steam_proton"
         ):
-            raise NexaCompatError("NexaCompat did not approve this title for Steam Proton.")
+            raise NexaCompatError(
+                "NexaCompat did not approve this Windows workload for Steam Proton."
+            )
 
-        steam_uri = f"steam://run/{profile.app_id}"
+        steam_uri = f"steam://run/{reference.app_id}"
         environment = {
             key: value
             for key, value in os.environ.items()
@@ -242,4 +254,6 @@ class SteamProtonAdapter:
                 close_fds=True,
             )
         except OSError as error:
-            raise NexaCompatError("The Steam-managed workload request could not be handed to the desktop URL handler.") from error
+            raise NexaCompatError(
+                "The Steam-managed workload request could not be handed to the desktop URL handler."
+            ) from error
