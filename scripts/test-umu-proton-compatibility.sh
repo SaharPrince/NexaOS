@@ -19,7 +19,7 @@ PROTONPATH="$XDG_DATA_HOME/Steam/compatibilitytools.d/${PROTON_BUILD}-x86_64"
 STEAMRT_PATH="$XDG_DATA_HOME/umu/steamrt4"
 UMU_EXECUTABLE="/usr/bin/umu-run"
 
-for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir chmod find tail; do
+for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir chmod find tail ps lslocks kill; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing UMU smoke-test dependency: %s\n' "$command" >&2
         exit 2
@@ -76,7 +76,7 @@ x86_64-w64-mingw32-gcc -static -O2 "$SOURCE_FILE" -o "$FIXTURE_EXE"
 # Use the exact locally installed Proton build and do not allow UMU to update
 # the pinned Steam Linux Runtime during this reproducible test.
 export WINEPREFIX PROTONPATH
-export PROTON_VERB=waitforexitandrun
+export PROTON_VERB=run
 export UMU_LOG=1
 export UMU_RUNTIME_UPDATE=0
 # Proton redirects the Windows process stdout/stderr to its own log when enabled.
@@ -94,23 +94,48 @@ printf 'UMU launcher version: %s\n' "$INSTALLED_VERSION"
 printf 'Pinned Proton build: %s\n' "$PROTON_BUILD"
 printf 'Pinned Steam Linux Runtime 4 build: %s\n' "$STEAMRT_BUILD_ID"
 printf 'UMU game ID: umu-default (GAMEID intentionally unset)\n'
+printf 'Proton verb: run (fresh private prefix; no prior session to wait for)\n'
 printf 'Launching the fixed NexaOS-owned x64 PE fixture as the first Proton operation...\n'
 printf 'This first launch must create the private prefix and execute the Windows fixture.\n'
 
-# UMU's documented empty-executable prefix-init invocation returns a
-# ShellExecuteEx error with this Proton build even after doing prefix work.
-# Launch the real fixture first so prefix creation and Windows execution are
-# verified by the same Proton process rather than treating that error as pass.
+# UMU defaults to waitforexitandrun, which runs wineserver -w before starting
+# the executable. That is intended for handoffs with an existing prefix
+# session. This smoke creates a fresh private prefix and has no prior app to
+# wait for, so use Proton's documented direct "run" verb.
+DIAGNOSTIC_LOG="$TEMP_DIR/umu-process-diagnostics.log"
+(
+    sleep 30
+    {
+        printf '%s\n' '--- Process tree after 30 seconds ---'
+        ps -eo pid,ppid,stat,wchan:32,etime,args --forest
+        printf '%s\n' '--- File locks ---'
+        lslocks -o PID,COMMAND,TYPE,MODE,PATH || true
+        printf '%s\n' '--- Proton prefix files ---'
+        find "$WINEPREFIX" -maxdepth 3 -printf '%y %p\n' 2>/dev/null | head -n 160
+        printf '%s\n' '--- Proton default prefix files ---'
+        find "$PROTONPATH/files/share/default_pfx" -maxdepth 2 -printf '%y %p\n' 2>/dev/null | head -n 100
+    } >"$DIAGNOSTIC_LOG" 2>&1
+) &
+MONITOR_PID=$!
+
 if timeout --signal=TERM --kill-after=30s 240s \
     "$UMU_EXECUTABLE" "$FIXTURE_EXE" >"$LAUNCH_LOG" 2>&1; then
+    kill "$MONITOR_PID" 2>/dev/null || true
+    wait "$MONITOR_PID" 2>/dev/null || true
     printf 'PASS: UMU-managed Proton returned success for the x64 PE fixture.\n'
 else
     status=$?
+    kill "$MONITOR_PID" 2>/dev/null || true
+    wait "$MONITOR_PID" 2>/dev/null || true
     printf 'FAIL: UMU-managed Proton launch exited with status %s.\n' "$status" >&2
     tail -n 240 "$LAUNCH_LOG" >&2 || true
     if [[ -d "$PROTON_LOG_DIR" ]]; then
         printf '%s\n' '--- Proton process logs ---' >&2
         find "$PROTON_LOG_DIR" -maxdepth 1 -type f -name 'steam-*.log' -print -exec tail -n 200 {} \; >&2
+    fi
+    if [[ -s "$DIAGNOSTIC_LOG" ]]; then
+        printf '%s\n' '--- Runtime process diagnostics ---' >&2
+        tail -n 320 "$DIAGNOSTIC_LOG" >&2
     fi
     exit 1
 fi
