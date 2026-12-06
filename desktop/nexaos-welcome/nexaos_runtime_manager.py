@@ -229,12 +229,32 @@ class NexaRuntimeManager:
 
     @staticmethod
     @lru_cache(maxsize=16)
-    def _cached_sha256(path_text: str, expected_size: int, modified_ns: int) -> str:
-        digest = hashlib.sha256()
-        with open(path_text, "rb") as payload:
+    def _cached_sha256(
+        path_text: str,
+        device: int,
+        inode: int,
+        expected_size: int,
+        modified_ns: int,
+        changed_ns: int,
+    ) -> str:
+        """Hash only the exact root-owned file identity represented by the cache key."""
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path_text, flags)
+        with os.fdopen(fd, "rb") as payload:
+            info = os.fstat(payload.fileno())
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_dev != device
+                or info.st_ino != inode
+                or info.st_size != expected_size
+                or info.st_mtime_ns != modified_ns
+                or info.st_ctime_ns != changed_ns
+            ):
+                raise OSError("Wine Mono payload changed while its integrity was checked")
+            digest = hashlib.sha256()
             for chunk in iter(lambda: payload.read(1024 * 1024), b""):
                 digest.update(chunk)
-        return digest.hexdigest()
+            return digest.hexdigest()
 
     def _wine_mono_is_verified(self) -> bool:
         payload = self.wine_root / "mono" / WINE_MONO_PATH.name
@@ -247,7 +267,14 @@ class NexaRuntimeManager:
         if not stat.S_ISREG(info.st_mode) or info.st_size != WINE_MONO_SIZE:
             return False
         try:
-            digest = self._cached_sha256(str(payload), info.st_size, info.st_mtime_ns)
+            digest = self._cached_sha256(
+                str(payload),
+                info.st_dev,
+                info.st_ino,
+                info.st_size,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+            )
         except OSError:
             return False
         return digest == WINE_MONO_SHA256
