@@ -155,6 +155,9 @@ install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compat_runtime.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compat_runtime.py"
 install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_runtime_manager.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_runtime_manager.py"
+install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compat_launchers.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compat_launchers.py"
 install -D -m 0644 \
