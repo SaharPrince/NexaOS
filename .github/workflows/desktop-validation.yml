@@ -113,6 +113,8 @@ jobs:
           test -s engine/pe-inspector/src/main.rs
           test -s engine/nexa-compat/src/main.rs
           test -s engine/windows-compat/tests/fixtures/hello.c
+          test -s engine/windows-compat/tests/fixtures/dynamic_load_smoke.c
+          test -s engine/windows-compat/tests/fixtures/nexaos_dynamic_probe.c
           test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
           test -s engine/windows-compat/tests/fixtures/named_pipe_ipc_smoke.c
           test -s engine/windows-compat/tests/fixtures/com_class_activation_smoke.c

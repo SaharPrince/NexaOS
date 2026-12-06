@@ -76,6 +76,7 @@ fi
 
 for fixture in \
     hello-x64.exe hello-x86.exe \
+    dynamic-load-smoke-x64.exe dynamic-load-smoke-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
     named-pipe-ipc-x64.exe named-pipe-ipc-x86.exe \
     com-class-activation-x64.exe com-class-activation-x86.exe \
@@ -100,6 +101,14 @@ for fixture in \
     path="$FIXTURE_DIR/$fixture"
     if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
         printf 'A required NexaOS-owned test fixture is missing or invalid: %s\n' "$fixture" >&2
+        exit 2
+    fi
+done
+
+for module in nexaos-dynamic-probe-x64.dll nexaos-dynamic-probe-x86.dll; do
+    path="$FIXTURE_DIR/$module"
+    if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
+        printf 'A required NexaOS-owned dynamic-load DLL fixture is missing or invalid: %s\n' "$module" >&2
         exit 2
     fi
 done
@@ -168,6 +177,70 @@ run_program() {
     fi
     PASSED=$((PASSED + 1))
     printf 'PASS: %s\n' "$label"
+    return 0
+}
+
+
+run_dynamic_module_load_trace() {
+    local label="$1"
+    local suffix="$2"
+    local prefix="$3"
+    local architecture="$4"
+    local app_directory="$TEMP_DIR/dynamic-load-$suffix"
+    local log_file="$TEMP_DIR/dynamic-load-$suffix.log"
+    local run_status=0
+    local log_size=0
+
+    TOTAL=$((TOTAL + 1))
+    mkdir -m 0700 -p -- "$app_directory"
+    install -m 0644 -- "$FIXTURE_DIR/dynamic-load-smoke-$suffix.exe" \
+        "$app_directory/dynamic-load-smoke.exe"
+    install -m 0644 -- "$FIXTURE_DIR/nexaos-dynamic-probe-$suffix.dll" \
+        "$app_directory/nexaos-dynamic-probe.dll"
+
+    # Only this owned probe enables +loaddll. RLIMIT_FSIZE caps its diagnostic
+    # output at 1 MiB; timeout caps its runtime at 45 seconds. Normal application
+    # launches continue to use WINEDEBUG=-all. The high-volume +relay channel is
+    # deliberately not enabled.
+    if (
+        ulimit -f 2048
+        cd "$app_directory"
+        WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+loaddll \
+            timeout 45s wine ./dynamic-load-smoke.exe
+    ) >"$log_file" 2>&1; then
+        run_status=0
+    else
+        run_status=$?
+    fi
+
+    log_size="$(stat -c '%s' "$log_file" 2>/dev/null || printf '0')"
+    if [[ "$run_status" -ne 0 ]]; then
+        printf 'FAIL: %s (Wine trace process exit status %s)\n' "$label" "$run_status" >&2
+        tail -n 100 "$log_file" >&2 || true
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if (( log_size >= 1048576 )); then
+        printf 'FAIL: %s exceeded the 1 MiB diagnostic trace limit\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if ! grep -Fq -- "NEXAOS_DYNAMIC_LOAD_PROBE_OK" "$log_file"; then
+        printf 'FAIL: %s did not complete its LoadLibraryW/GetProcAddress probe\n' "$label" >&2
+        tail -n 100 "$log_file" >&2 || true
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if ! grep -Fqi -- "nexaos-dynamic-probe.dll" "$log_file"; then
+        printf 'FAIL: %s completed but Wine +loaddll did not report the dynamically loaded test DLL\n' "$label" >&2
+        tail -n 100 "$log_file" >&2 || true
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s (Wine +loaddll observed dynamic DLL load; %s bytes, 1 MiB cap)\n' \
+        "$label" "$log_size"
     return 0
 }
 
@@ -834,6 +907,8 @@ run_architecture() {
     run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
     run_program "$label basic process startup" "$FIXTURE_DIR/hello-$suffix.exe" \
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
+    run_dynamic_module_load_trace "$label runtime LoadLibraryW/GetProcAddress trace" \
+        "$suffix" "$prefix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
     run_program "$label Named Pipe duplex IPC round-trip" "$FIXTURE_DIR/named-pipe-ipc-$suffix.exe" \
@@ -897,7 +972,9 @@ printf 'Scope: 36 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI pac
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
+printf 'Scope: 38 project-owned PE test programs, 2 dynamic-load probe DLLs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
+printf 'Runtime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
 run_architecture "32-bit" "win32" "x86" "$PREFIX32"
 

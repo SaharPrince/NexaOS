@@ -59,9 +59,12 @@ and a timeout; its report must explicitly state `NOT_ATTEMPTED`.
 These observations are compatibility hints, not a complete API trace. Windows
 programs can load graphics libraries dynamically (for example through
 LoadLibrary/GetProcAddress) or use other APIs; an absent ordinary or delay-load
-import is not proof that a graphics runtime is unnecessary. Runtime API
-tracing remains future work. Exact support still requires running the program
-and collecting versioned test evidence on relevant hardware.
+import is not proof that a graphics runtime is unnecessary. The Compatibility
+Test Lab verifies module-load observability on a controlled x86/x64 fixture
+using Wine `+loaddll` with a 1 MiB output cap and 45-second timeout. This is not
+a general runtime trace of arbitrary applications or individual API calls.
+Exact support still requires running the program and collecting versioned test
+evidence on relevant hardware.
 
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
 JSON planner command and one canonical `windows_application` workload type.

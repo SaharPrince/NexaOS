@@ -17,6 +17,8 @@ for command in x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc x86_64-w64-mingw32-g+
 done
 
 HELLO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/hello.c"
+DYNAMIC_LOAD_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dynamic_load_smoke.c"
+DYNAMIC_DLL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos_dynamic_probe.c"
 API_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_api_smoke.c"
 NAMED_PIPE_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/named_pipe_ipc_smoke.c"
 COM_CLASS_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_class_activation_smoke.c"
@@ -41,7 +43,7 @@ PDF_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/compatibility-smoke.p
 MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
 MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
 
-for source in "$HELLO_SOURCE" "$API_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
+for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -51,6 +53,10 @@ done
 mkdir -p -- "$OUTPUT_DIR"
 x86_64-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$OUTPUT_DIR/hello-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$HELLO_SOURCE" -o "$OUTPUT_DIR/hello-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$DYNAMIC_LOAD_SOURCE" -o "$OUTPUT_DIR/dynamic-load-smoke-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$DYNAMIC_LOAD_SOURCE" -o "$OUTPUT_DIR/dynamic-load-smoke-x86.exe"
+x86_64-w64-mingw32-gcc -shared -O2 "$DYNAMIC_DLL_SOURCE" -o "$OUTPUT_DIR/nexaos-dynamic-probe-x64.dll"
+i686-w64-mingw32-gcc -shared -O2 "$DYNAMIC_DLL_SOURCE" -o "$OUTPUT_DIR/nexaos-dynamic-probe-x86.dll"
 x86_64-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -lbcrypt -o "$OUTPUT_DIR/win32-api-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -lbcrypt -o "$OUTPUT_DIR/win32-api-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$NAMED_PIPE_SOURCE" -o "$OUTPUT_DIR/named-pipe-ipc-x64.exe"
@@ -107,6 +113,7 @@ wixl -a x86 -D "ProgramFilesFolder=ProgramFilesFolder" -D "Win64=no" \
 FIXTURE_COUNT=0
 for fixture in \
     hello-x64.exe hello-x86.exe \
+    dynamic-load-smoke-x64.exe dynamic-load-smoke-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
     named-pipe-ipc-x64.exe named-pipe-ipc-x86.exe \
     com-class-activation-x64.exe com-class-activation-x86.exe \
@@ -133,6 +140,14 @@ for fixture in \
     fi
     chmod 0644 "$OUTPUT_DIR/$fixture"
     FIXTURE_COUNT=$((FIXTURE_COUNT + 1))
+done
+
+for module in nexaos-dynamic-probe-x64.dll nexaos-dynamic-probe-x86.dll; do
+    if [[ ! -s "$OUTPUT_DIR/$module" ]]; then
+        printf 'Dynamic module fixture compilation produced no DLL: %s\n' "$module" >&2
+        exit 1
+    fi
+    chmod 0644 "$OUTPUT_DIR/$module"
 done
 
 for installer in nexaos-msi-smoke-x64.msi nexaos-msi-smoke-x86.msi; do
