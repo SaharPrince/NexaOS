@@ -145,7 +145,6 @@ class NexaCompatClient:
         wine = cls._find_system_executable(("wine", "wine64"), system_path)
         steam = cls._find_system_executable(("steam",), system_path)
         umu = cls._find_system_executable(("umu-run",), system_path)
-        lutris = cls._find_system_executable(("lutris",), system_path)
         proton_tools = cls.discover_proton_tools(user_home)
 
         backends: list[dict[str, object]] = []
@@ -169,13 +168,6 @@ class NexaCompatClient:
                 "wine_d3d_available": False,
                 "dxvk_available": False,
                 "vkd3d_proton_available": False,
-            })
-        if lutris is not None and wine is not None:
-            backends.append({
-                "kind": "lutris",
-                "wine_d3d_available": True,
-                "dxvk_available": cls._is_executable(Path("/usr/bin/dxvk-setup")),
-                "vkd3d_proton_available": components.vkd3d_proton_available,
             })
         return backends
 
@@ -323,10 +315,10 @@ class NexaCompatClient:
         system_path: str = SYSTEM_PATH,
         runtime_components: UpstreamRuntimeComponents | None = None,
     ) -> CompatibilityPlan:
-        """Plan a Windows workload through verified internal Proton/Lutris adapters."""
+        """Plan a Windows workload through the verified UMU/Proton adapter."""
         inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
         backends = [
             item for item in inventory
-            if item["kind"] in {"umu_proton", "lutris"}
+            if item["kind"] == "umu_proton"
         ]
         return self._run_plan("windows_application", graphics, anti_cheat, backends)
