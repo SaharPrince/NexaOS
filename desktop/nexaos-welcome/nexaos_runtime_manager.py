@@ -288,6 +288,11 @@ class NexaRuntimeManager:
             return False
         return package.stdout.strip() == f"install ok installed\t{UMU_PACKAGE_VERSION}\tamd64"
 
+    def verified_wine_mono_payload(self) -> Path | None:
+        """Return the exact pinned Wine Mono MSI only after full integrity checks."""
+        payload = self.wine_root / "mono" / WINE_MONO_PATH.name
+        return payload if self._wine_mono_is_verified() else None
+
     def inspect_upstream_components(self) -> UpstreamRuntimeComponents:
         """Verify the pre-staged Wine Mono, VKD3D-Proton, and UMU components.
 
