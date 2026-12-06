@@ -160,7 +160,22 @@ jobs:
           test -x /usr/bin/umu-run
           test "$(readlink -f /usr/bin/umu-run)" = "/usr/bin/umu-run"
 
+      - name: Stage only the UMU smoke inputs for the isolated test user
+        run: |
+          staged_root="/home/nexaos-umu/nexaos-smoke"
+          sudo install -d -o nexaos-umu -g nexaos-umu -m 0755 \
+            "$staged_root/scripts" \
+            "$staged_root/engine/windows-compat/tests/fixtures"
+          sudo install -o nexaos-umu -g nexaos-umu -m 0700 \
+            "$GITHUB_WORKSPACE/scripts/test-umu-proton-compatibility.sh" \
+            "$staged_root/scripts/test-umu-proton-compatibility.sh"
+          sudo install -o nexaos-umu -g nexaos-umu -m 0644 \
+            "$GITHUB_WORKSPACE/engine/windows-compat/tests/fixtures/hello.c" \
+            "$staged_root/engine/windows-compat/tests/fixtures/hello.c"
+          sudo -u nexaos-umu -- test -r "$staged_root/scripts/test-umu-proton-compatibility.sh"
+          sudo -u nexaos-umu -- test -r "$staged_root/engine/windows-compat/tests/fixtures/hello.c"
+
       - name: Run real UMU-managed Proton prefix and PE execution smoke as an unprivileged user
         run: |
           sudo -u nexaos-umu -- env HOME=/home/nexaos-umu \
-            bash "$GITHUB_WORKSPACE/scripts/test-umu-proton-compatibility.sh"
+            bash /home/nexaos-umu/nexaos-smoke/scripts/test-umu-proton-compatibility.sh
