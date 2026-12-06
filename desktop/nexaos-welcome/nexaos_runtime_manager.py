@@ -344,10 +344,8 @@ class NexaRuntimeManager:
             return None
         return DXVK_SETUP_EXECUTABLE
 
-    def host_supports_dxvk(self) -> bool:
-        """Require packaged DXVK and a reported Vulkan 1.3+ physical device."""
-        if self.verified_dxvk_setup_executable() is None:
-            return False
+    def host_supports_vulkan_13(self) -> bool:
+        """Require vulkaninfo to report a Vulkan 1.3+ physical device."""
         if not self._trusted_program(VULKANINFO_EXECUTABLE):
             return False
         try:
@@ -364,8 +362,25 @@ class NexaRuntimeManager:
             r"apiVersion\s*=\s*(\d+)\.(\d+)\.",
             result.stdout or "",
         )
-        return any(int(major) > 1 or (int(major) == 1 and int(minor) >= 3)
-                   for major, minor in versions)
+        return any(
+            int(major) > 1 or (int(major) == 1 and int(minor) >= 3)
+            for major, minor in versions
+        )
+
+    def host_supports_dxvk(self) -> bool:
+        """Require packaged Debian DXVK plus a Vulkan 1.3+ physical device."""
+        return (
+            self.verified_dxvk_setup_executable() is not None
+            and self.host_supports_vulkan_13()
+        )
+
+    def host_supports_umu_graphics(self) -> bool:
+        """Require the verified UMU launcher and a Vulkan 1.3+ physical device."""
+        return self._umu_is_verified() and self.host_supports_vulkan_13()
+
+    def verified_umu_executable(self) -> Path | None:
+        """Return UMU only when both its fixed executable and Debian package verify."""
+        return self.umu_executable if self._umu_is_verified() else None
 
     def verified_wine_mono_payload(self) -> Path | None:
         """Return the exact pinned Wine Mono MSI only after full integrity checks."""
