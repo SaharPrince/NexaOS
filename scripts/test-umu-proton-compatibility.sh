@@ -19,7 +19,7 @@ PROTONPATH="$XDG_DATA_HOME/Steam/compatibilitytools.d/${PROTON_BUILD}-x86_64"
 STEAMRT_PATH="$XDG_DATA_HOME/umu/steamrt4"
 UMU_EXECUTABLE="/usr/bin/umu-run"
 
-for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir chmod; do
+for command in dpkg-query timeout mktemp rm readlink x86_64-w64-mingw32-gcc grep mkdir chmod find tail; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing UMU smoke-test dependency: %s\n' "$command" >&2
         exit 2
@@ -64,6 +64,7 @@ trap 'exit 143' TERM
 
 FIXTURE_EXE="$TEMP_DIR/nexaos-umu-smoke-x64.exe"
 LAUNCH_LOG="$TEMP_DIR/umu-proton-launch.log"
+PROTON_LOG_DIR="$TEMP_DIR/proton-logs"
 WINEPREFIX="$TEMP_DIR/prefix"
 
 x86_64-w64-mingw32-gcc -static -O2 "$SOURCE_FILE" -o "$FIXTURE_EXE"
@@ -78,6 +79,11 @@ export WINEPREFIX PROTONPATH
 export PROTON_VERB=waitforexitandrun
 export UMU_LOG=1
 export UMU_RUNTIME_UPDATE=0
+# Proton redirects the Windows process stdout/stderr to its own log when enabled.
+# Keep Wine diagnostics quiet while retaining the app output and Proton command header.
+export PROTON_LOG=1
+export PROTON_LOG_DIR
+export WINEDEBUG=-all
 # Deliberately leave GAMEID unset: UMU's documented generic default is
 # "umu-default", which does not apply title-specific ProtonFixes automatically.
 unset GAMEID || true
@@ -102,6 +108,10 @@ else
     status=$?
     printf 'FAIL: UMU-managed Proton launch exited with status %s.\n' "$status" >&2
     tail -n 240 "$LAUNCH_LOG" >&2 || true
+    if [[ -d "$PROTON_LOG_DIR" ]]; then
+        printf '%s\n' '--- Proton process logs ---' >&2
+        find "$PROTON_LOG_DIR" -maxdepth 1 -type f -name 'steam-*.log' -print -exec tail -n 200 {} \; >&2
+    fi
     exit 1
 fi
 
@@ -130,9 +140,13 @@ if [[ ! -d "$WINEPREFIX/pfx/drive_c/windows" ]]; then
 fi
 printf 'PASS: private Proton prefix created at WINEPREFIX/pfx and Steam Runtime integrity verified.\n'
 
-if ! grep -Fq -- "$EXPECTED_MARKER" "$LAUNCH_LOG"; then
+if ! grep -Fq -- "$EXPECTED_MARKER" "$LAUNCH_LOG" &&
+   ! grep -R -Fq -- "$EXPECTED_MARKER" "$PROTON_LOG_DIR"; then
     printf 'FAIL: the Windows process did not emit its expected success marker.\n' >&2
     tail -n 240 "$LAUNCH_LOG" >&2 || true
+    if [[ -d "$PROTON_LOG_DIR" ]]; then
+        find "$PROTON_LOG_DIR" -maxdepth 1 -type f -name 'steam-*.log' -print -exec tail -n 200 {} \; >&2
+    fi
     exit 1
 fi
 
