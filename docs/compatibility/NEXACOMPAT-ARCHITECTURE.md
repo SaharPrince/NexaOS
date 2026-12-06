@@ -56,15 +56,26 @@ Windows program. Internal adapters are selected from the detected inventory;
 missing, invalid, timed-out, or blocked plans fail closed. The helper itself
 never starts a program.
 
-`nexaos_runtime_manager.py` checks a fixed amd64/i386 Wine and DXVK package
-manifest. If packages are missing, it requests administrator authorization
-through `pkexec`, uses fixed absolute APT/dpkg commands and configured signed
-repositories, and verifies the installed package state before continuing. The
-manifest is not caller-extensible and the repair path accepts no arbitrary
-package name, URL, shell command, or installer. The current manifest does not
-yet manage every upstream component: Wine Mono, VKD3D-Proton, UMU/Proton
-versions, architecture expansion, component rollback, and atomic runtime
-updates remain follow-up work.
+`nexaos_runtime_manager.py` checks a fixed amd64/i386 Wine, DXVK, Vulkan,
+`curl`, and `zstd` package manifest. If packages are missing, it requests
+administrator authorization through `pkexec`, uses fixed absolute APT/dpkg
+commands and configured signed repositories, and verifies the installed
+package state before continuing.
+
+The root-owned `nexaos-runtime-repair` helper restores only three pinned
+upstream components: Wine Mono 10.4.1, VKD3D-Proton 3.2, and UMU 1.4.4-1. It
+accepts only fixed component identifiers, calls the existing release fetchers,
+checks their pinned SHA-256 values and package metadata, installs the verified
+UMU Debian package with APT, and then lets the unprivileged runtime manager
+re-check artifact ownership, paths, file completeness, and Wine Mono hash.
+The helper cannot accept arbitrary URLs, package names, paths, or shell
+commands. A repair failure or incomplete post-repair check blocks the Windows
+program launch.
+
+This is pinned-component repair, not yet a complete runtime lifecycle system.
+Automatic component version upgrades, atomic updates/rollback, offline cache
+policy, architecture expansion beyond amd64+i386, and profile-specific
+dependency resolution remain follow-up work.
 
 The runtime detector verifies complete Steam-managed Proton tools and the
 exact installed UMU package version. These are internal execution handoffs
