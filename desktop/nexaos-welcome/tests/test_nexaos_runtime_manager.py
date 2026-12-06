@@ -259,6 +259,32 @@ class NexaRuntimeManagerTests(unittest.TestCase):
             self.assertFalse(components.vkd3d_proton_available)
             self.assertFalse(components.umu_available)
 
+    def test_vulkan_13_api_version_is_recognized_for_dxvk(self) -> None:
+        manager = NexaRuntimeManager(
+            process_runner=lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0,
+                stdout="Vulkan Instance Version: 1.3.280\\napiVersion = 1.3.280\\n",
+                stderr="",
+            ),
+            trusted_program=lambda _path: True,
+        )
+        manager._installed_packages = lambda: REQUIRED_PACKAGES
+
+        self.assertTrue(manager.host_supports_dxvk())
+
+    def test_vulkan_versions_below_13_do_not_enable_dxvk(self) -> None:
+        manager = NexaRuntimeManager(
+            process_runner=lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0,
+                stdout="apiVersion = 1.2.203\\n",
+                stderr="",
+            ),
+            trusted_program=lambda _path: True,
+        )
+        manager._installed_packages = lambda: REQUIRED_PACKAGES
+
+        self.assertFalse(manager.host_supports_dxvk())
+
     def test_missing_upstream_components_use_only_fixed_repair_identifiers(self) -> None:
         runner = FakePackageRunner()
         manager = self.manager(runner)
