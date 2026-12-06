@@ -130,6 +130,50 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.assertEqual(manager.list_prefixes()[0].state, "failed")
         self.assertTrue((self.root / "Mono-Failed" / ".nexaos-prefix.json").is_file())
 
+    def test_verify_graphics_runtime_accepts_wined3d_fallback(self) -> None:
+        prefix = self.manager.create("Graphics-WineD3D")
+        marker = json.loads(
+            (prefix.path / ".nexaos-prefix.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(marker["graphics"]["direct3d9_to11"], "wined3d")
+
+        self.manager.verify_graphics_runtime(prefix.name, "direct3d9_to11")
+
+    def test_vkd3d_runtime_requires_per_prefix_dlls_and_shared_dxgi(self) -> None:
+        prefix = self.manager.create("Graphics-VKD3D")
+        marker_path = prefix.path / ".nexaos-prefix.json"
+        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        marker["graphics"] = {
+            "direct3d9_to11": "dxvk",
+            "direct3d12": "vkd3d-proton-3.2",
+        }
+        marker_path.write_text(json.dumps(marker), encoding="utf-8")
+        marker_path.chmod(0o600)
+
+        system32 = prefix.path / "drive_c" / "windows" / "system32"
+        syswow64 = prefix.path / "drive_c" / "windows" / "syswow64"
+        system32.mkdir(parents=True)
+        syswow64.mkdir(parents=True)
+        with self.assertRaisesRegex(PrefixManagerError, "missing dxgi.dll"):
+            self.manager.verify_graphics_runtime(prefix.name, "direct3d12")
+
+        for directory in (system32, syswow64):
+            for dll in ("dxgi.dll", "d3d12.dll", "d3d12core.dll"):
+                (directory / dll).write_bytes(b"verified runtime fixture")
+
+        self.manager.verify_graphics_runtime(prefix.name, "direct3d12")
+
+    def test_missing_prefix_graphics_record_fails_closed(self) -> None:
+        prefix = self.manager.create("Graphics-Missing")
+        marker_path = prefix.path / ".nexaos-prefix.json"
+        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        marker.pop("graphics", None)
+        marker_path.write_text(json.dumps(marker), encoding="utf-8")
+        marker_path.chmod(0o600)
+
+        with self.assertRaisesRegex(PrefixManagerError, "no verified graphics setup record"):
+            self.manager.verify_graphics_runtime(prefix.name, "direct3d9_to11")
+
     def test_lists_only_valid_managed_prefixes(self) -> None:
         created = self.manager.create("Game-Test", "win32")
         unmanaged = self.root / "not-managed"
@@ -189,6 +233,10 @@ class WinePrefixManagerTests(unittest.TestCase):
         self.assertEqual(self.runner.calls[-1][0], [str(self.wineboot), "--update"])
         self.assertEqual(self.runner.calls[-1][1]["env"]["WINEARCH"], "win32")
         self.assertEqual(self.manager.list_prefixes()[0].state, "ready")
+        repaired_marker = json.loads(
+            (prefix.path / ".nexaos-prefix.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(repaired_marker["graphics"]["direct3d9_to11"], "wined3d")
 
     def test_repair_failure_marks_prefix_failed_without_deleting_data(self) -> None:
         prefix = self.manager.create("Repair-Fail")
