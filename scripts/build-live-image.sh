@@ -89,7 +89,7 @@ fi
 
 python3 "$ROOT_DIR/scripts/update-anti-cheat-catalogue.py" --check
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_runtime_manager.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
