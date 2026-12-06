@@ -28,7 +28,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | GDI | Drawing, fonts, text and pixel readback |
 | Shell | Known-folder APIs and shell-link save/load round-trip |
 | COM/OLE | Automation variants, BSTR conversion, SAFEARRAY, IStream read/write/seek, shell COM objects |
-| Networking | Winsock 2.2 local TCP client/server round-trip; named-pipe duplex byte-mode IPC, state discovery, data round-trip and disconnect (new fixture pending CI) |
+| Networking | Winsock 2.2 local TCP client/server round-trip; named-pipe duplex byte-mode IPC, state discovery, bidirectional payload round-trip and disconnect (x86/x64 Wine CI passed) |
 | Multimedia | WinMM audio-device capability discovery and multimedia timer APIs |
 | Graphics | Direct3D 9/10/11/12 device/render/readback; DXVK and VKD3D-Proton paths where available |
 | Managed runtime | .NET Framework smoke application through the installed Wine-compatible runtime |
@@ -48,17 +48,20 @@ embedded test root in a private in-memory store; it does not alter the host
 trust store or open a network connection. It is a certificate-policy test,
 not a Schannel TLS handshake.
 
-The duplex named-pipe IPC fixture has now been added to the x86/x64 suite.
-Its result remains pending the new CI run.
+The duplex named-pipe IPC fixture passed in both x86 and x64 Wine
+prefixes. It verified a local duplex connection, byte-mode handle state,
+buffer metadata, exact bidirectional payloads, server completion, and clean
+disconnect.
 
 ## Baseline evidence and limitations
 
 The latest fully validated commit is
-`1c313ba2355d1f25651efb9e654eb8f1a235d31f`. Its real Wine 32-bit/64-bit
-smoke passed **50/50 checks**, including checksum-pinned 7-Zip 26.06,
-Notepad++ 8.9.9.1, SumatraPDF 3.6.1, owned Win32/API, DPAPI, WinHTTP, WinINet,
-CryptoAPI and certificate-policy fixtures, MSI lifecycle checks, Direct3D
-9/10/11/12, DXVK, and VKD3D-Proton 3.2.
+`c23fa3e3e646bd911a650f821a7dad97ac6550e3`. Its real Wine 32-bit/64-bit
+smoke passed **52/52 checks, 0 skipped, 0 failed**, including checksum-pinned
+7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1, owned Win32/API and named
+pipe IPC fixtures, DPAPI, WinHTTP, WinINet, CryptoAPI and certificate-policy
+fixtures, MSI lifecycle checks, Direct3D 9/10/11/12, DXVK, and
+VKD3D-Proton 3.2.
 
 The same commit passed desktop validation without building an ISO, Linux and
 Windows Rust tests, formatting, Clippy with warnings denied, external PE layout
