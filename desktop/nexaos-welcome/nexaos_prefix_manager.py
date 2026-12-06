@@ -579,17 +579,24 @@ class WinePrefixManager:
                     )
         except Exception as error:
             # Remove pending temporary files and restore all replaced prefix files.
-            for temporary, _, _ in staged:
+            committed_destinations = {destination for destination, _ in committed}
+            for temporary, destination, backup in reversed(staged):
                 try:
-                    temporary.unlink()
-                except FileNotFoundError:
-                    pass
-            for destination, backup in reversed(committed):
-                try:
-                    if destination.exists() or destination.is_symlink():
-                        destination.unlink()
-                    if backup is not None and (backup.exists() or backup.is_symlink()):
+                    try:
+                        temporary.unlink()
+                    except FileNotFoundError:
+                        pass
+                    backup_exists = (
+                        backup is not None and (backup.exists() or backup.is_symlink())
+                    )
+                    if backup_exists:
+                        if destination.exists() or destination.is_symlink():
+                            destination.unlink()
                         os.replace(backup, destination)
+                    elif destination in committed_destinations and (
+                        destination.exists() or destination.is_symlink()
+                    ):
+                        destination.unlink()
                 except OSError:
                     # The prefix remains marked failed by create(); never claim ready
                     # when the rollback itself encounters an operating-system error.
