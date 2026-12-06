@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """NexaOS Welcome: a lightweight LXQt-facing desktop hub.
 
-This application provides a home-confined file browser, desktop settings,
-Wine prefix and Windows application management, and a compatibility test lab.
-Windows programs are launched through upstream Wine using explicit app entries.
+This application provides desktop settings, file access, system monitoring,
+one Windows Applications experience, and an internal compatibility test lab.
+NexaCompat manages the upstream runtime components behind that experience.
 """
 from __future__ import annotations
 
@@ -18,8 +18,7 @@ from PyQt6.QtCore import Qt
 from nexaos_task_manager import NexaTaskManager
 from nexaos_compatibility import CompatibilityDialog
 from nexaos_compatibility_lab import CompatibilityTestLabDialog
-from nexaos_anticheat_catalog import AntiCheatCatalogueDialog, AntiCheatCatalogueError
-from nexaos_prefix_manager import WinePrefixDialog
+from nexaos_windows_apps import WindowsAppManagerDialog
 from nexaos_file_browser import (
     FileBrowserDialog,
     SafeDirectoryReader,
@@ -106,34 +105,30 @@ class NexaWelcome(QMainWindow):
             "System Settings", "Open the LXQt settings center.",
             lambda: self._open_program("lxqt-config"),
         )
+        self.windows_apps_button = self._tile(
+            "Windows Applications",
+            "Install, register, and launch Windows programs with automatic NexaCompat setup.",
+            self._open_windows_app_manager,
+        )
         self.compatibility_lab_button = self._tile(
             "Compatibility Test Lab",
-            "Run owned Win32, COM, audio-discovery, and Direct3D 9/10/11 tests.",
+            "Run the built-in Windows API and graphics compatibility test suite.",
             self._open_compatibility_lab,
         )
         self.compatibility_button = self._tile(
-            "Windows Compatibility", "Check Wine, Steam, and installed Proton versions.",
+            "NexaCompat Runtime", "Inspect the integrated Windows runtime and component status.",
             self._open_compatibility_manager,
-        )
-        self.prefix_button = self._tile(
-            "Wine Prefix Manager", "Create and manage separate Wine environments.",
-            self._open_prefix_manager,
         )
         self.task_manager_button = self._tile(
             "Task Manager", "View processes and system usage without changing processes.",
             self._open_task_manager,
         )
-        self.anti_cheat_catalogue_button = self._tile(
-            "Anti-Cheat Game Catalogue",
-            "Browse tracked games by anti-cheat system and Linux/Proton community status.",
-            self._open_anti_cheat_catalogue,
-        )
 
         for index, tile in enumerate((
             self.file_button, self.appearance_button, self.display_button,
-            self.input_button, self.settings_button, self.compatibility_lab_button,
-            self.task_manager_button, self.compatibility_button, self.prefix_button,
-            self.anti_cheat_catalogue_button,
+            self.input_button, self.settings_button, self.windows_apps_button,
+            self.compatibility_lab_button, self.task_manager_button,
+            self.compatibility_button,
         )):
             grid.addWidget(tile, index // 2, index % 2)
 
@@ -210,20 +205,12 @@ class NexaWelcome(QMainWindow):
         manager = NexaTaskManager(self)
         manager.exec()
 
+    def _open_windows_app_manager(self) -> None:
+        dialog = WindowsAppManagerDialog(self)
+        dialog.exec()
+
     def _open_compatibility_manager(self) -> None:
         dialog = CompatibilityDialog(self)
-        dialog.exec()
-
-    def _open_prefix_manager(self) -> None:
-        dialog = WinePrefixDialog(self)
-        dialog.exec()
-
-    def _open_anti_cheat_catalogue(self) -> None:
-        try:
-            dialog = AntiCheatCatalogueDialog(self)
-        except AntiCheatCatalogueError as error:
-            QMessageBox.warning(self, "Anti-cheat catalogue unavailable", str(error))
-            return
         dialog.exec()
 
     def _open_compatibility_lab(self) -> None:
@@ -243,11 +230,12 @@ def main() -> int:
     if args.self_test:
         assert window.windowTitle() == "NexaOS Welcome"
         assert window.file_button is not None
+        assert window.windows_apps_button is not None
         assert window.compatibility_lab_button is not None
         assert window.task_manager_button is not None
         assert window.compatibility_button is not None
-        assert window.prefix_button is not None
-        assert window.anti_cheat_catalogue_button is not None
+        assert not hasattr(window, "prefix_button")
+        assert not hasattr(window, "anti_cheat_catalogue_button")
         manager = NexaTaskManager()
         assert manager.timer.interval() == 1200
         assert not manager.timer.isActive()
