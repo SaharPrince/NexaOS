@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 from dataclasses import dataclass
@@ -21,10 +22,43 @@ MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_IMPORT_LIBRARIES = 4096
 MAX_LIBRARY_NAME_LENGTH = 260
+MAX_RUNTIME_CONFIG_BYTES = 1024 * 1024
+MAX_RUNTIME_FRAMEWORKS = 16
+_TFM_RE = re.compile(
+    r"net(?:coreapp|standard)?\\d+(?:\\.\\d+){0,2}(?:-[A-Za-z0-9][A-Za-z0-9.]*)?\\Z",
+    re.IGNORECASE,
+)
+_FRAMEWORK_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\Z")
+_FRAMEWORK_VERSION_RE = re.compile(
+    r"\\d+\\.\\d+(?:\\.\\d+){0,2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?"
+    r"(?:\\+[0-9A-Za-z][0-9A-Za-z.-]*)?\\Z"
+)
+_ROLL_FORWARD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,31}\\Z")
 
 
 class PeInspectionError(RuntimeError):
     """The selected Windows executable could not be safely inspected."""
+
+
+@dataclass(frozen=True)
+class RuntimeFrameworkRequirement:
+    """One framework dependency declared by a .NET runtime configuration."""
+
+    name: str
+    version: str
+
+
+@dataclass(frozen=True)
+class RuntimeRequirementProfile:
+    """Versioned, evidence-only managed-runtime requirements for NexaCompat."""
+
+    schema_version: int
+    runtime_family: str
+    deployment_model: str
+    target_framework: str | None
+    frameworks: tuple[RuntimeFrameworkRequirement, ...]
+    roll_forward: str | None
+    evidence: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -39,6 +73,7 @@ class WindowsExecutableHints:
     clr_header_version: str | None = None
     clr_metadata_version: str | None = None
     clr_flags: int | None = None
+    runtime_requirements: RuntimeRequirementProfile | None = None
     detection_basis: str = "static_pe_imports"
 
 
@@ -105,8 +140,194 @@ class NexaAppInspector:
             return "direct3d9_to11"
         return "none"
 
+    @staticmethod
+    def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON object key")
+            result[key] = value
+        return result
+
+    @staticmethod
+    def _reject_json_constant(_value: str) -> None:
+        raise ValueError("non-finite JSON number")
+
+    @staticmethod
+    def _parse_framework_requirements(
+        raw_frameworks: object,
+        label: str,
+    ) -> tuple[RuntimeFrameworkRequirement, ...]:
+        if (
+            not isinstance(raw_frameworks, list)
+            or not raw_frameworks
+            or len(raw_frameworks) > MAX_RUNTIME_FRAMEWORKS
+        ):
+            raise PeInspectionError(
+                f"The .NET runtime configuration contains an invalid {label} list."
+            )
+
+        frameworks: list[RuntimeFrameworkRequirement] = []
+        seen_names: set[str] = set()
+        for item in raw_frameworks:
+            if not isinstance(item, dict):
+                raise PeInspectionError(
+                    f"The .NET runtime configuration contains a malformed {label} entry."
+                )
+            name = item.get("name")
+            version = item.get("version")
+            if (
+                not isinstance(name, str)
+                or not _FRAMEWORK_NAME_RE.fullmatch(name)
+                or not isinstance(version, str)
+                or not _FRAMEWORK_VERSION_RE.fullmatch(version)
+            ):
+                raise PeInspectionError(
+                    f"The .NET runtime configuration contains an invalid {label} name or version."
+                )
+            normalized_name = name.casefold()
+            if normalized_name in seen_names:
+                raise PeInspectionError(
+                    f"The .NET runtime configuration repeats a {label} name."
+                )
+            seen_names.add(normalized_name)
+            frameworks.append(RuntimeFrameworkRequirement(name=name, version=version))
+
+        return tuple(frameworks)
+
     @classmethod
-    def _parse_report(cls, output: str) -> WindowsExecutableHints:
+    def _read_runtime_config(
+        cls,
+        executable: Path,
+    ) -> RuntimeRequirementProfile | None:
+        """Read a small sibling runtimeconfig file without following symlinks."""
+        runtime_config = executable.with_suffix(".runtimeconfig.json")
+        open_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        open_flags |= getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(runtime_config, open_flags)
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise PeInspectionError(
+                "The adjacent .NET runtime configuration cannot be opened safely."
+            ) from error
+
+        try:
+            with os.fdopen(descriptor, "rb") as source:
+                info = os.fstat(source.fileno())
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_size <= 0
+                    or info.st_size > MAX_RUNTIME_CONFIG_BYTES
+                ):
+                    raise PeInspectionError(
+                        "The adjacent .NET runtime configuration is not a regular file "
+                        "within the 1 MiB size limit."
+                    )
+                raw = source.read(MAX_RUNTIME_CONFIG_BYTES + 1)
+        except PeInspectionError:
+            raise
+        except OSError as error:
+            raise PeInspectionError(
+                "The adjacent .NET runtime configuration could not be read."
+            ) from error
+
+        if len(raw) > MAX_RUNTIME_CONFIG_BYTES:
+            raise PeInspectionError(
+                "The adjacent .NET runtime configuration exceeded the 1 MiB size limit."
+            )
+        try:
+            document = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=cls._reject_duplicate_json_keys,
+                parse_constant=cls._reject_json_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            raise PeInspectionError(
+                "The adjacent .NET runtime configuration is invalid JSON or contains duplicate keys."
+            ) from error
+
+        if not isinstance(document, dict):
+            raise PeInspectionError(
+                "The adjacent .NET runtime configuration must contain a JSON object."
+            )
+        runtime_options = document.get("runtimeOptions")
+        if not isinstance(runtime_options, dict):
+            raise PeInspectionError(
+                "The adjacent .NET runtime configuration has no valid runtimeOptions object."
+            )
+
+        target_framework = runtime_options.get("tfm")
+        if target_framework is not None and (
+            not isinstance(target_framework, str)
+            or len(target_framework) > 128
+            or not _TFM_RE.fullmatch(target_framework)
+        ):
+            raise PeInspectionError(
+                "The .NET runtime configuration contains an invalid target framework moniker."
+            )
+
+        has_framework = "framework" in runtime_options
+        has_frameworks = "frameworks" in runtime_options
+        has_included_frameworks = "includedFrameworks" in runtime_options
+        if int(has_framework) + int(has_frameworks) > 1:
+            raise PeInspectionError(
+                "The .NET runtime configuration declares conflicting framework dependency forms."
+            )
+        if has_included_frameworks and (has_framework or has_frameworks):
+            raise PeInspectionError(
+                "The .NET runtime configuration mixes self-contained and framework-dependent declarations."
+            )
+
+        if has_framework:
+            frameworks = cls._parse_framework_requirements(
+                [runtime_options["framework"]],
+                "framework",
+            )
+            deployment_model = "framework_dependent"
+        elif has_frameworks:
+            frameworks = cls._parse_framework_requirements(
+                runtime_options["frameworks"],
+                "frameworks",
+            )
+            deployment_model = "framework_dependent"
+        elif has_included_frameworks:
+            frameworks = cls._parse_framework_requirements(
+                runtime_options["includedFrameworks"],
+                "includedFrameworks",
+            )
+            deployment_model = "self_contained_declared"
+        else:
+            frameworks = ()
+            deployment_model = "unknown"
+
+        roll_forward = runtime_options.get("rollForward")
+        if roll_forward is not None and (
+            not isinstance(roll_forward, str)
+            or not _ROLL_FORWARD_RE.fullmatch(roll_forward)
+        ):
+            raise PeInspectionError(
+                "The .NET runtime configuration contains an invalid rollForward value."
+            )
+
+        return RuntimeRequirementProfile(
+            schema_version=1,
+            runtime_family="dotnet",
+            deployment_model=deployment_model,
+            target_framework=target_framework,
+            frameworks=frameworks,
+            roll_forward=roll_forward,
+            evidence=("runtimeconfig_json",),
+        )
+
+    @classmethod
+    def _parse_report(
+        cls,
+        output: str,
+        *,
+        runtime_config: RuntimeRequirementProfile | None = None,
+    ) -> WindowsExecutableHints:
         try:
             report = json.loads(output)
         except json.JSONDecodeError as error:
@@ -238,6 +459,32 @@ class NexaAppInspector:
             clr_header_version = f"{major}.{minor}"
             clr_metadata_version = metadata_version
 
+        runtime_requirements: RuntimeRequirementProfile | None = None
+        if runtime_config is not None:
+            evidence = list(runtime_config.evidence)
+            if raw_clr is not None:
+                evidence.insert(0, "pe_clr_descriptor")
+            runtime_requirements = RuntimeRequirementProfile(
+                schema_version=runtime_config.schema_version,
+                runtime_family=runtime_config.runtime_family,
+                deployment_model=runtime_config.deployment_model,
+                target_framework=runtime_config.target_framework,
+                frameworks=runtime_config.frameworks,
+                roll_forward=runtime_config.roll_forward,
+                evidence=tuple(evidence),
+            )
+            managed_runtime = "dotnet"
+        elif raw_clr is not None:
+            runtime_requirements = RuntimeRequirementProfile(
+                schema_version=1,
+                runtime_family="clr",
+                deployment_model="unknown",
+                target_framework=None,
+                frameworks=(),
+                roll_forward=None,
+                evidence=("pe_clr_descriptor",),
+            )
+
         return WindowsExecutableHints(
             architecture=architecture,
             graphics_requirement=cls._graphics_requirement(imported_libraries),
@@ -247,6 +494,7 @@ class NexaAppInspector:
             clr_header_version=clr_header_version,
             clr_metadata_version=clr_metadata_version,
             clr_flags=clr_flags,
+            runtime_requirements=runtime_requirements,
             detection_basis=(
                 "static_and_delay_load_pe_imports"
                 if delay_libraries
@@ -302,11 +550,14 @@ class NexaAppInspector:
             detail = (result.stderr or "").strip() if isinstance(result.stderr, str) else ""
             suffix = f" {detail[:400]}" if detail else ""
             raise PeInspectionError(f"The selected file is not a supported PE executable.{suffix}")
-        return self._parse_report(stdout)
+        runtime_config = self._read_runtime_config(selected)
+        return self._parse_report(stdout, runtime_config=runtime_config)
 
 
 __all__ = [
     "NexaAppInspector",
     "PeInspectionError",
+    "RuntimeFrameworkRequirement",
+    "RuntimeRequirementProfile",
     "WindowsExecutableHints",
 ]
