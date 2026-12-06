@@ -241,10 +241,10 @@ run_dynamic_module_load_trace() {
             if (truncated) exit 3
         }
     ' >"$log_file"
-    pipeline_status=("\${PIPESTATUS[@]}")
+    pipeline_status=("${PIPESTATUS[@]}")
     set -e
-    run_status="\${pipeline_status[0]:-1}"
-    capture_status="\${pipeline_status[1]:-1}"
+    run_status="${pipeline_status[0]:-1}"
+    capture_status="${pipeline_status[1]:-1}"
 
     # Stop this prefix's Wine server before subsequent tests begin.
     WINEPREFIX="$trace_prefix" wineserver -k >/dev/null 2>&1 || true
