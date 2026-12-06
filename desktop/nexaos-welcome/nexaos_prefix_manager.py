@@ -40,6 +40,9 @@ _SYSTEM_PATH = "/usr/bin:/bin"
 _MAX_MARKER_BYTES = 4096
 _WINEBOOT_TIMEOUT_SECONDS = 120
 _WINE_MONO_INSTALL_TIMEOUT_SECONDS = 180
+_DXVK_SETUP_TIMEOUT_SECONDS = 120
+_VKD3D_REGISTRY_TIMEOUT_SECONDS = 20
+_MAX_VKD3D_DLL_BYTES = 64 * 1024 * 1024
 _ROOT_FLAGS = (
     os.O_RDONLY
     | getattr(os, "O_DIRECTORY", 0)
@@ -399,6 +402,247 @@ class WinePrefixManager:
                 f"The pinned Wine Mono runtime could not be installed (exit code {result.returncode}).{detail}"
             )
 
+    @staticmethod
+    def _verify_prefix_component_directory(path: Path) -> None:
+        """Require a real per-user directory before placing runtime DLLs in it."""
+        try:
+            info = path.lstat()
+        except OSError as error:
+            raise PrefixManagerError(f"Required Wine prefix directory is unavailable: {path}") from error
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o022
+        ):
+            raise PrefixManagerError(
+                f"Refusing to modify a symlinked, non-directory, or shared-writable Wine path: {path}"
+            )
+
+    @staticmethod
+    def _write_atomic_runtime_file(destination: Path, payload: bytes, token: str) -> Path:
+        temporary = destination.parent / f".{destination.name}.nexaos-{token}.tmp"
+        flags = (
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
+        fd = os.open(temporary, flags, 0o600)
+        try:
+            view = memoryview(payload)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise OSError("short write while staging a runtime DLL")
+                view = view[written:]
+            os.fchmod(fd, 0o644)
+            os.fsync(fd)
+        except Exception:
+            os.close(fd)
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+            raise
+        else:
+            os.close(fd)
+        return temporary
+
+    def _install_vkd3d_proton(
+        self,
+        prefix_path: Path,
+        architecture: str,
+        runtime_directory: Path,
+    ) -> str:
+        """Stage architecture-correct VKD3D DLLs and verify native Wine overrides.
+
+        Existing prefix files (including symlinks) are moved into a private,
+        prefix-local backup directory before replacement. Any failure restores
+        every already-replaced target. Backups are retained for later recovery.
+        """
+        windows_root = prefix_path / "drive_c" / "windows"
+        system32 = windows_root / "system32"
+        syswow64 = windows_root / "syswow64"
+        self._verify_prefix_component_directory(prefix_path)
+        self._verify_prefix_component_directory(prefix_path / "drive_c")
+        self._verify_prefix_component_directory(windows_root)
+        self._verify_prefix_component_directory(system32)
+        mappings = [("x86", system32)]
+        if architecture == "win64":
+            self._verify_prefix_component_directory(syswow64)
+            mappings = [("x64", system32), ("x86", syswow64)]
+
+        payloads: list[tuple[Path, Path]] = []
+        for source_arch, destination_directory in mappings:
+            for dll in ("d3d12.dll", "d3d12core.dll"):
+                source = runtime_directory / source_arch / dll
+                try:
+                    source_info = source.lstat()
+                except OSError as error:
+                    raise PrefixManagerError(f"Verified VKD3D-Proton payload is missing: {source}") from error
+                if (
+                    stat.S_ISLNK(source_info.st_mode)
+                    or not stat.S_ISREG(source_info.st_mode)
+                    or source_info.st_uid != 0
+                    or source_info.st_mode & 0o022
+                    or source_info.st_size <= 0
+                    or source_info.st_size > _MAX_VKD3D_DLL_BYTES
+                ):
+                    raise PrefixManagerError(f"VKD3D-Proton source DLL has unsafe metadata: {source}")
+                payloads.append((source, destination_directory / dll))
+
+        token = uuid.uuid4().hex
+        backup_root = prefix_path / ".nexaos-runtime-backups"
+        backup_directory = backup_root / f"vkd3d-proton-3.2-{token}"
+        backup_root.mkdir(mode=0o700, exist_ok=True)
+        self._verify_prefix_component_directory(backup_root)
+        backup_directory.mkdir(mode=0o700)
+        self._verify_prefix_component_directory(backup_directory)
+
+        staged: list[tuple[Path, Path, Path | None]] = []
+        committed: list[tuple[Path, Path | None]] = []
+        try:
+            for index, (source, destination) in enumerate(payloads):
+                source_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                source_fd = os.open(source, source_flags)
+                with os.fdopen(source_fd, "rb") as handle:
+                    source_info = os.fstat(handle.fileno())
+                    if (
+                        not stat.S_ISREG(source_info.st_mode)
+                        or source_info.st_uid != 0
+                        or source_info.st_size > _MAX_VKD3D_DLL_BYTES
+                    ):
+                        raise PrefixManagerError(f"VKD3D-Proton source changed during installation: {source}")
+                    payload = handle.read(_MAX_VKD3D_DLL_BYTES + 1)
+                if not payload or len(payload) != source_info.st_size:
+                    raise PrefixManagerError(f"VKD3D-Proton source could not be read completely: {source}")
+
+                temporary = self._write_atomic_runtime_file(destination, payload, token)
+                backup: Path | None = None
+                try:
+                    destination_info = destination.lstat()
+                except FileNotFoundError:
+                    destination_info = None
+                if destination_info is not None:
+                    if not (stat.S_ISREG(destination_info.st_mode) or stat.S_ISLNK(destination_info.st_mode)):
+                        temporary.unlink(missing_ok=True)
+                        raise PrefixManagerError(
+                            f"Refusing to replace a non-file Wine runtime target: {destination}"
+                        )
+                    backup = backup_directory / f"{index}-{destination.name}"
+                    os.replace(destination, backup)
+                staged.append((temporary, destination, backup))
+
+            for temporary, destination, backup in staged:
+                os.replace(temporary, destination)
+                committed.append((destination, backup))
+                installed_info = destination.lstat()
+                if (
+                    stat.S_ISLNK(installed_info.st_mode)
+                    or not stat.S_ISREG(installed_info.st_mode)
+                    or installed_info.st_size <= 0
+                ):
+                    raise PrefixManagerError(f"VKD3D-Proton DLL installation did not verify: {destination}")
+
+            wine = self._resolve_wine()
+            for dll in ("d3d12", "d3d12core"):
+                result = self._run_bounded_process(
+                    [
+                        str(wine), "reg", "add", r"HKCU\Software\Wine\DllOverrides",
+                        "/v", dll, "/d", "native", "/f",
+                    ],
+                    prefix_path=prefix_path,
+                    architecture=architecture,
+                    timeout=_VKD3D_REGISTRY_TIMEOUT_SECONDS,
+                )
+                if result.returncode != 0:
+                    raise PrefixManagerError(
+                        f"Could not enable the native VKD3D-Proton {dll} override."
+                    )
+                query = self._run_bounded_process(
+                    [
+                        str(wine), "reg", "query", r"HKCU\Software\Wine\DllOverrides",
+                        "/v", dll,
+                    ],
+                    prefix_path=prefix_path,
+                    architecture=architecture,
+                    timeout=_VKD3D_REGISTRY_TIMEOUT_SECONDS,
+                )
+                if (
+                    query.returncode != 0
+                    or not re.search(
+                        rf"(?im)^\s*{re.escape(dll)}\s+REG_SZ\s+native\s*$",
+                        query.stdout or "",
+                    )
+                ):
+                    raise PrefixManagerError(
+                        f"The native VKD3D-Proton {dll} override could not be verified."
+                    )
+        except Exception as error:
+            # Remove pending temporary files and restore all replaced prefix files.
+            for temporary, _, _ in staged:
+                try:
+                    temporary.unlink()
+                except FileNotFoundError:
+                    pass
+            for destination, backup in reversed(committed):
+                try:
+                    if destination.exists() or destination.is_symlink():
+                        destination.unlink()
+                    if backup is not None and (backup.exists() or backup.is_symlink()):
+                        os.replace(backup, destination)
+                except OSError:
+                    # The prefix remains marked failed by create(); never claim ready
+                    # when the rollback itself encounters an operating-system error.
+                    pass
+            if isinstance(error, PrefixManagerError):
+                raise
+            raise PrefixManagerError(f"Could not configure VKD3D-Proton for this prefix: {error}") from error
+
+        return str(backup_directory.relative_to(prefix_path))
+
+    def _configure_graphics_runtime(self, prefix_path: Path, architecture: str) -> dict[str, str]:
+        """Automatically enable verified graphics components for a new prefix."""
+        graphics = {
+            "direct3d9_to11": "wined3d",
+            "direct3d12": "unavailable",
+            "reason": "DXVK prerequisites have not been verified",
+        }
+        host_supports_dxvk = getattr(self._runtime_manager, "host_supports_dxvk", None)
+        resolve_dxvk = getattr(self._runtime_manager, "verified_dxvk_setup_executable", None)
+        if not callable(host_supports_dxvk) or not callable(resolve_dxvk):
+            return graphics
+        if not host_supports_dxvk():
+            graphics["reason"] = "No verified Vulkan 1.3+ device and packaged DXVK setup tool"
+            return graphics
+        dxvk_setup = resolve_dxvk()
+        if dxvk_setup is None:
+            graphics["reason"] = "DXVK setup tool or required packages are unavailable"
+            return graphics
+
+        result = self._run_bounded_process(
+            [str(dxvk_setup), "install"],
+            prefix_path=prefix_path,
+            architecture=architecture,
+            timeout=_DXVK_SETUP_TIMEOUT_SECONDS,
+        )
+        if result.returncode != 0:
+            output = (result.stdout or "").strip()[-1200:]
+            detail = f"\n\n{output}" if output else ""
+            raise PrefixManagerError(
+                f"DXVK could not be installed into the new prefix (exit code {result.returncode}).{detail}"
+            )
+        graphics["direct3d9_to11"] = "dxvk"
+        graphics["reason"] = "DXVK installed and host Vulkan capability verified"
+
+        resolve_vkd3d = getattr(self._runtime_manager, "verified_vkd3d_proton_payload", None)
+        vkd3d_directory = resolve_vkd3d() if callable(resolve_vkd3d) else None
+        if vkd3d_directory is None:
+            return graphics
+        backup = self._install_vkd3d_proton(prefix_path, architecture, Path(vkd3d_directory))
+        graphics["direct3d12"] = "vkd3d-proton-3.2"
+        graphics["vkd3d_backup"] = backup
+        return graphics
+
     def _stop_prefix_server(self, prefix_path: Path) -> None:
         wineserver = self._resolve_wineserver()
         try:
@@ -448,6 +692,7 @@ class WinePrefixManager:
             try:
                 self._initialize(root_path / name, architecture)
                 self._install_wine_mono(root_path / name, architecture)
+                marker["graphics"] = self._configure_graphics_runtime(root_path / name, architecture)
             except PrefixManagerError:
                 marker["state"] = "failed"
                 marker["updated_at"] = self._timestamp()
