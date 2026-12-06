@@ -649,12 +649,13 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
                 version_length,
                 "CLR metadata version string",
             )?;
-            let version_text_length = version_region
-                .iter()
-                .position(|byte| *byte == 0)
-                .ok_or(PeError::Invalid(
-                    "CLR metadata version string is not null terminated",
-                ))?;
+            let version_text_length =
+                version_region
+                    .iter()
+                    .position(|byte| *byte == 0)
+                    .ok_or(PeError::Invalid(
+                        "CLR metadata version string is not null terminated",
+                    ))?;
             if version_text_length == 0
                 || version_region[version_text_length..]
                     .iter()
@@ -662,11 +663,8 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
             {
                 return Err(PeError::Invalid("invalid CLR metadata version string"));
             }
-            let metadata_version =
-                std::str::from_utf8(&version_region[..version_text_length])
-                    .map_err(|_| {
-                        PeError::Invalid("CLR metadata version string is not UTF-8")
-                    })?;
+            let metadata_version = std::str::from_utf8(&version_region[..version_text_length])
+                .map_err(|_| PeError::Invalid("CLR metadata version string is not UTF-8"))?;
             if !metadata_version.is_ascii() {
                 return Err(PeError::Invalid("CLR metadata version string is not ASCII"));
             }
@@ -675,11 +673,8 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
                 .checked_add(version_length)
                 .ok_or(PeError::OutOfBounds("CLR metadata stream header"))?;
             let _metadata_flags = u16at(d, flags_offset, "CLR metadata flags")?;
-            let metadata_stream_count =
-                u16at(d, flags_offset + 2, "CLR metadata stream count")?;
-            if metadata_stream_count == 0
-                || metadata_stream_count > MAX_CLR_METADATA_STREAMS
-            {
+            let metadata_stream_count = u16at(d, flags_offset + 2, "CLR metadata stream count")?;
+            if metadata_stream_count == 0 || metadata_stream_count > MAX_CLR_METADATA_STREAMS {
                 return Err(PeError::Invalid(
                     "CLR metadata stream count exceeds safety limit",
                 ));
@@ -689,16 +684,8 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
             clr_runtime = Some(ClrRuntimeMetadata {
                 header_rva: directory.address,
                 header_size,
-                major_runtime_version: u16at(
-                    d,
-                    header_offset + 4,
-                    "CLR runtime major version",
-                )?,
-                minor_runtime_version: u16at(
-                    d,
-                    header_offset + 6,
-                    "CLR runtime minor version",
-                )?,
+                major_runtime_version: u16at(d, header_offset + 4, "CLR runtime major version")?,
+                minor_runtime_version: u16at(d, header_offset + 6, "CLR runtime minor version")?,
                 metadata_rva,
                 metadata_size,
                 metadata_version: metadata_version.to_owned(),
@@ -1504,11 +1491,7 @@ mod tests {
 
     fn pe_with_clr_metadata(pe32_image: bool) -> Vec<u8> {
         let mut b = if pe32_image { pe32() } else { pe64() };
-        let directories_offset = if pe32_image {
-            0x98 + 96
-        } else {
-            0x98 + 112
-        };
+        let directories_offset = if pe32_image { 0x98 + 96 } else { 0x98 + 112 };
         let clr_directory = directories_offset + 14 * 8;
         b[clr_directory..clr_directory + 4].copy_from_slice(&0x1000u32.to_le_bytes());
         b[clr_directory + 4..clr_directory + 8].copy_from_slice(&72u32.to_le_bytes());
@@ -1712,8 +1695,7 @@ mod tests {
     fn rejects_clr_directory_smaller_than_cor20_header() {
         let mut b = pe_with_clr_metadata(false);
         let clr_directory = 0x98 + 112 + 14 * 8;
-        b[clr_directory + 4..clr_directory + 8]
-            .copy_from_slice(&64u32.to_le_bytes());
+        b[clr_directory + 4..clr_directory + 8].copy_from_slice(&64u32.to_le_bytes());
         assert!(matches!(
             inspect(&b),
             Err(PeError::Invalid(
