@@ -266,12 +266,14 @@ class NexaCompatClient:
 
         Steam-managed URI launch and third-party library launchers are excluded
         because neither can directly execute an arbitrary selected EXE/MSI.
-        Backend choice is automatic: Wine first, then UMU/Proton.
+        Only backends with a complete desktop install/launch adapter are sent to
+        the policy core. UMU is detected and repaired, but is not advertised as
+        launchable until its dedicated prefix and installer lifecycle is wired.
         """
         inventory = self.detect_runtime_inventory(home, system_path, runtime_components)
         direct_backends = [
             backend for backend in inventory
-            if backend["kind"] in {"wine", "umu_proton"}
+            if backend["kind"] == "wine"
         ]
         return self._run_plan(
             "windows_application", graphics, anti_cheat, direct_backends
