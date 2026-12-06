@@ -1,0 +1,389 @@
+//! NexaCompat is the unified compatibility control plane for NexaOS.
+//!
+//! This crate chooses an internal runtime adapter for a workload and checks
+//! explicit graphics and anti-cheat prerequisites. It does not implement the
+//! Windows API, install runtimes, or launch a process. Those operations are
+//! delegated to separately reviewed adapters in later integration stages.
+//!
+//! A Ready plan means that the selected runtime components and declared
+//! prerequisites are present. It is not proof that a particular title works.
+
+use serde::{Deserialize, Serialize};
+
+/// One user-facing workload category. Backend details stay internal to NexaCompat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkloadKind {
+    DesktopApplication,
+    SteamGame,
+    NonSteamGame,
+}
+
+/// Internal execution adapters managed by the NexaCompat control plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendKind {
+    Wine,
+    SteamProton,
+    UmuProton,
+    Lutris,
+}
+
+/// Graphics requirements declared by a trusted application profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphicsRequirement {
+    None,
+    Direct3d9To11,
+    Direct3d12,
+}
+
+/// Selected internal graphics implementation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphicsPath {
+    None,
+    WineD3d,
+    Dxvk,
+    Vkd3dProton,
+}
+
+/// Anti-cheat state must come from title-specific, publisher/vendor evidence.
+/// Unknown is deliberately not treated as supported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AntiCheatRequirement {
+    NotRequired,
+    UserModeLinuxModuleEnabled,
+    PublisherEnablementRequired,
+    KernelModeDriverRequired,
+    Unknown,
+}
+
+/// Components known to be installed and usable for one internal adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendAvailability {
+    pub kind: BackendKind,
+    pub wine_d3d_available: bool,
+    pub dxvk_available: bool,
+    pub vkd3d_proton_available: bool,
+}
+
+impl BackendAvailability {
+    pub const fn new(kind: BackendKind) -> Self {
+        Self {
+            kind,
+            wine_d3d_available: false,
+            dxvk_available: false,
+            vkd3d_proton_available: false,
+        }
+    }
+
+    pub const fn with_graphics(
+        mut self,
+        wine_d3d_available: bool,
+        dxvk_available: bool,
+        vkd3d_proton_available: bool,
+    ) -> Self {
+        self.wine_d3d_available = wine_d3d_available;
+        self.dxvk_available = dxvk_available;
+        self.vkd3d_proton_available = vkd3d_proton_available;
+        self
+    }
+}
+
+/// Snapshot produced by the future NexaCompat runtime detector.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeInventory {
+    pub backends: Vec<BackendAvailability>,
+}
+
+impl RuntimeInventory {
+    pub fn new(backends: Vec<BackendAvailability>) -> Self {
+        Self { backends }
+    }
+
+    /// Select an internal backend and validate required graphics and anti-cheat
+    /// prerequisites without starting any process.
+    pub fn plan(&self, request: CompatibilityRequest) -> RuntimePlan {
+        let backend = self.select_backend(request.workload);
+        let graphics = backend.and_then(|kind| {
+            self.backends
+                .iter()
+                .find(|candidate| candidate.kind == kind)
+                .and_then(|candidate| select_graphics(candidate, request.graphics))
+        });
+
+        let status = match request.anti_cheat {
+            AntiCheatRequirement::KernelModeDriverRequired => {
+                PlanStatus::BlockedKernelModeAntiCheat
+            }
+            AntiCheatRequirement::PublisherEnablementRequired => {
+                PlanStatus::NeedsPublisherEnablement
+            }
+            AntiCheatRequirement::Unknown => PlanStatus::NeedsAntiCheatVerification,
+            AntiCheatRequirement::NotRequired
+            | AntiCheatRequirement::UserModeLinuxModuleEnabled => {
+                if backend.is_none() {
+                    PlanStatus::BackendUnavailable
+                } else if graphics.is_none() {
+                    PlanStatus::GraphicsRuntimeUnavailable
+                } else {
+                    PlanStatus::Ready
+                }
+            }
+        };
+
+        RuntimePlan {
+            status,
+            backend,
+            graphics,
+            launch_permitted: status == PlanStatus::Ready,
+        }
+    }
+
+    fn select_backend(&self, workload: WorkloadKind) -> Option<BackendKind> {
+        let preferred: &[BackendKind] = match workload {
+            WorkloadKind::DesktopApplication => &[BackendKind::Wine],
+            WorkloadKind::SteamGame => &[BackendKind::SteamProton],
+            WorkloadKind::NonSteamGame => &[BackendKind::UmuProton, BackendKind::Lutris],
+        };
+
+        preferred.iter().copied().find(|kind| {
+            self.backends
+                .iter()
+                .any(|candidate| candidate.kind == *kind)
+        })
+    }
+}
+
+fn select_graphics(
+    backend: &BackendAvailability,
+    requirement: GraphicsRequirement,
+) -> Option<GraphicsPath> {
+    match requirement {
+        GraphicsRequirement::None => Some(GraphicsPath::None),
+        GraphicsRequirement::Direct3d9To11 if backend.dxvk_available => Some(GraphicsPath::Dxvk),
+        GraphicsRequirement::Direct3d9To11 if backend.wine_d3d_available => {
+            Some(GraphicsPath::WineD3d)
+        }
+        GraphicsRequirement::Direct3d9To11 => None,
+        GraphicsRequirement::Direct3d12 if backend.vkd3d_proton_available => {
+            Some(GraphicsPath::Vkd3dProton)
+        }
+        GraphicsRequirement::Direct3d12 => None,
+    }
+}
+
+/// Minimal, serializable request from an application profile or UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompatibilityRequest {
+    pub workload: WorkloadKind,
+    pub graphics: GraphicsRequirement,
+    pub anti_cheat: AntiCheatRequirement,
+}
+
+/// Why a plan may or may not be launched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Ready,
+    BackendUnavailable,
+    GraphicsRuntimeUnavailable,
+    NeedsPublisherEnablement,
+    NeedsAntiCheatVerification,
+    BlockedKernelModeAntiCheat,
+}
+
+/// Result of planning. This is not a title compatibility certification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimePlan {
+    pub status: PlanStatus,
+    pub backend: Option<BackendKind>,
+    pub graphics: Option<GraphicsPath>,
+    pub launch_permitted: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready_backend(kind: BackendKind) -> BackendAvailability {
+        BackendAvailability::new(kind).with_graphics(true, true, true)
+    }
+
+    fn request(
+        workload: WorkloadKind,
+        graphics: GraphicsRequirement,
+        anti_cheat: AntiCheatRequirement,
+    ) -> CompatibilityRequest {
+        CompatibilityRequest {
+            workload,
+            graphics,
+            anti_cheat,
+        }
+    }
+
+    #[test]
+    fn desktop_apps_use_the_internal_desktop_runtime() {
+        let inventory = RuntimeInventory::new(vec![
+            ready_backend(BackendKind::SteamProton),
+            ready_backend(BackendKind::Wine),
+        ]);
+        let plan = inventory.plan(request(
+            WorkloadKind::DesktopApplication,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.backend, Some(BackendKind::Wine));
+        assert_eq!(plan.graphics, Some(GraphicsPath::None));
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn steam_games_use_the_steam_managed_game_runtime() {
+        let inventory = RuntimeInventory::new(vec![
+            ready_backend(BackendKind::UmuProton),
+            ready_backend(BackendKind::SteamProton),
+        ]);
+        let plan = inventory.plan(request(
+            WorkloadKind::SteamGame,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.backend, Some(BackendKind::SteamProton));
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn non_steam_games_prefer_unified_proton_then_use_lutris_adapter() {
+        let request = request(
+            WorkloadKind::NonSteamGame,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::NotRequired,
+        );
+        let with_umu = RuntimeInventory::new(vec![
+            ready_backend(BackendKind::Lutris),
+            ready_backend(BackendKind::UmuProton),
+        ]);
+        assert_eq!(
+            with_umu.plan(request).backend,
+            Some(BackendKind::UmuProton)
+        );
+
+        let with_lutris_only =
+            RuntimeInventory::new(vec![ready_backend(BackendKind::Lutris)]);
+        assert_eq!(
+            with_lutris_only.plan(request).backend,
+            Some(BackendKind::Lutris)
+        );
+    }
+
+    #[test]
+    fn direct3d_9_to_11_prefers_dxvk_and_falls_back_to_wined3d() {
+        let dxvk = BackendAvailability::new(BackendKind::Wine)
+            .with_graphics(true, true, false);
+        let plan = RuntimeInventory::new(vec![dxvk]).plan(request(
+            WorkloadKind::DesktopApplication,
+            GraphicsRequirement::Direct3d9To11,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.graphics, Some(GraphicsPath::Dxvk));
+        assert!(plan.launch_permitted);
+
+        let wined3d = BackendAvailability::new(BackendKind::Wine)
+            .with_graphics(true, false, false);
+        let plan = RuntimeInventory::new(vec![wined3d]).plan(request(
+            WorkloadKind::DesktopApplication,
+            GraphicsRequirement::Direct3d9To11,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.graphics, Some(GraphicsPath::WineD3d));
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn direct3d_12_requires_vkd3d_proton() {
+        let backend = BackendAvailability::new(BackendKind::SteamProton)
+            .with_graphics(true, true, false);
+        let plan = RuntimeInventory::new(vec![backend]).plan(request(
+            WorkloadKind::SteamGame,
+            GraphicsRequirement::Direct3d12,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::GraphicsRuntimeUnavailable);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn publisher_enabled_user_mode_anti_cheat_can_be_planned() {
+        let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
+        let plan = inventory.plan(request(
+            WorkloadKind::SteamGame,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::UserModeLinuxModuleEnabled,
+        ));
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn publisher_opt_in_is_never_assumed() {
+        let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
+        let plan = inventory.plan(request(
+            WorkloadKind::SteamGame,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::PublisherEnablementRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::NeedsPublisherEnablement);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn unknown_anti_cheat_state_requires_title_verification() {
+        let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
+        let plan = inventory.plan(request(
+            WorkloadKind::SteamGame,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::Unknown,
+        ));
+        assert_eq!(plan.status, PlanStatus::NeedsAntiCheatVerification);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn kernel_mode_anti_cheat_is_not_given_a_linux_compatibility_fallback() {
+        let inventory = RuntimeInventory::new(vec![ready_backend(BackendKind::SteamProton)]);
+        let plan = inventory.plan(request(
+            WorkloadKind::SteamGame,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::KernelModeDriverRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::BlockedKernelModeAntiCheat);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn missing_backend_prevents_launch() {
+        let plan = RuntimeInventory::default().plan(request(
+            WorkloadKind::DesktopApplication,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::BackendUnavailable);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn serialized_requests_reject_unknown_fields() {
+        let parsed: Result<CompatibilityRequest, _> = serde_json::from_str(
+            r#"{"workload":"desktop_application","graphics":"none","anti_cheat":"not_required","unsafe":true}"#,
+        );
+        assert!(parsed.is_err());
+    }
+}

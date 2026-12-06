@@ -1,0 +1,14 @@
+[package]
+name = "nexa-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Unified Windows application and game compatibility planner for NexaOS"
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
