@@ -25,15 +25,15 @@ MAX_LIBRARY_NAME_LENGTH = 260
 MAX_RUNTIME_CONFIG_BYTES = 1024 * 1024
 MAX_RUNTIME_FRAMEWORKS = 16
 _TFM_RE = re.compile(
-    r"net(?:coreapp|standard)?\\d+(?:\\.\\d+){0,2}(?:-[A-Za-z0-9][A-Za-z0-9.]*)?\\Z",
+    r"net(?:coreapp|standard)?\d+(?:\.\d+){0,2}(?:-[A-Za-z0-9][A-Za-z0-9.]*)?\Z",
     re.IGNORECASE,
 )
-_FRAMEWORK_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\Z")
+_FRAMEWORK_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _FRAMEWORK_VERSION_RE = re.compile(
-    r"\\d+\\.\\d+(?:\\.\\d+){0,2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?"
-    r"(?:\\+[0-9A-Za-z][0-9A-Za-z.-]*)?\\Z"
+    r"\d+\.\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?"
+    r"(?:\+[0-9A-Za-z][0-9A-Za-z.-]*)?\Z"
 )
-_ROLL_FORWARD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,31}\\Z")
+_ROLL_FORWARD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,31}\Z")
 
 
 class PeInspectionError(RuntimeError):
