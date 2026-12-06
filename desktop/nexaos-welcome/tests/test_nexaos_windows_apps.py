@@ -125,14 +125,17 @@ class FakeRuntimeManager:
 
 class FakeCompatibilityClient:
     def __init__(self, *, status: str = "ready", backend: str | None = "wine",
-                 launch_permitted: bool = True) -> None:
+                 launch_permitted: bool = True, wine_executable: Path | None = None) -> None:
         self.status = status
         self.backend = backend
         self.launch_permitted = launch_permitted
+        self.wine_executable = wine_executable
         self.calls: list[Path] = []
 
-    def plan_desktop_application(self, wine_executable: Path):
-        self.calls.append(wine_executable)
+    def plan_windows_workload(self, *, anti_cheat: str):
+        self.asserted_anti_cheat = anti_cheat
+        if self.wine_executable is not None:
+            self.calls.append(self.wine_executable)
         return SimpleNamespace(
             status=self.status,
             backend=self.backend,
@@ -163,7 +166,9 @@ class WindowsAppRunnerTests(unittest.TestCase):
             self.calls.append((list(command), kwargs))
             return SimpleNamespace(pid=1234, poll=lambda: None)
 
-        self.compatibility_client = FakeCompatibilityClient()
+        self.compatibility_client = FakeCompatibilityClient(
+            wine_executable=self.wine.resolve()
+        )
         self.runtime_manager = FakeRuntimeManager()
         self.runner = WindowsAppRunner(
             self.wine,
@@ -245,6 +250,7 @@ class WindowsAppRunnerTests(unittest.TestCase):
             status="needs_anti_cheat_verification",
             backend="wine",
             launch_permitted=False,
+            wine_executable=self.wine.resolve(),
         )
         runner = WindowsAppRunner(
             self.wine,
