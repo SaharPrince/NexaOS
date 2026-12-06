@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reviewed launch adapters for Windows games managed by NexaCompat.
+"""Reviewed internal runtime adapters for Windows workloads managed by NexaCompat.
 
 The adapters never infer compatibility. A caller must supply a Ready plan
 from the NexaCompat policy client, and the selected backend must match the
@@ -20,7 +20,7 @@ from nexaos_compat_runtime import CompatibilityPlan, NexaCompatError, SYSTEM_PAT
 
 
 _PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-_GAME_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_WORKLOAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _ALLOWED_STORES = {
     "egs", "gog", "battlenet", "amazon", "humble", "itchio", "ubisoft",
 }
@@ -37,11 +37,11 @@ _SESSION_ENV_KEYS = {
 
 
 @dataclass(frozen=True)
-class NonSteamGameProfile:
-    """Launch data from a NexaCompat game profile, not from a shell string."""
+class UmuWorkloadProfile:
+    """Launch data from a NexaCompat workload profile, not from a shell string."""
 
     profile_id: str
-    game_id: str
+    workload_id: str
     executable: Path
     arguments: tuple[str, ...] = ()
     store: str | None = None
@@ -49,7 +49,7 @@ class NonSteamGameProfile:
 
 
 class UmuProtonAdapter:
-    """Launch one profiled non-Steam game through UMU's supported interface."""
+    """Launch one profiled Windows workload through UMU's supported interface."""
 
     def __init__(
         self,
@@ -79,35 +79,35 @@ class UmuProtonAdapter:
         return resolved
 
     @staticmethod
-    def _resolve_game_executable(path: Path) -> Path:
+    def _resolve_windows_executable(path: Path) -> Path:
         try:
             resolved = path.resolve(strict=True)
             info = resolved.stat()
         except OSError as error:
             raise NexaCompatError("The selected game executable could not be opened.") from error
         if not stat.S_ISREG(info.st_mode) or resolved.suffix.casefold() != ".exe":
-            raise NexaCompatError("A non-Steam Windows game profile must target a regular .exe file.")
+            raise NexaCompatError("A Windows workload profile must target a regular .exe file.")
         if info.st_size <= 0:
             raise NexaCompatError("The selected game executable is empty.")
         return resolved
 
     @staticmethod
-    def _validate_profile(profile: NonSteamGameProfile) -> None:
+    def _validate_profile(profile: NonSteamManagedWorkloadReference) -> None:
         if not _PROFILE_ID.fullmatch(profile.profile_id):
-            raise NexaCompatError("The game profile identifier is invalid.")
+            raise NexaCompatError("The workload profile identifier is invalid.")
         if not _GAME_ID.fullmatch(profile.game_id):
-            raise NexaCompatError("The UMU game identifier is invalid.")
+            raise NexaCompatError("The UMU workload identifier is invalid.")
         if len(profile.arguments) > _MAX_ARGUMENTS:
-            raise NexaCompatError("The game profile contains too many launch arguments.")
+            raise NexaCompatError("The workload profile contains too many launch arguments.")
         total_bytes = 0
         for argument in profile.arguments:
             if not isinstance(argument, str) or "\x00" in argument:
                 raise NexaCompatError("A game launch argument is invalid.")
             total_bytes += len(argument.encode("utf-8"))
         if total_bytes > _MAX_ARGUMENT_BYTES:
-            raise NexaCompatError("The game profile launch arguments exceed the size limit.")
+            raise NexaCompatError("The workload profile launch arguments exceed the size limit.")
         if profile.store is not None and profile.store not in _ALLOWED_STORES:
-            raise NexaCompatError("The game profile specifies an unsupported store identifier.")
+            raise NexaCompatError("The workload profile specifies an unsupported store identifier.")
 
     def _prefix_for(self, profile_id: str) -> Path:
         prefix_root = self.home / ".local" / "share" / "nexaos" / "compat" / "prefixes"
@@ -132,14 +132,14 @@ class UmuProtonAdapter:
                 prefix.mkdir(mode=0o700)
                 prefix_info = prefix.lstat()
             if stat.S_ISLNK(prefix_info.st_mode) or not stat.S_ISDIR(prefix_info.st_mode):
-                raise NexaCompatError("The game prefix is not a private directory.")
+                raise NexaCompatError("The workload prefix is not a private directory.")
             if prefix_info.st_uid != os.getuid() or prefix_info.st_mode & 0o077:
-                raise NexaCompatError("The game prefix has unsafe ownership or permissions.")
+                raise NexaCompatError("The workload prefix has unsafe ownership or permissions.")
             return prefix.resolve(strict=True)
         except NexaCompatError:
             raise
         except OSError as error:
-            raise NexaCompatError("The NexaCompat game prefix could not be prepared.") from error
+            raise NexaCompatError("The NexaCompat workload prefix could not be prepared.") from error
 
     def launch(self, profile: NonSteamGameProfile, plan: CompatibilityPlan):
         """Start a game only after the policy engine explicitly approved UMU."""
@@ -151,7 +151,7 @@ class UmuProtonAdapter:
         ):
             raise NexaCompatError("NexaCompat did not approve this game for the UMU runtime.")
 
-        game_executable = self._resolve_game_executable(Path(profile.executable))
+        windows_executable = self._resolve_game_executable(Path(profile.executable))
         prefix = self._prefix_for(profile.profile_id)
 
         environment = {
@@ -213,7 +213,7 @@ class SteamProtonAdapter:
     @staticmethod
     def _validate_profile(profile: SteamGameProfile) -> None:
         if not isinstance(profile.profile_id, str) or not _PROFILE_ID.fullmatch(profile.profile_id):
-            raise NexaCompatError("The Steam game profile identifier is invalid.")
+            raise NexaCompatError("The Steam workload profile identifier is invalid.")
         # bool is an int subclass in Python; explicitly reject it.
         if type(profile.app_id) is not int or not 1 <= profile.app_id <= 0xFFFFFFFF:
             raise NexaCompatError("The Steam App ID must be a valid nonzero 32-bit unsigned integer.")
@@ -242,4 +242,4 @@ class SteamProtonAdapter:
                 close_fds=True,
             )
         except OSError as error:
-            raise NexaCompatError("The Steam game request could not be handed to the desktop URL handler.") from error
+            raise NexaCompatError("The Steam-managed workload request could not be handed to the desktop URL handler.") from error
