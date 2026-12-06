@@ -79,8 +79,8 @@ Wine Mono 10.4.1 installer (SHA-256 verified) so the Compatibility Test Lab
 can install the Windows .NET Framework runtime into disposable test prefixes,
 without changing the user's managed prefixes. The lab runs the fixtures
 through Wine on a private Xvfb display. It also installs and uninstalls the
-fixed MSI fixture in disposable 32-bit and 64-bit prefixes, verifying marker
-file creation and removal. The suite checks Direct3D 9 and
+fixed MSI fixture in disposable 32-bit and 64-bit prefixes, verifying
+installation, missing-file repair, and uninstall cleanup. The suite checks Direct3D 9 and
 optionally Direct3D 10/11 render/readback in both architectures. When the
 packaged DXVK setup tool and a Vulkan 1.3+ device are available, it also runs
 owned D3D9/10/11 fixtures through DXVK in disposable prefixes and requires

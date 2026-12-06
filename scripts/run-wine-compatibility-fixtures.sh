@@ -183,6 +183,25 @@ run_msi_installer_suite() {
         failure_reason="installation produced ${#marker_paths[@]} marker files; expected exactly one"
     elif ! grep -Fqx -- "$MSI_MARKER_CONTENT" "${marker_paths[0]}"; then
         failure_reason="installed marker contents did not match"
+    else
+        # Simulate a missing installed file and require Windows Installer's
+        # cached package to restore it through a repair operation.
+        rm -f -- "${marker_paths[0]}"
+    fi
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 120s wine msiexec /fa "$MSI_PRODUCT_CODE" /qn /norestart 2>&1)"; then
+        failure_reason="${failure_reason:+$failure_reason; }MSI repair failed: $output"
+    else
+        marker_paths=()
+        while IFS= read -r -d '' marker_path; do
+            marker_paths+=("$marker_path")
+        done < <(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print0)
+        if [[ "${#marker_paths[@]}" -ne 1 ]]; then
+            failure_reason="${failure_reason:+$failure_reason; }repair restored ${#marker_paths[@]} marker files; expected exactly one"
+        elif ! grep -Fqx -- "$MSI_MARKER_CONTENT" "${marker_paths[0]}"; then
+            failure_reason="${failure_reason:+$failure_reason; }repaired marker contents did not match"
+        fi
     fi
 
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
@@ -199,13 +218,13 @@ run_msi_installer_suite() {
     fi
 
     if [[ -n "$failure_reason" ]]; then
-        printf 'FAIL: %s MSI install/uninstall lifecycle: %s\n' "$label" "$failure_reason" >&2
+        printf 'FAIL: %s MSI install/repair/uninstall lifecycle: %s\n' "$label" "$failure_reason" >&2
         FAILED=$((FAILED + 1))
         return 1
     fi
 
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s MSI install/uninstall lifecycle\n' "$label"
+    printf 'PASS: %s MSI install/repair/uninstall lifecycle\n' "$label"
     return 0
 }
 

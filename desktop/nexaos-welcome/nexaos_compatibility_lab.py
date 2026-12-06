@@ -37,7 +37,7 @@ class CompatibilityTestLabDialog(QDialog):
         layout.addWidget(heading)
 
         self.scope_label = QLabel(
-            "Run NexaOS-owned 32-bit and 64-bit tests for MSI install/uninstall, "
+            "Run NexaOS-owned 32-bit and 64-bit tests for MSI install/repair/uninstall, "
             "Win32 APIs, GUI controls, GDI, Shell/COM, WinSock 2.2 loopback TCP, WinMM "
             "audio-device discovery, OLE Automation, Direct3D 9/10 rendering, "
             "Direct3D 11 HLSL off-screen shader rendering, and Direct3D 12 "
@@ -151,7 +151,7 @@ class CompatibilityTestLabDialog(QDialog):
         self._append_output()
         if exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0:
             self.status_label.setText(
-                "Required API and MSI lifecycle checks passed. Optional D3D10/D3D11/D3D12, VKD3D-Proton, DXVK, "
+                "Required API and MSI install/repair/uninstall checks passed. Optional D3D10/D3D11/D3D12, VKD3D-Proton, DXVK, "
                 "or .NET checks may be skipped when the driver lacks features; "
                 "audio playback still needs hardware testing."
             )

@@ -64,8 +64,10 @@ checks across the two architectures. The suite currently checks:
 - Windows Installer lifecycle using two project-owned x86/x64 MSI packages.
   Each package contains only a fixed text marker file and has no custom actions
   or executable payloads. The runner installs the matching package with
-  `msiexec`, verifies the installed marker content, uninstalls by ProductCode,
-  and verifies that the marker file is removed from the disposable prefix.
+  `msiexec`, verifies the installed marker content, deletes that installed
+  marker, repairs the package with `msiexec /fa`, verifies the marker is
+  restored with the expected content, uninstalls by ProductCode, and verifies
+  that the marker file is removed from the disposable prefix.
 - Basic executable startup and clean process exit.
 - Win32 temporary-file create, write, seek, read, compare, and delete.
 - HKCU registry key/value create, query, validation, and cleanup.
