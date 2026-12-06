@@ -64,6 +64,9 @@ evidence on relevant hardware.
 
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
 JSON planner command and one canonical `windows_application` workload type.
+Backend selection is capability-aware: it evaluates available graphics paths
+before choosing Wine or UMU/Proton, rather than choosing Wine unconditionally
+and then reporting a false graphics failure.
 Legacy workload strings deserialize to that same type during migration.
 NexaOS Welcome calls the fixed system helper through
 `nexaos_compat_runtime.py` before installing or launching a registered
@@ -92,24 +95,29 @@ Automatic component version upgrades, atomic updates/rollback, offline cache
 policy, architecture expansion beyond amd64+i386, and profile-specific
 dependency resolution remain follow-up work.
 
-The runtime detector can identify complete Steam-managed Proton tools
-and the exact installed UMU package version. However, the current Windows
-Applications desktop execution path advertises only Wine because UMU's
-dedicated prefix and installer lifecycle is not yet connected to that runner.
-UMU remains staged and verified, but it is not selected as a launchable desktop
-adapter until that integration is tested. These are internal execution
-components, not separate user-facing launcher products. Any per-title
-anti-cheat fact remains evidence-driven and defaults to `unknown` until a
-trusted source establishes the publisher's documented state.
+The runtime detector verifies the exact installed UMU package and the
+fixed root-owned `umu-run` executable before including UMU in the direct
+adapter inventory. When Wine cannot satisfy a declared graphics requirement
+but UMU/Proton can, the policy selects UMU. The desktop runner supplies the
+selected private prefix through `WINEPREFIX`, uses neutral `GAMEID=0` so it
+does not apply an unrelated title-specific Proton fix, and runs the documented
+empty-executable prefix initialization step before installation or launch.
+UMU manages its Proton and Steam Linux Runtime distribution. That managed
+Proton build is currently updated by UMU rather than pinned to a NexaOS
+release; the active build identity must therefore be captured in reproducible
+compatibility evidence. These are internal execution components, not separate
+user-facing launcher products. Any per-title anti-cheat fact remains
+evidence-driven and requires publisher confirmation where applicable.
 
 ## Runtime selection policy
 
 There is one workload type: `windows_application`. The Rust policy core
-can represent Wine and UMU/Proton adapters, but the current Welcome execution
-path submits only Wine because it is the only fully wired generic installer,
-prefix, and launch adapter. Backend selection will expand only when another
-adapter's complete lifecycle is implemented and validated. A backend is an
-implementation detail and is never a separate user setup workflow. Store-owned or library-owned handoffs are
+evaluates the graphics requirement against each adapter and selects the first
+adapter that can satisfy it: Wine first, then UMU/Proton. The desktop runner
+supports the corresponding install and launch handoff. Wine remains preferred
+when both adapters meet the requirement; UMU is not selected merely because
+it is installed. A backend is an implementation detail and is never a
+separate user setup workflow. Store-owned or library-owned handoffs are
 legacy integration points only; do not expand them into NexaOS game-launcher,
 store, or profile features.
 
