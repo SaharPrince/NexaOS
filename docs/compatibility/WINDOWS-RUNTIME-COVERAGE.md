@@ -136,6 +136,35 @@ These profiles and prefix checks are diagnostic only. They do not install or
 modify runtimes, emulate the complete .NET host/framework resolution algorithm,
 verify every API, or prove that Wine can run the specific application.
 
+## Native Visual C++ dependency assessment
+
+The read-only PE inspector also identifies known Visual C++ runtime DLL
+families from ordinary and delay-load imports (2005, 2008, 2010, 2012, 2013,
+and 2015–2022). This is a dependency hint, not proof that a redistributable
+package is required: applications may ship app-local DLLs, and dynamic
+LoadLibrary/GetProcAddress use is not necessarily represented in the import
+tables.
+
+Before a registered application launches, NexaOS now performs a bounded,
+read-only check for each detected DLL in the executable's application directory
+and the architecture-correct selected prefix directory (system32 for x64 or
+win32 prefixes; syswow64 for x86 workloads in a win64 prefix). DLL names are
+matched case-insensitively. Prefix and directory paths must be owned by the
+current user, non-symlinked, and not group/world writable; candidate files must
+be regular, non-symlinked, non-empty, user-owned files without group/world write
+permission. Directory enumeration is capped at 4096 entries.
+
+The assessment is surfaced in the Windows application launch diagnostics. A
+missing import is reported but does not currently trigger an automatic
+redistributable download or installation, and does not by itself block launch:
+app-local loading, dynamic resolution, and publisher-specific setup still need
+runtime evidence. No unverified installer is executed. A future provisioning
+resolver must use a reviewed, architecture-aware prerequisite manifest with
+publisher provenance, pinned integrity metadata, explicit user/admin consent
+where needed, per-prefix rollback, and post-install verification. Presence is
+not a security attestation or proof of compatibility.
+
+
 After this batch is validated, expand the shared compatibility matrix around
 full Schannel TLS handshakes and system trust-store/revocation behavior,
 additional CNG primitives, process/job semantics, persistent COM registry/DLL activation, service-control
