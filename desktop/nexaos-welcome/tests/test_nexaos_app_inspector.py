@@ -102,7 +102,7 @@ class NexaAppInspectorTests(unittest.TestCase):
             },
             {
                 "vc_redist_2013": ("msvcr120.dll",),
-                "vc_redist_2015_2022": ("msvcp140.dll", "vcruntime140_1.dll"),
+                "vc_redist_v14": ("msvcp140.dll", "vcruntime140_1.dll"),
             },
         )
         # Imports are evidence of a runtime family, not proof that the runtime
