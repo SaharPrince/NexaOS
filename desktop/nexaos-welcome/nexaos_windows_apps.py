@@ -328,6 +328,7 @@ class WindowsAppRunner:
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
         self.app_inspector = app_inspector or NexaAppInspector()
         self.last_runtime_assessment = None
+        self.last_native_runtime_assessment = None
         self._runtime_initializer = runtime_initializer or subprocess.run
 
     def ensure_runtime_ready(self) -> None:
@@ -585,6 +586,19 @@ class WindowsAppRunner:
                 prefix.architecture,
             )
             if callable(runtime_assessor)
+            else None
+        )
+        native_runtime_assessor = getattr(
+            self.app_inspector, "assess_native_runtime_requirements", None
+        )
+        self.last_native_runtime_assessment = (
+            native_runtime_assessor(
+                executable,
+                prefix.path,
+                hints,
+                prefix.architecture,
+            )
+            if callable(native_runtime_assessor)
             else None
         )
         if hints.architecture == "x64" and prefix.architecture != "win64":
@@ -1198,6 +1212,12 @@ class WindowsAppManagerDialog(QDialog):
         summary = getattr(assessment, "summary", None)
         if isinstance(summary, str) and summary:
             message += f" Managed-runtime assessment: {summary}"
+        native_assessment = getattr(
+            self.runner, "last_native_runtime_assessment", None
+        )
+        native_summary = getattr(native_assessment, "summary", None)
+        if isinstance(native_summary, str) and native_summary:
+            message += f" Native dependency assessment: {native_summary}"
         return message
 
     def _automatic_install_completed(self, result: AutomaticInstallResult) -> None:
