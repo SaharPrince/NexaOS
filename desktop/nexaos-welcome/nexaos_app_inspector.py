@@ -70,6 +70,15 @@ class RuntimeFrameworkRequirement:
 
 
 @dataclass(frozen=True)
+class NativeRuntimeRequirement:
+    """A conservative native Windows runtime family inferred from PE imports."""
+
+    runtime_id: str
+    imported_libraries: tuple[str, ...]
+    evidence: str = "static_or_delay_load_pe_import"
+
+
+@dataclass(frozen=True)
 class RuntimeRequirementProfile:
     """Versioned, evidence-only managed-runtime requirements for NexaCompat."""
 
@@ -207,6 +216,7 @@ class WindowsExecutableHints:
     clr_flags: int | None = None
     runtime_requirements: RuntimeRequirementProfile | None = None
     dependency_manifest: DependencyManifestProfile | None = None
+    native_runtime_requirements: tuple[NativeRuntimeRequirement, ...] = ()
     detection_basis: str = "static_pe_imports"
 
 
@@ -253,6 +263,36 @@ class NexaAppInspector:
         if resolved != self.executable.absolute():
             raise PeInspectionError("The NexaOS PE inspection helper path changed unexpectedly.")
         return resolved
+
+    @staticmethod
+    def _native_runtime_requirements(
+        imported_libraries: tuple[str, ...],
+    ) -> tuple[NativeRuntimeRequirement, ...]:
+        """Identify known VC++ runtime import families without claiming they are missing.
+
+        An application may carry app-local runtime DLLs, so this is dependency
+        evidence only. Provisioning must inspect the selected prefix and use a
+        separately reviewed, integrity-verified prerequisite manifest.
+        """
+        families = {
+            "vc_redist_2005": {"msvcp80.dll", "msvcr80.dll"},
+            "vc_redist_2008": {"msvcp90.dll", "msvcr90.dll"},
+            "vc_redist_2010": {"msvcp100.dll", "msvcr100.dll"},
+            "vc_redist_2012": {"msvcp110.dll", "msvcr110.dll"},
+            "vc_redist_2013": {"msvcp120.dll", "msvcr120.dll"},
+            "vc_redist_2015_2022": {
+                "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+                "concrt140.dll", "vcomp140.dll", "vcamp140.dll",
+                "vccorlib140.dll", "msvcp140_atomic_wait.dll",
+            },
+        }
+        imported = {name.casefold() for name in imported_libraries}
+        requirements = []
+        for runtime_id, known_libraries in families.items():
+            matches = tuple(sorted(imported.intersection(known_libraries)))
+            if matches:
+                requirements.append(NativeRuntimeRequirement(runtime_id, matches))
+        return tuple(requirements)
 
     @staticmethod
     def _graphics_requirement(imported_libraries: tuple[str, ...]) -> str:
@@ -1000,6 +1040,7 @@ class NexaAppInspector:
             clr_flags=clr_flags,
             runtime_requirements=runtime_requirements,
             dependency_manifest=dependency_manifest,
+            native_runtime_requirements=cls._native_runtime_requirements(imported_libraries),
             detection_basis=(
                 "static_and_delay_load_pe_imports"
                 if delay_libraries
@@ -1316,6 +1357,7 @@ __all__ = [
     "DependencyManifestProfile",
     "ManagedRuntimeAssessment",
     "NexaAppInspector",
+    "NativeRuntimeRequirement",
     "PeInspectionError",
     "RuntimeFrameworkRequirement",
     "RuntimeRequirementProfile",
