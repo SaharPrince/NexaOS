@@ -12,6 +12,7 @@ from nexaos_app_inspector import (
     MAX_RUNTIME_CONFIG_BYTES,
     NexaAppInspector,
     PeInspectionError,
+    WindowsExecutableHints,
 )
 
 
