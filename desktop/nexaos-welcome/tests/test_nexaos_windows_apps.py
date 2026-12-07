@@ -175,6 +175,11 @@ class FakeAppInspector:
             status="not_managed",
             summary="No managed runtime requirement was detected.",
         )
+        self.native_assessment = SimpleNamespace(
+            status="not_detected",
+            summary="No supported Visual C++ runtime imports were detected.",
+        )
+        self.native_assessment_calls: list[tuple[Path, Path, str]] = []
 
     def inspect(self, executable: Path):
         self.paths.append(Path(executable))
@@ -193,6 +198,18 @@ class FakeAppInspector:
             (Path(executable), Path(prefix_path), prefix_architecture)
         )
         return self.assessment
+
+    def assess_native_runtime_requirements(
+        self,
+        executable: Path,
+        prefix_path: Path,
+        hints: WindowsExecutableHints,
+        prefix_architecture: str,
+    ):
+        self.native_assessment_calls.append(
+            (Path(executable), Path(prefix_path), prefix_architecture)
+        )
+        return self.native_assessment
 
 
 class WindowsAppRunnerTests(unittest.TestCase):
@@ -339,6 +356,14 @@ class WindowsAppRunnerTests(unittest.TestCase):
             self.runner.last_runtime_assessment,
             self.app_inspector.assessment,
         )
+        self.assertEqual(
+            self.app_inspector.native_assessment_calls,
+            [(self.app_path, self.prefix_path, "win64")],
+        )
+        self.assertEqual(
+            self.runner.last_native_runtime_assessment,
+            self.app_inspector.native_assessment,
+        )
         self.assertEqual(self.runtime_manager.calls, 1)
 
     def test_launch_preserves_managed_runtime_assessment_for_desktop_diagnostics(self) -> None:
@@ -357,6 +382,23 @@ class WindowsAppRunnerTests(unittest.TestCase):
             "not found",
             self.runner.last_runtime_assessment.summary,
         )
+        self.assertEqual(len(self.calls), 1)
+
+    def test_launch_preserves_native_dependency_assessment_for_desktop_diagnostics(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            summary="1 imported Visual C++ runtime DLL was not found in the application directory or selected prefix.",
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(self.app, self.prefix)
+
+        self.assertEqual(
+            self.runner.last_native_runtime_assessment.status,
+            "missing_imports",
+        )
+        self.assertIn("not found", self.runner.last_native_runtime_assessment.summary)
+        # Missing DLL evidence is diagnostic only for now; it does not silently
+        # install an unverified redistributable or block a potentially app-local load.
         self.assertEqual(len(self.calls), 1)
 
     def test_blocked_nexa_compat_plan_prevents_application_launch(self) -> None:
