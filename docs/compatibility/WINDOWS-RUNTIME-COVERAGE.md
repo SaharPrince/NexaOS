@@ -100,10 +100,22 @@ runs a controlled x86/x64 `LoadLibraryW`/`GetProcAddress` fixture and verifies W
 individual API calls. User-initiated real-application module profiling remains
 follow-up work.
 
-The next managed-runtime stage is to compare these declared requirements with
-a verified runtime inventory for each Wine/UMU prefix. Until that inventory
-exists, the profile is advisory metadata and does not trigger automatic
-installation or change the selected compatibility backend.
+The desktop launch path now performs a read-only managed-runtime assessment
+for the selected Wine prefix. For framework-dependent .NET apps it checks
+the standard prefix-local shared-framework directories under
+`Program Files\dotnet\shared` and, for 32-bit workloads in a 64-bit prefix,
+`Program Files (x86)\dotnet\shared`. It reports exact requested versions
+separately from other installed versions and validates directory/file types,
+ownership, and writable permissions before counting a runtime payload.
+Self-contained declarations are reported only when the expected host/runtime
+files are present beside the application; this is not a compatibility test.
+
+The assessment intentionally does not emulate .NET roll-forward selection,
+enumerate custom `DOTNET_ROOT` or registry install locations, verify publisher
+signatures of app-local frameworks, or prove a runtime will execute correctly
+under Wine. Alternate versions are not labelled compatible. The assessment is
+diagnostic only: it neither blocks a launch on a negative default-location
+scan nor downloads, installs, or modifies a runtime or Wine prefix.
 
 After this batch is validated, expand the shared compatibility matrix around
 full Schannel TLS handshakes and system trust-store/revocation behavior,
