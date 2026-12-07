@@ -1105,6 +1105,24 @@ class NexaAppInspector:
         )
 
     @classmethod
+    def _trusted_runtime_library(
+        cls,
+        directory: Path,
+        library_name: str,
+        uid: int,
+    ) -> bool:
+        """Resolve a Windows DLL name case-insensitively with a bounded scan."""
+        try:
+            for index, entry in enumerate(directory.iterdir()):
+                if index >= 4096:
+                    return False
+                if entry.name.casefold() == library_name.casefold():
+                    return cls._trusted_runtime_file(entry, uid)
+        except OSError:
+            return False
+        return False
+
+    @classmethod
     def _safe_child_directory(
         cls,
         prefix_root: Path,
@@ -1197,10 +1215,10 @@ class NexaAppInspector:
             available: list[str] = []
             missing: list[str] = []
             for library in requirement.imported_libraries:
-                app_local = self._trusted_runtime_file(application_directory / library, owner)
+                app_local = self._trusted_runtime_library(application_directory, library, owner)
                 prefix_local = (
                     system_root is not None
-                    and self._trusted_runtime_file(system_root / library, owner)
+                    and self._trusted_runtime_library(system_root, library, owner)
                 )
                 if app_local or prefix_local:
                     available.append(library)
