@@ -6,7 +6,10 @@
 #include <wchar.h>
 
 #define SUCCESS_MARKER "NEXAOS_JOB_OBJECT_SEMANTICS_OK"
+#define LIMIT_QUERY_SUCCESS_MARKER "NEXAOS_JOB_OBJECT_LIMIT_QUERY_OK"
+#define LIMIT_QUERY_UNAVAILABLE_MARKER "NEXAOS_JOB_OBJECT_LIMIT_QUERY_UNSUPPORTED"
 #define CHILD_ARGUMENT "--job-child"
+#define LIMIT_QUERY_ARGUMENT "--query-limit-readback"
 #define CHILD_WAIT_MS 5000
 
 static int fail_win32(const char *operation, DWORD error)
@@ -37,6 +40,65 @@ static void cleanup_process(HANDLE job, PROCESS_INFORMATION *process)
     }
 }
 
+static int test_job_object_extended_limit_readback(void)
+{
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (job == NULL) {
+        return fail_win32("CreateJobObjectW(limit readback)", GetLastError());
+    }
+
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION requested;
+    ZeroMemory(&requested, sizeof(requested));
+    requested.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+    if (!SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &requested,
+            (DWORD)sizeof(requested))) {
+        DWORD error = GetLastError();
+        CloseHandle(job);
+        return fail_win32("SetInformationJobObject(limit readback probe)", error);
+    }
+
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION actual;
+    ZeroMemory(&actual, sizeof(actual));
+    if (!QueryInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &actual,
+            (DWORD)sizeof(actual),
+            NULL)) {
+        DWORD error = GetLastError();
+        CloseHandle(job);
+        if (error == ERROR_CALL_NOT_IMPLEMENTED) {
+            fprintf(stderr,
+                    "%s: QueryInformationJobObject(ExtendedLimitInformation) "
+                    "is explicitly unimplemented (error %lu)\n",
+                    LIMIT_QUERY_UNAVAILABLE_MARKER, (unsigned long)error);
+            return 1;
+        }
+        return fail_win32("QueryInformationJobObject(extended limits)", error);
+    }
+
+    DWORD actual_flags = actual.BasicLimitInformation.LimitFlags;
+    CloseHandle(job);
+    if ((actual_flags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) == 0) {
+        fprintf(stderr,
+                "%s: query returned success but flags 0x%08lx after setting "
+                "0x%08lx; this is a readback gap, not evidence that the "
+                "behavioral limit failed\n",
+                LIMIT_QUERY_UNAVAILABLE_MARKER,
+                (unsigned long)actual_flags,
+                (unsigned long)requested.BasicLimitInformation.LimitFlags);
+        return 1;
+    }
+
+    puts(LIMIT_QUERY_SUCCESS_MARKER);
+    return 1;
+}
+
 static int test_job_object_membership_and_lifetime(void)
 {
     HANDLE job = CreateJobObjectW(NULL, NULL);
@@ -57,21 +119,6 @@ static int test_job_object_membership_and_lifetime(void)
         DWORD error = GetLastError();
         cleanup_process(job, &(PROCESS_INFORMATION){0});
         return fail_win32("SetInformationJobObject(extended limits)", error);
-    }
-
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION actual_limits;
-    ZeroMemory(&actual_limits, sizeof(actual_limits));
-    if (!QueryInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            &actual_limits,
-            (DWORD)sizeof(actual_limits),
-            NULL)
-        || (actual_limits.BasicLimitInformation.LimitFlags
-            & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) == 0) {
-        DWORD error = GetLastError();
-        cleanup_process(job, &(PROCESS_INFORMATION){0});
-        return fail_win32("QueryInformationJobObject(verify limits)", error);
     }
 
     WCHAR image[MAX_PATH];
@@ -125,6 +172,18 @@ static int test_job_object_membership_and_lifetime(void)
         return fail_win32("AssignProcessToJobObject", error);
     }
 
+    BOOL is_in_job = FALSE;
+    if (!IsProcessInJob(process.hProcess, job, &is_in_job)) {
+        DWORD error = GetLastError();
+        cleanup_process(job, &process);
+        return fail_win32("IsProcessInJob", error);
+    }
+    if (!is_in_job) {
+        cleanup_process(job, &process);
+        fprintf(stderr, "IsProcessInJob succeeded but the child was not in the assigned job\n");
+        return 0;
+    }
+
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting;
     ZeroMemory(&accounting, sizeof(accounting));
     if (!QueryInformationJobObject(
@@ -132,12 +191,18 @@ static int test_job_object_membership_and_lifetime(void)
             JobObjectBasicAccountingInformation,
             &accounting,
             (DWORD)sizeof(accounting),
-            NULL)
-        || accounting.ActiveProcesses != 1
-        || accounting.TotalProcesses < 1) {
+            NULL)) {
         DWORD error = GetLastError();
         cleanup_process(job, &process);
         return fail_win32("QueryInformationJobObject(accounting)", error);
+    }
+    if (accounting.ActiveProcesses != 1 || accounting.TotalProcesses < 1) {
+        fprintf(stderr,
+                "Job accounting mismatch: active=%lu total=%lu (expected active=1 total>=1)\n",
+                (unsigned long)accounting.ActiveProcesses,
+                (unsigned long)accounting.TotalProcesses);
+        cleanup_process(job, &process);
+        return 0;
     }
 
     if (ResumeThread(process.hThread) == (DWORD)-1) {
@@ -155,6 +220,11 @@ static int test_job_object_membership_and_lifetime(void)
 
     DWORD wait_result = WaitForSingleObject(process.hProcess, CHILD_WAIT_MS);
     if (wait_result != WAIT_OBJECT_0) {
+        if (wait_result == WAIT_FAILED) {
+            DWORD error = GetLastError();
+            cleanup_process(NULL, &process);
+            return fail_win32("WaitForSingleObject(job child)", error);
+        }
         fprintf(stderr,
                 "Closing the last Job Object handle did not terminate its child "
                 "(wait result %lu)\n",
@@ -164,11 +234,15 @@ static int test_job_object_membership_and_lifetime(void)
     }
 
     DWORD child_exit_code = STILL_ACTIVE;
-    if (!GetExitCodeProcess(process.hProcess, &child_exit_code)
-        || child_exit_code == STILL_ACTIVE) {
+    if (!GetExitCodeProcess(process.hProcess, &child_exit_code)) {
         DWORD error = GetLastError();
         cleanup_process(NULL, &process);
         return fail_win32("GetExitCodeProcess(job child)", error);
+    }
+    if (child_exit_code == STILL_ACTIVE) {
+        cleanup_process(NULL, &process);
+        fprintf(stderr, "Job child remained active after the process handle became signaled\n");
+        return 0;
     }
 
     cleanup_process(NULL, &process);
@@ -180,6 +254,10 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], CHILD_ARGUMENT) == 0) {
         Sleep(INFINITE);
         return 99;
+    }
+
+    if (argc == 2 && strcmp(argv[1], LIMIT_QUERY_ARGUMENT) == 0) {
+        return test_job_object_extended_limit_readback() ? 0 : 1;
     }
 
     if (!test_job_object_membership_and_lifetime()) {

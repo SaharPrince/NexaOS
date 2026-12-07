@@ -16,7 +16,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Compatibility area | Covered behavior |
 |---|---|
 | Win32 file and process APIs | Temporary file I/O, registry create/query/delete, threads, events, and `CreateProcessA` child creation/exit-status verification |
-| Windows Job Objects | A separate x86/x64 fixture creates a suspended child, assigns it to a job, verifies job accounting and the configured kill-on-job-close flag, then verifies that closing the last job handle terminates the child; current-head CI validation is pending |
+| Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
 | Windows CNG | SHA-256 provider discovery, object/hash length queries, hash lifecycle and known-answer verification |
@@ -55,9 +55,31 @@ prefixes. It verified a local duplex connection, byte-mode handle state,
 buffer metadata, exact bidirectional payloads, server completion, and clean
 disconnect.
 
-## New process-management coverage under validation
+## Process-management coverage and known Wine gap
 
-The current development batch adds an owned x86/x64 Job Object fixture. It uses a disposable child process, checks `AssignProcessToJobObject` and `QueryInformationJobObject` accounting, verifies the `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` configuration, and confirms the child is no longer running after the job handle is closed. This exercises process-group lifecycle semantics beyond the existing basic `CreateProcess` smoke. It does not test CPU, memory, I/O, nested-job, breakaway, or completion-port policies. Treat this as pending until the Windows compatibility workflow reports a successful run on the new PR head.
+The owned x86/x64 Job Object fixture verifies `SetInformationJobObject` accepts
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigns a suspended child, checks
+membership with `IsProcessInJob`, verifies basic process accounting, resumes
+the child, and confirms that closing the final job handle terminates it. This
+covers real process-group lifecycle behavior beyond the basic
+`CreateProcess` smoke.
+
+Extended-limit readback is tested as a separate optional diagnostic so that
+the behavioral test remains independent of a known Wine implementation gap.
+Wine's `NtQueryInformationJobObject` currently zero-fills the output for
+`JobObjectExtendedLimitInformation` and returns success, while
+`NtSetInformationJobObject` forwards the limit flags to the server and the
+server uses `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` when the final handle closes.
+The runner therefore reports the readback case as **SKIP**, with the returned
+flags in the log, rather than treating the misleading zero-filled result as
+proof that kill-on-close itself failed. A future Wine version that returns the
+configured flags will make this diagnostic pass automatically. The Microsoft
+API contract says `QueryInformationJobObject` retrieves limit and job-state
+information, so this remains a real compatibility gap to track, not a claim of
+full Job Object support.
+
+This batch does not test CPU, memory, I/O, nested-job, breakaway, completion-port,
+or job notification policies. Those remain separate compatibility work.
 
 ## Baseline evidence and limitations
 

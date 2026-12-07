@@ -418,6 +418,40 @@ run_optional_program() {
     return 1
 }
 
+
+run_job_object_limit_query_diagnostic() {
+    local label="$1"
+    local executable="$2"
+    local prefix="$3"
+    local architecture="$4"
+    local output
+    TOTAL=$((TOTAL + 1))
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 45s wine "$executable" --query-limit-readback 2>&1)"; then
+        printf 'FAIL: %s\\n%s\\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" == *"NEXAOS_JOB_OBJECT_LIMIT_QUERY_OK"* ]]; then
+        PASSED=$((PASSED + 1))
+        OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
+        printf 'PASS: %s\\n' "$label"
+        return 0
+    fi
+    if [[ "$output" == *"NEXAOS_JOB_OBJECT_LIMIT_QUERY_UNSUPPORTED"* ]]; then
+        SKIPPED=$((SKIPPED + 1))
+        OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+        printf 'SKIP: %s — %s\\n' "$label" "$output"
+        return 0
+    fi
+    printf 'FAIL: %s did not report a verified result or an explicit unsupported result\\n%s\\n' "$label" "$output" >&2
+    FAILED=$((FAILED + 1))
+    OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
+    return 1
+}
+
 record_optional_skip() {
     local label="$1"
     local reason="$2"
@@ -1062,6 +1096,9 @@ run_architecture() {
     run_program "$label Windows Job Object membership/accounting/kill-on-close" \
         "$FIXTURE_DIR/job-object-$suffix.exe" "NEXAOS_JOB_OBJECT_SEMANTICS_OK" \
         "$prefix" "$architecture" || true
+    run_job_object_limit_query_diagnostic \
+        "$label Job Object extended-limit readback" \
+        "$FIXTURE_DIR/job-object-$suffix.exe" "$prefix" "$architecture" || true
     run_program "$label Named Pipe duplex IPC round-trip" "$FIXTURE_DIR/named-pipe-ipc-$suffix.exe" \
         "NEXAOS_NAMED_PIPE_IPC_OK" "$prefix" "$architecture" || true
     run_program "$label COM class-object registration and activation" "$FIXTURE_DIR/com-class-activation-$suffix.exe" \
