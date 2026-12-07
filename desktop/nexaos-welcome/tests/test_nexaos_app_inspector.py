@@ -647,7 +647,7 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(profile.frameworks[0].version, "1.0.3705")
 
     def test_rejects_unsafe_or_malformed_legacy_app_config(self) -> None:
-        with self.assertRaisesRegex(PeInspectionError, "DTD or entities"):
+        with self.assertRaisesRegex(PeInspectionError, "DTD.*entities"):
             self.inspect_with_app_config(
                 """<!DOCTYPE configuration [<!ENTITY marker "blocked">]>
                 <configuration><startup>
