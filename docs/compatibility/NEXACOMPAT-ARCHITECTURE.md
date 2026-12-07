@@ -66,6 +66,19 @@ a general runtime trace of arbitrary applications or individual API calls.
 Exact support still requires running the program and collecting versioned test
 evidence on relevant hardware.
 
+The same read-only inspector maps known Visual C++ redistributable DLL imports
+to runtime families and checks whether each imported DLL is present in the
+application directory or the architecture-correct selected Wine prefix
+directory. It uses bounded, case-insensitive directory lookup and rejects
+symlinked or unsafe prefix/file paths. The result is attached to the launch
+diagnostics, not treated as a guarantee or automatic install instruction.
+Missing DLL imports do not yet trigger provisioning: app-local dependencies,
+dynamic loading, package provenance, and post-install behavior require separate
+verification. Runtime installers must not be guessed from import names; the
+future resolver needs a reviewed publisher-sourced manifest, pinned hashes,
+architecture mapping, explicit authorization, and rollback.
+
+
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
 JSON planner command and one canonical `windows_application` workload type.
 Backend selection is capability-aware: it evaluates available graphics paths
