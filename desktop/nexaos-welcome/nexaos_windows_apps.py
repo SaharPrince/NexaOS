@@ -327,6 +327,7 @@ class WindowsAppRunner:
         self.compatibility_client = compatibility_client or NexaCompatClient()
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
         self.app_inspector = app_inspector or NexaAppInspector()
+        self.last_runtime_assessment = None
         self._runtime_initializer = runtime_initializer or subprocess.run
 
     def ensure_runtime_ready(self) -> None:
@@ -573,6 +574,19 @@ class WindowsAppRunner:
             raise WindowsAppError(
                 f"NexaOS could not safely inspect this Windows executable: {error}"
             ) from error
+        runtime_assessor = getattr(
+            self.app_inspector, "assess_runtime_requirements", None
+        )
+        self.last_runtime_assessment = (
+            runtime_assessor(
+                executable,
+                prefix.path,
+                hints,
+                prefix.architecture,
+            )
+            if callable(runtime_assessor)
+            else None
+        )
         if hints.architecture == "x64" and prefix.architecture != "win64":
             raise WindowsAppError(
                 "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
@@ -1178,6 +1192,14 @@ class WindowsAppManagerDialog(QDialog):
         )
         worker.start()
 
+    def _launch_status_text(self, app: WindowsApp, prefix: WinePrefix) -> str:
+        message = f"'{app.name}' was started using Wine prefix '{prefix.name}'."
+        assessment = getattr(self.runner, "last_runtime_assessment", None)
+        summary = getattr(assessment, "summary", None)
+        if isinstance(summary, str) and summary:
+            message += f" Managed-runtime assessment: {summary}"
+        return message
+
     def _automatic_install_completed(self, result: AutomaticInstallResult) -> None:
         self.refresh()
         prefix_index = self.prefix_combo.findData(result.prefix.name)
@@ -1248,7 +1270,7 @@ class WindowsAppManagerDialog(QDialog):
             try:
                 process = self.runner.launch_application(app, result.prefix)
                 self._record_process(process)
-                self.status_label.setText(f"'{app.name}' was set up and launched.")
+                self.status_label.setText(self._launch_status_text(app, result.prefix))
             except WindowsAppError as error:
                 QMessageBox.warning(self, "Application installed; launch failed", str(error))
 
@@ -1361,7 +1383,7 @@ class WindowsAppManagerDialog(QDialog):
         except WindowsAppError as error:
             QMessageBox.warning(self, "Application could not start", str(error))
             return
-        self.status_label.setText(f"Started '{app.name}' using Wine prefix '{prefix.name}'.")
+        self.status_label.setText(self._launch_status_text(app, prefix))
 
     def open_uninstaller(self) -> None:
         prefix = self._current_prefix()
