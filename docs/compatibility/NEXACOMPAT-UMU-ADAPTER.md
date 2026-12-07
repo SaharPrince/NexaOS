@@ -21,8 +21,9 @@ structure.
   `GAMEID` environment key. `STORE` and `PROTONPATH` are optional internal
   profile metadata, not user-facing runtime selectors.
 - Each workload gets a private prefix under
-  `~/.local/share/nexaos/compat/prefixes/<profile-id>`. Unifying this with
-  the Windows Applications prefix lifecycle is still pending.
+  `~/.local/share/nexaos/compat/prefixes/<profile-id>` when this standalone
+  adapter is used. The primary Windows Applications runner instead uses its
+  selected managed prefix for both Wine and UMU execution.
 - Inherited environment variables are filtered to preserve the desktop
   session without forwarding loader and Python injection overrides.
 - Tests use a stub executable and never start a real commercial application.
@@ -31,13 +32,25 @@ UMU documents `umu-run <FILE> [ARG...]`, and documents `WINEPREFIX`,
 `GAMEID`, `PROTONPATH`, and `STORE` as optional environment settings:
 https://github.com/Open-Wine-Components/umu-launcher/blob/main/docs/umu.1.scd
 
-When `PROTONPATH` is omitted, UMU's documented default is its UMU-Proton
-runtime. NexaOS currently pins and verifies the UMU launcher package
-(`python3-umu-launcher 1.4.4-1`) but does not yet pre-stage or version-lock
-the separate UMU-Proton distribution and its Steam Linux Runtime cache. Full
-offline-ready provisioning, integrity checks, updates, and rollback for those
-payloads remain required before claiming that the UMU path is completely
-preconfigured.
+When `PROTONPATH` is omitted, UMU selects its managed UMU-Proton runtime.
+UMU also manages the required Steam Linux Runtime and can download/update
+those components automatically. This means the user does not have to install
+or configure Proton or Steam Linux Runtime manually. NexaOS pins and verifies
+the UMU launcher package (`python3-umu-launcher 1.4.4-1`), but the product
+path currently delegates the managed Proton/Steam Linux Runtime lifecycle to
+UMU rather than pinning those payloads to a NexaOS release.
+
+The CI execution smoke is deliberately more deterministic: it stages
+checksum-pinned UMU-Proton and Steam Linux Runtime builds, then verifies the
+actual runtime paths and successful Windows process execution. Those pinned
+CI fixtures are evidence for that test run; they are not a claim that the
+product runtime is pinned to the same builds.
+
+Before release, NexaOS still needs to record the actual managed runtime
+identity used for each compatibility result, define an update/rollback and
+recovery policy, and test first-run provisioning and runtime updates. A
+successful UMU launch alone does not establish compatibility on other
+hardware or with other Proton/Steam Runtime builds.
 
 ## Steam-managed runtime handoff
 
@@ -57,13 +70,12 @@ status screen, and does not redistribute Steam client files or game content.
 ## Current integration limits
 
 These adapters are not yet a complete automatic backend failover system.
-The primary Windows Applications manager currently installs and launches
-through system Wine after repairing the fixed Wine/DXVK baseline. It does not
-yet automatically switch an application to UMU or Steam when a per-application
-profile requires a different backend. The unified planner, internal adapter
-primitives, and component inventory are in place, but capability-aware profile
-selection, shared prefix lifecycle, and full Proton runtime provisioning
-remain follow-on work.
+The primary Windows Applications manager uses the shared NexaCompat policy
+planner and can route supported install/launch operations through Wine or UMU
+when the verified runtime inventory and graphics requirements permit it.
+The standalone adapter remains a narrow internal integration primitive;
+capability-aware application profiles, shared diagnostics/evidence, and
+runtime lifecycle management still need further work.
 
 A ready policy plan means only that the currently represented prerequisites
 are present. It is not evidence that a specific application/game runs, that a
