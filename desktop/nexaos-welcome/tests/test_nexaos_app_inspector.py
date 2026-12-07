@@ -365,6 +365,168 @@ class NexaAppInspectorTests(unittest.TestCase):
                 )
             ).inspect(self.executable)
 
+    def test_assesses_exact_framework_versions_in_selected_win64_prefix(self) -> None:
+        hints = self.inspect_with_runtime_config({
+            "runtimeOptions": {
+                "tfm": "net8.0",
+                "frameworks": [
+                    {"name": "Microsoft.NETCore.App", "version": "8.0.5"},
+                    {"name": "Microsoft.AspNetCore.App", "version": "8.0.5"},
+                ],
+            }
+        })
+        prefix = self.root / "prefix"
+        core = (
+            prefix / "drive_c" / "Program Files" / "dotnet" / "shared"
+            / "Microsoft.NETCore.App" / "8.0.5"
+        )
+        aspnet = (
+            prefix / "drive_c" / "Program Files" / "dotnet" / "shared"
+            / "Microsoft.AspNetCore.App" / "8.0.5"
+        )
+        core.mkdir(parents=True)
+        aspnet.mkdir(parents=True)
+        (core / "System.Private.CoreLib.dll").write_bytes(b"fixture")
+        (aspnet / "Microsoft.AspNetCore.dll").write_bytes(b"fixture")
+
+        inspector = self.inspector(
+            lambda *_args, **_kwargs: self.fail("assessment must not execute a process")
+        )
+        assessment = inspector.assess_runtime_requirements(
+            self.executable, prefix, hints, "win64"
+        )
+        self.assertEqual(assessment.status, "frameworks_exactly_present")
+        self.assertEqual(
+            [(item.name, item.exact_version_available) for item in assessment.frameworks],
+            [("Microsoft.NETCore.App", True), ("Microsoft.AspNetCore.App", True)],
+        )
+        self.assertIn("exact-version", assessment.summary.lower())
+
+    def test_reports_alternate_framework_versions_without_assuming_roll_forward(self) -> None:
+        hints = self.inspect_with_runtime_config({
+            "runtimeOptions": {
+                "tfm": "net8.0",
+                "framework": {
+                    "name": "Microsoft.NETCore.App",
+                    "version": "8.0.5",
+                },
+                "rollForward": "LatestPatch",
+            }
+        })
+        prefix = self.root / "prefix"
+        runtime = (
+            prefix / "drive_c" / "Program Files" / "dotnet" / "shared"
+            / "Microsoft.NETCore.App" / "8.0.9"
+        )
+        runtime.mkdir(parents=True)
+        (runtime / "System.Private.CoreLib.dll").write_bytes(b"fixture")
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("assessment must be read-only")
+        ).assess_runtime_requirements(self.executable, prefix, hints, "win64")
+        self.assertEqual(assessment.status, "other_framework_versions_present")
+        self.assertEqual(assessment.frameworks[0].available_versions, ("8.0.9",))
+        self.assertFalse(assessment.frameworks[0].exact_version_available)
+
+    def test_uses_program_files_x86_for_32_bit_app_in_win64_prefix(self) -> None:
+        hints = self.inspect_with_runtime_config({
+            "runtimeOptions": {
+                "framework": {
+                    "name": "Microsoft.NETCore.App",
+                    "version": "8.0.5",
+                }
+            }
+        })
+        hints = WindowsExecutableHints(
+            architecture="x86",
+            graphics_requirement=hints.graphics_requirement,
+            imported_libraries=hints.imported_libraries,
+            managed_runtime=hints.managed_runtime,
+            clr_header_version=hints.clr_header_version,
+            clr_metadata_version=hints.clr_metadata_version,
+            clr_flags=hints.clr_flags,
+            runtime_requirements=hints.runtime_requirements,
+        )
+        prefix = self.root / "prefix"
+        runtime = (
+            prefix / "drive_c" / "Program Files (x86)" / "dotnet" / "shared"
+            / "Microsoft.NETCore.App" / "8.0.5"
+        )
+        runtime.mkdir(parents=True)
+        (runtime / "System.Private.CoreLib.dll").write_bytes(b"fixture")
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("assessment must be read-only")
+        ).assess_runtime_requirements(self.executable, prefix, hints, "win64")
+        self.assertEqual(assessment.status, "frameworks_exactly_present")
+        self.assertIn("Program Files (x86)", assessment.searched_locations[0])
+
+    def test_ignores_symlinked_runtime_directories(self) -> None:
+        hints = self.inspect_with_runtime_config({
+            "runtimeOptions": {
+                "framework": {
+                    "name": "Microsoft.NETCore.App",
+                    "version": "8.0.5",
+                }
+            }
+        })
+        prefix = self.root / "prefix"
+        shared = prefix / "drive_c" / "Program Files" / "dotnet" / "shared"
+        framework_root = shared / "Microsoft.NETCore.App"
+        framework_root.mkdir(parents=True)
+        external = self.root / "external-runtime"
+        external.mkdir()
+        (external / "System.Private.CoreLib.dll").write_bytes(b"fixture")
+        (framework_root / "8.0.5").symlink_to(external, target_is_directory=True)
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("assessment must be read-only")
+        ).assess_runtime_requirements(self.executable, prefix, hints, "win64")
+        self.assertEqual(assessment.status, "frameworks_not_found")
+
+    def test_self_contained_runtime_assessment_requires_local_host_payload(self) -> None:
+        hints = self.inspect_with_runtime_config({
+            "runtimeOptions": {
+                "tfm": "net9.0",
+                "includedFrameworks": [
+                    {"name": "Microsoft.NETCore.App", "version": "9.0.0"},
+                ],
+            }
+        })
+        inspector = self.inspector(
+            lambda *_args, **_kwargs: self.fail("assessment must be read-only")
+        )
+        incomplete = inspector.assess_runtime_requirements(
+            self.executable, self.root / "prefix", hints, "win64"
+        )
+        self.assertEqual(incomplete.status, "self_contained_payload_unverified")
+
+        for name in ("hostfxr.dll", "hostpolicy.dll", "coreclr.dll"):
+            (self.root / name).write_bytes(b"fixture")
+        complete = inspector.assess_runtime_requirements(
+            self.executable, self.root / "prefix", hints, "win64"
+        )
+        self.assertEqual(complete.status, "self_contained_runtime_files_present")
+
+    def test_rejects_unknown_roll_forward_policy(self) -> None:
+        runtime_config = self.executable.with_suffix(".runtimeconfig.json")
+        runtime_config.write_text(
+            json.dumps({
+                "runtimeOptions": {
+                    "framework": {"name": "Microsoft.NETCore.App", "version": "8.0.0"},
+                    "rollForward": "EnableAnything",
+                }
+            }),
+            encoding="utf-8",
+        )
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "invalid rollForward"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
     def test_rejects_malformed_framework_name_or_version(self) -> None:
         runtime_config = self.executable.with_suffix(".runtimeconfig.json")
         runtime_config.write_text(
