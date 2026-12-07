@@ -78,6 +78,40 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(options["env"]["PATH"], "/usr/bin:/usr/sbin:/bin:/sbin")
         self.assertNotIn("LD_PRELOAD", options["env"])
 
+    def test_detects_known_visual_cpp_runtime_families_from_static_and_delay_imports(self) -> None:
+        output = self.report(
+            imports=[
+                {"name": "MSVCP140.dll", "symbols": []},
+                {"name": "MSVCR120.dll", "symbols": []},
+                {"name": "msvcrt.dll", "symbols": []},
+            ],
+            delay_imports=[
+                {"name": "VCRUNTIME140_1.dll", "symbols": []},
+            ],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        self.assertEqual(
+            {
+                item.runtime_id: item.imported_libraries
+                for item in hints.native_runtime_requirements
+            },
+            {
+                "vc_redist_2013": ("msvcr120.dll",),
+                "vc_redist_2015_2022": ("msvcp140.dll", "vcruntime140_1.dll"),
+            },
+        )
+        # Imports are evidence of a runtime family, not proof that the runtime
+        # is absent: app-local DLLs may already satisfy the dependency.
+        self.assertEqual(
+            {item.evidence for item in hints.native_runtime_requirements},
+            {"static_or_delay_load_pe_import"},
+        )
+
     def test_detects_direct3d9_to11_from_static_imports(self) -> None:
         output = self.report(imports=[
             {"name": "kernel32.dll", "symbols": []},
