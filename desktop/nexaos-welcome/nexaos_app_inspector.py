@@ -33,7 +33,14 @@ _FRAMEWORK_VERSION_RE = re.compile(
     r"\d+\.\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?"
     r"(?:\+[0-9A-Za-z][0-9A-Za-z.-]*)?\Z"
 )
-_ROLL_FORWARD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,31}\Z")
+_ROLL_FORWARD_VALUES = frozenset({
+    "Disable",
+    "LatestPatch",
+    "Minor",
+    "LatestMinor",
+    "Major",
+    "LatestMajor",
+})
 
 
 class PeInspectionError(RuntimeError):
@@ -59,6 +66,50 @@ class RuntimeRequirementProfile:
     frameworks: tuple[RuntimeFrameworkRequirement, ...]
     roll_forward: str | None
     evidence: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ManagedFrameworkAvailability:
+    """Observed framework versions in the selected Wine prefix."""
+
+    name: str
+    required_version: str
+    available_versions: tuple[str, ...]
+    exact_version_available: bool
+
+
+@dataclass(frozen=True)
+class ManagedRuntimeAssessment:
+    """Read-only assessment; never installs or modifies managed runtimes."""
+
+    status: str
+    frameworks: tuple[ManagedFrameworkAvailability, ...] = ()
+    searched_locations: tuple[str, ...] = ()
+
+    @property
+    def summary(self) -> str:
+        if self.status == "not_managed":
+            return "No managed runtime requirement was detected."
+        if self.status == "clr_target_unknown":
+            return (
+                "CLR metadata was detected, but the target framework is unknown; "
+                "the metadata version is not a runtime installation check."
+            )
+        if self.status == "runtime_config_without_framework":
+            return "A .NET runtime configuration was found but declares no shared framework."
+        if self.status == "self_contained_runtime_files_present":
+            return "Self-contained .NET runtime files were found beside the application; compatibility is not yet proven."
+        if self.status == "self_contained_payload_unverified":
+            return "The app declares self-contained .NET deployment, but its local runtime files were not verified."
+        if self.status == "frameworks_exactly_present":
+            return "All declared .NET shared frameworks have exact-version directories in this prefix."
+        if self.status == "other_framework_versions_present":
+            return "Other .NET framework versions are present; roll-forward compatibility has not been evaluated."
+        if self.status == "frameworks_partially_present":
+            return "Only some declared .NET shared frameworks were found at their exact versions."
+        if self.status == "frameworks_not_found":
+            return "Declared .NET shared frameworks were not found in the standard prefix locations."
+        return "The .NET runtime requirement could not be verified."
 
 
 @dataclass(frozen=True)
@@ -305,7 +356,7 @@ class NexaAppInspector:
         roll_forward = runtime_options.get("rollForward")
         if roll_forward is not None and (
             not isinstance(roll_forward, str)
-            or not _ROLL_FORWARD_RE.fullmatch(roll_forward)
+            or roll_forward not in _ROLL_FORWARD_VALUES
         ):
             raise PeInspectionError(
                 "The .NET runtime configuration contains an invalid rollForward value."
@@ -502,6 +553,182 @@ class NexaAppInspector:
             ),
         )
 
+    @staticmethod
+    def _trusted_prefix_directory(path: Path, uid: int) -> bool:
+        try:
+            info = path.lstat()
+        except OSError:
+            return False
+        return (
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == uid
+            and not info.st_mode & 0o022
+        )
+
+    @staticmethod
+    def _trusted_runtime_file(path: Path, uid: int) -> bool:
+        try:
+            info = path.lstat()
+        except OSError:
+            return False
+        return (
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == uid
+            and not info.st_mode & 0o022
+            and info.st_size > 0
+        )
+
+    @classmethod
+    def _safe_child_directory(
+        cls,
+        prefix_root: Path,
+        relative: Path,
+        uid: int,
+    ) -> Path | None:
+        current = prefix_root
+        for part in relative.parts:
+            current = current / part
+            if not cls._trusted_prefix_directory(current, uid):
+                return None
+        return current
+
+    @classmethod
+    def _framework_has_runtime_payload(
+        cls,
+        directory: Path,
+        framework_name: str,
+        uid: int,
+    ) -> bool:
+        sentinels = {
+            "microsoft.netcore.app": ("System.Private.CoreLib.dll",),
+            "microsoft.aspnetcore.app": ("Microsoft.AspNetCore.dll",),
+            "microsoft.windowsdesktop.app": ("PresentationFramework.dll",),
+        }.get(framework_name.casefold())
+        if sentinels is not None:
+            return any(
+                cls._trusted_runtime_file(directory / name, uid)
+                for name in sentinels
+            )
+
+        try:
+            entries = list(directory.iterdir())
+        except OSError:
+            return False
+        for entry in entries[:256]:
+            if entry.suffix.casefold() == ".dll" and cls._trusted_runtime_file(entry, uid):
+                return True
+        return False
+
+    def assess_runtime_requirements(
+        self,
+        executable: Path | str,
+        prefix_path: Path | str,
+        hints: WindowsExecutableHints,
+        prefix_architecture: str,
+    ) -> ManagedRuntimeAssessment:
+        """Compare declared .NET dependencies with safe default locations in one prefix.
+
+        This is an inventory hint, not a .NET host-resolution emulator. Alternate
+        versions are reported but never assumed compatible from roll-forward
+        metadata alone. Custom DOTNET_ROOT and registry locations are not yet
+        enumerated.
+        """
+        profile = hints.runtime_requirements
+        if profile is None:
+            return ManagedRuntimeAssessment("not_managed")
+        if profile.runtime_family == "clr" or profile.deployment_model == "unknown":
+            return ManagedRuntimeAssessment("clr_target_unknown")
+        if profile.deployment_model == "self_contained_declared":
+            application_directory = Path(executable).parent
+            owner = os.getuid()
+            required_files = ("hostfxr.dll", "hostpolicy.dll", "coreclr.dll")
+            found = all(
+                self._trusted_runtime_file(application_directory / name, owner)
+                for name in required_files
+            )
+            return ManagedRuntimeAssessment(
+                "self_contained_runtime_files_present"
+                if found
+                else "self_contained_payload_unverified",
+                searched_locations=(str(application_directory),),
+            )
+        if profile.deployment_model != "framework_dependent" or not profile.frameworks:
+            return ManagedRuntimeAssessment("runtime_config_without_framework")
+
+        owner = os.getuid()
+        prefix = Path(prefix_path).absolute()
+        try:
+            resolved = prefix.resolve(strict=True)
+        except OSError:
+            return ManagedRuntimeAssessment("frameworks_not_found")
+        if resolved != prefix or not self._trusted_prefix_directory(prefix, owner):
+            return ManagedRuntimeAssessment("frameworks_not_found")
+
+        if prefix_architecture not in {"win32", "win64"}:
+            return ManagedRuntimeAssessment("frameworks_not_found")
+        if hints.architecture == "x64" and prefix_architecture != "win64":
+            return ManagedRuntimeAssessment("frameworks_not_found")
+
+        program_files = (
+            "Program Files (x86)"
+            if prefix_architecture == "win64" and hints.architecture == "x86"
+            else "Program Files"
+        )
+        shared_relative = Path("drive_c") / program_files / "dotnet" / "shared"
+        shared_root = self._safe_child_directory(prefix, shared_relative, owner)
+        searched = (str(prefix / shared_relative),)
+        if shared_root is None:
+            return ManagedRuntimeAssessment(
+                "frameworks_not_found",
+                searched_locations=searched,
+            )
+
+        assessments: list[ManagedFrameworkAvailability] = []
+        for framework in profile.frameworks:
+            framework_directory = shared_root / framework.name
+            if not self._trusted_prefix_directory(framework_directory, owner):
+                available_versions: tuple[str, ...] = ()
+            else:
+                try:
+                    candidates = sorted(
+                        (
+                            entry for entry in framework_directory.iterdir()
+                            if _FRAMEWORK_VERSION_RE.fullmatch(entry.name)
+                            and self._trusted_prefix_directory(entry, owner)
+                            and self._framework_has_runtime_payload(
+                                entry, framework.name, owner
+                            )
+                        ),
+                        key=lambda item: item.name,
+                    )
+                except OSError:
+                    candidates = []
+                available_versions = tuple(item.name for item in candidates)
+
+            assessments.append(ManagedFrameworkAvailability(
+                name=framework.name,
+                required_version=framework.version,
+                available_versions=available_versions,
+                exact_version_available=framework.version in available_versions,
+            ))
+
+        exact_count = sum(item.exact_version_available for item in assessments)
+        available_count = sum(bool(item.available_versions) for item in assessments)
+        if exact_count == len(assessments):
+            status = "frameworks_exactly_present"
+        elif available_count == len(assessments):
+            status = "other_framework_versions_present"
+        elif available_count:
+            status = "frameworks_partially_present"
+        else:
+            status = "frameworks_not_found"
+
+        return ManagedRuntimeAssessment(
+            status=status,
+            frameworks=tuple(assessments),
+            searched_locations=searched,
+        )
+
     def inspect(self, executable: Path | str) -> WindowsExecutableHints:
         selected = Path(executable)
         if not selected.is_absolute():
@@ -555,6 +782,8 @@ class NexaAppInspector:
 
 
 __all__ = [
+    "ManagedFrameworkAvailability",
+    "ManagedRuntimeAssessment",
     "NexaAppInspector",
     "PeInspectionError",
     "RuntimeFrameworkRequirement",
