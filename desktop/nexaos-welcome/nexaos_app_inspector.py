@@ -110,6 +110,37 @@ class DependencyManifestProfile:
 
 
 @dataclass(frozen=True)
+class NativeRuntimeAvailability:
+    """Prefix-local evidence for the imported DLLs of one native runtime family."""
+
+    runtime_id: str
+    imported_libraries: tuple[str, ...]
+    available_libraries: tuple[str, ...]
+    missing_libraries: tuple[str, ...]
+    searched_locations: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NativeRuntimeAssessment:
+    """Read-only native prerequisite assessment; never installs runtime packages."""
+
+    status: str
+    runtimes: tuple[NativeRuntimeAvailability, ...] = ()
+    searched_locations: tuple[str, ...] = ()
+
+    @property
+    def summary(self) -> str:
+        if self.status == "not_detected":
+            return "No supported Visual C++ runtime imports were detected."
+        if self.status == "prefix_unavailable":
+            return "The selected Wine prefix could not be inspected safely."
+        missing = sum(len(item.missing_libraries) for item in self.runtimes)
+        if missing:
+            return f"{missing} imported Visual C++ runtime DLL(s) were not found in the application directory or selected prefix."
+        return "All detected Visual C++ runtime imports were found in the application directory or selected prefix; execution compatibility is not guaranteed."
+
+
+@dataclass(frozen=True)
 class ManagedFrameworkAvailability:
     """Observed framework versions in the selected Wine prefix."""
 
@@ -1116,6 +1147,84 @@ class NexaAppInspector:
             return False
         return False
 
+    def assess_native_runtime_requirements(
+        self,
+        executable: Path | str,
+        prefix_path: Path | str,
+        hints: WindowsExecutableHints,
+        prefix_architecture: str,
+    ) -> NativeRuntimeAssessment:
+        """Locate imported VC++ DLLs in app-local and architecture-correct prefix paths.
+
+        This is evidence-only: missing imports are reported, never downloaded or
+        installed here. Runtime installers require a separately reviewed package
+        source, publisher/integrity metadata, and an explicit provisioning flow.
+        """
+        requirements = hints.native_runtime_requirements
+        if not requirements:
+            return NativeRuntimeAssessment("not_detected")
+
+        owner = os.getuid()
+        prefix = Path(prefix_path).absolute()
+        application_directory = Path(executable).absolute().parent
+        try:
+            resolved_prefix = prefix.resolve(strict=True)
+            resolved_application = application_directory.resolve(strict=True)
+        except OSError:
+            return NativeRuntimeAssessment("prefix_unavailable")
+        if (
+            resolved_prefix != prefix
+            or not self._trusted_prefix_directory(prefix, owner)
+            or resolved_application != application_directory
+            or not self._trusted_prefix_directory(application_directory, owner)
+        ):
+            return NativeRuntimeAssessment("prefix_unavailable")
+        if prefix_architecture not in {"win32", "win64"}:
+            return NativeRuntimeAssessment("prefix_unavailable")
+        if hints.architecture == "x64" and prefix_architecture != "win64":
+            return NativeRuntimeAssessment("prefix_unavailable")
+
+        system_directory = (
+            "syswow64"
+            if prefix_architecture == "win64" and hints.architecture == "x86"
+            else "system32"
+        )
+        system_relative = Path("drive_c") / "windows" / system_directory
+        system_root = self._safe_child_directory(prefix, system_relative, owner)
+        searched = [str(application_directory), str(prefix / system_relative)]
+        assessments: list[NativeRuntimeAvailability] = []
+        for requirement in requirements:
+            available: list[str] = []
+            missing: list[str] = []
+            for library in requirement.imported_libraries:
+                app_local = self._trusted_runtime_file(application_directory / library, owner)
+                prefix_local = (
+                    system_root is not None
+                    and self._trusted_runtime_file(system_root / library, owner)
+                )
+                if app_local or prefix_local:
+                    available.append(library)
+                else:
+                    missing.append(library)
+            assessments.append(NativeRuntimeAvailability(
+                runtime_id=requirement.runtime_id,
+                imported_libraries=requirement.imported_libraries,
+                available_libraries=tuple(available),
+                missing_libraries=tuple(missing),
+                searched_locations=tuple(searched),
+            ))
+
+        status = (
+            "missing_imports"
+            if any(item.missing_libraries for item in assessments)
+            else "imports_present"
+        )
+        return NativeRuntimeAssessment(
+            status=status,
+            runtimes=tuple(assessments),
+            searched_locations=tuple(searched),
+        )
+
     def assess_runtime_requirements(
         self,
         executable: Path | str,
@@ -1357,6 +1466,8 @@ __all__ = [
     "DependencyManifestProfile",
     "ManagedRuntimeAssessment",
     "NexaAppInspector",
+    "NativeRuntimeAssessment",
+    "NativeRuntimeAvailability",
     "NativeRuntimeRequirement",
     "PeInspectionError",
     "RuntimeFrameworkRequirement",
