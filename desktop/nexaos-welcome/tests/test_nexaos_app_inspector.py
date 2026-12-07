@@ -125,8 +125,8 @@ class NexaAppInspectorTests(unittest.TestCase):
         prefix = self.root / "prefix"
         system32 = prefix / "drive_c" / "windows" / "system32"
         system32.mkdir(parents=True)
-        (self.executable.parent / "msvcp140.dll").write_bytes(b"app-local")
-        (system32 / "vcruntime140_1.dll").write_bytes(b"prefix-runtime")
+        (self.executable.parent / "MSVCP140.DLL").write_bytes(b"app-local")
+        (system32 / "VCRUNTIME140_1.DLL").write_bytes(b"prefix-runtime")
 
         assessment = self.inspector(
             lambda *_args, **_kwargs: self.fail("native assessment must be read-only")
