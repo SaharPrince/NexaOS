@@ -31,7 +31,7 @@ if [[ "$UNDER_XVFB" -eq 0 ]]; then
     exec xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" bash "$0" --xvfb-child
 fi
 
-for command in wine wineboot wineserver timeout stat; do
+for command in wine wineboot wineserver timeout stat unzip; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing Wine compatibility test dependency: %s\n' "$command" >&2
         exit 2
@@ -97,6 +97,7 @@ for fixture in \
     com-automation-x64.exe com-automation-x86.exe \
     dotnet-runtime-x64.exe dotnet-runtime-x86.exe \
     real-app-window-smoke-x64.exe real-app-window-smoke-x86.exe \
+    dotnet-real-app-window-smoke-x64.exe dotnet-real-app-window-smoke-x86.exe \
     compatibility-smoke.pdf; do
     path="$FIXTURE_DIR/$fixture"
     if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
@@ -588,6 +589,106 @@ run_real_app_sumatra() {
     return 0
 }
 
+run_real_app_keepass() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local archive="$REAL_APP_DIR/KeePass-2.62.zip"
+    local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/keepass-2.62"
+    local app_path="$target_dir/KeePass.exe"
+    local app_win_path="C:\NexaOSCompat\real-apps\keepass-2.62\KeePass.exe"
+    local output
+
+    TOTAL=$((TOTAL + 1))
+    if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" ]]; then
+        if [[ "$(printenv NEXAOS_REQUIRE_DOTNET_MONO 2>/dev/null || true)" == "1" ]]; then
+            printf 'FAIL: %s required KeePass 2.62 portable archive is missing or invalid\n' "$label" >&2
+            FAILED=$((FAILED + 1))
+        else
+            SKIPPED=$((SKIPPED + 1))
+            OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
+            printf 'SKIP: %s KeePass 2.62 .NET Framework application — CI-only app payload is not staged\n' "$label"
+        fi
+        return 0
+    fi
+
+    mkdir -p -- "$target_dir"
+    # The archive is pinned to the publisher SHA-256 before reaching this test.
+    # Reject path traversal anyway before extraction into the disposable prefix.
+    if ! unzip -tqq "$archive" >/dev/null 2>&1; then
+        printf 'FAIL: %s KeePass 2.62 archive integrity test failed\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if ! unzip -Z1 "$archive" | awk '
+        BEGIN { valid = 1 }
+        /^\// || /^[A-Za-z]:/ { valid = 0 }
+        {
+            count = split($0, part, "/")
+            for (i = 1; i <= count; i++) {
+                if (part[i] == ".." || part[i] == ".") valid = 0
+            }
+        }
+        END { if (!valid) exit 1 }
+    '; then
+        printf 'FAIL: %s KeePass archive contains an unsafe path\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if ! unzip -q "$archive" -d "$target_dir"; then
+        printf 'FAIL: %s KeePass 2.62 archive extraction failed\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if find "$target_dir" -type l -print -quit | grep -q .; then
+        printf 'FAIL: %s KeePass 2.62 archive extracted a symbolic link\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s KeePass 2.62 portable executable is missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    # Keep the smoke offline and deterministic: disable update checks, triggers,
+    # and plug-ins. No database, master password, or credentials are created.
+    cat > "$target_dir/KeePass.config.enforced.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Application>
+    <Start>
+      <CheckForUpdate>false</CheckForUpdate>
+      <CheckForUpdateConfigured>true</CheckForUpdateConfigured>
+    </Start>
+    <TriggerSystem>
+      <Enabled>false</Enabled>
+    </TriggerSystem>
+  </Application>
+  <Security>
+    <Policy>
+      <Plugins>false</Plugins>
+    </Policy>
+  </Security>
+</Configuration>
+EOF
+    chmod u+w "$target_dir"
+    printf 'KeePass 2.62 portable executable verified: %s (%s bytes)\n' "$app_path" "$(stat -c '%s' "$app_path")"
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 90s \
+        wine "$FIXTURE_DIR/dotnet-real-app-window-smoke-$suffix.exe" "$app_win_path" 2>&1)"; then
+        printf 'FAIL: %s KeePass 2.62 Wine Mono desktop startup/shutdown\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" != *"NEXAOS_DOTNET_REAL_APP_OK"* ]]; then
+        printf 'FAIL: %s KeePass 2.62 did not emit the managed desktop success marker\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s KeePass 2.62 real .NET/Mono WinForms window startup/shutdown\n' "$label"
+    return 0
+}
+
 run_real_app_suite() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     if [[ ! -d "$REAL_APP_DIR" || -L "$REAL_APP_DIR" ]]; then
@@ -997,12 +1098,27 @@ run_architecture() {
         "NEXAOS_D3D11_UNAVAILABLE" "$prefix" "$architecture" || true
 
     if [[ -z "$DOTNET_MONO_MSI" ]]; then
-        record_optional_skip "$label .NET Framework managed application" \
-            "Wine Mono MSI is not installed; Debian's Wine package does not bundle that runtime"
+        if [[ "$(printenv NEXAOS_REQUIRE_DOTNET_MONO 2>/dev/null || true)" == "1" ]]; then
+            printf 'FAIL: CI requires Wine Mono, but the pinned MSI is not installed.\n' >&2
+            TOTAL=$((TOTAL + 2))
+            FAILED=$((FAILED + 2))
+        else
+            record_optional_skip "$label .NET Framework managed application" \
+                "Wine Mono MSI is not installed; Debian's Wine package does not bundle that runtime"
+            record_optional_skip "$label KeePass 2.62 real .NET Framework application" \
+                "Wine Mono MSI is not installed"
+        fi
     elif install_wine_mono "$label" "$prefix" "$architecture"; then
-        run_optional_program "$label .NET Framework managed application" \
-            "$FIXTURE_DIR/dotnet-runtime-$suffix.exe" "NEXAOS_DOTNET_FRAMEWORK_OK" \
-            "NEXAOS_DOTNET_FRAMEWORK_UNAVAILABLE" "$prefix" "$architecture" || true
+        if [[ "$(printenv NEXAOS_REQUIRE_DOTNET_MONO 2>/dev/null || true)" == "1" ]]; then
+            run_program "$label .NET Framework managed application" \
+                "$FIXTURE_DIR/dotnet-runtime-$suffix.exe" "NEXAOS_DOTNET_FRAMEWORK_OK" \
+                "$prefix" "$architecture" || true
+        else
+            run_optional_program "$label .NET Framework managed application" \
+                "$FIXTURE_DIR/dotnet-runtime-$suffix.exe" "NEXAOS_DOTNET_FRAMEWORK_OK" \
+                "NEXAOS_DOTNET_FRAMEWORK_UNAVAILABLE" "$prefix" "$architecture" || true
+        fi
+        run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
     else
         TOTAL=$((TOTAL + 1))
     fi
@@ -1015,11 +1131,10 @@ run_architecture() {
 export WINEDEBUG=-all
 
 printf 'NexaOS Compatibility Test Lab\n'
-printf 'Scope: 36 project-owned PE test programs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Scope: 38 project-owned PE test programs, 2 dynamic-load probe DLLs, 2 fixed GUI helpers, 2 MSI packages, and 6 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 40 project-owned PE test programs, 2 dynamic-load probe DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Runtime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"

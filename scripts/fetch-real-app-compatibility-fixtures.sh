@@ -28,4 +28,11 @@ download_verified "npp.8.9.9.1.Installer.exe" "https://github.com/notepad-plus-p
 download_verified "SumatraPDF-3.6.1-64.zip" "https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.zip" "98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544"
 download_verified "SumatraPDF-3.6.1.zip" "https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1.zip" "670e694a5c91633d28ab0df689b4dbf92021183cfe82270ae552cb617a0a07ed"
 
-printf 'Prepared checksum-verified 7-Zip 26.06, Notepad++ 8.9.9.1, and SumatraPDF 3.6.1 x86/x64 CI fixtures in %s\n' "$OUTPUT_DIR"
+# KeePass 2.62 portable release; the project publishes this exact hash and size.
+download_verified "KeePass-2.62.zip" "https://sourceforge.net/projects/keepass/files/KeePass%202.x/2.62/KeePass-2.62.zip/download" "49b008e4ca9e9db9cb22e1173ec0f7676235b5309d7b47213cf81010cd1bbeed"
+if [[ "$(stat -c '%s' "$OUTPUT_DIR/KeePass-2.62.zip")" != "2903148" ]]; then
+    printf 'KeePass 2.62 portable archive size did not match the publisher metadata.\n' >&2
+    exit 1
+fi
+
+printf 'Prepared checksum-verified 7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1, and KeePass 2.62 x86/x64 CI fixtures in %s\n' "$OUTPUT_DIR"

@@ -98,7 +98,7 @@ jobs:
         run: |
           useradd --create-home --uid 1001 nexaos-compat
           chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
-          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_REAL_APPS=1 \
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_REAL_APPS=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
             bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh"
 
   umu-proton-smoke:

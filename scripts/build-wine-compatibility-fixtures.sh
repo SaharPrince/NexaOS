@@ -39,11 +39,12 @@ AUDIO_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winmm_audio_smoke.c
 AUTOMATION_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_automation_smoke.c"
 DOTNET_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs"
 REAL_APP_WINDOW_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/real_app_window_smoke.c"
+DOTNET_REAL_APP_WINDOW_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dotnet_real_app_window_smoke.c"
 PDF_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/compatibility-smoke.pdf"
 MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
 MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
 
-for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
+for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$DOTNET_REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -98,6 +99,8 @@ mcs -optimize+ -platform:x64 -out:"$OUTPUT_DIR/dotnet-runtime-x64.exe" "$DOTNET_
 mcs -optimize+ -platform:x86 -out:"$OUTPUT_DIR/dotnet-runtime-x86.exe" "$DOTNET_SOURCE"
 x86_64-w64-mingw32-gcc -static -O2 "$REAL_APP_WINDOW_SOURCE" -luser32 -o "$OUTPUT_DIR/real-app-window-smoke-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$REAL_APP_WINDOW_SOURCE" -luser32 -o "$OUTPUT_DIR/real-app-window-smoke-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$DOTNET_REAL_APP_WINDOW_SOURCE" -luser32 -o "$OUTPUT_DIR/dotnet-real-app-window-smoke-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$DOTNET_REAL_APP_WINDOW_SOURCE" -luser32 -o "$OUTPUT_DIR/dotnet-real-app-window-smoke-x86.exe"
 install -m 0644 -- "$PDF_SOURCE" "$OUTPUT_DIR/compatibility-smoke.pdf"
 
 # Fixed owned MSI packages contain one text marker file, no custom actions,
@@ -133,7 +136,8 @@ for fixture in \
     winmm-audio-x64.exe winmm-audio-x86.exe \
     com-automation-x64.exe com-automation-x86.exe \
     dotnet-runtime-x64.exe dotnet-runtime-x86.exe \
-    real-app-window-smoke-x64.exe real-app-window-smoke-x86.exe; do
+    real-app-window-smoke-x64.exe real-app-window-smoke-x86.exe \
+    dotnet-real-app-window-smoke-x64.exe dotnet-real-app-window-smoke-x86.exe; do
     if [[ ! -s "$OUTPUT_DIR/$fixture" ]]; then
         printf 'Fixture compilation produced no executable: %s\n' "$fixture" >&2
         exit 1
