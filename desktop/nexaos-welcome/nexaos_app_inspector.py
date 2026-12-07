@@ -311,7 +311,7 @@ class NexaAppInspector:
             "vc_redist_2010": {"msvcp100.dll", "msvcr100.dll"},
             "vc_redist_2012": {"msvcp110.dll", "msvcr110.dll"},
             "vc_redist_2013": {"msvcp120.dll", "msvcr120.dll"},
-            "vc_redist_2015_2022": {
+            "vc_redist_v14": {
                 "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
                 "concrt140.dll", "vcomp140.dll", "vcamp140.dll",
                 "vccorlib140.dll", "msvcp140_atomic_wait.dll",
