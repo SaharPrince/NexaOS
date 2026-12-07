@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from nexaos_app_inspector import (
+    MAX_APP_CONFIG_BYTES,
+    MAX_DEPS_BYTES,
     MAX_REPORT_BYTES,
     MAX_RUNTIME_CONFIG_BYTES,
     NexaAppInspector,
@@ -522,6 +524,305 @@ class NexaAppInspectorTests(unittest.TestCase):
         )
         output = self.report()
         with self.assertRaisesRegex(PeInspectionError, "invalid rollForward"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+    def inspect_with_app_config(
+        self,
+        xml: str,
+        *,
+        clr_runtime: dict | None = None,
+    ):
+        config = Path(f"{self.executable}.config")
+        config.write_text(xml, encoding="utf-8")
+        output = self.report(clr_runtime=clr_runtime)
+        return self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+    def inspect_with_deps_manifest(self, document: dict):
+        manifest = self.executable.with_suffix(".deps.json")
+        manifest.write_text(json.dumps(document), encoding="utf-8")
+        output = self.report()
+        return self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+    @staticmethod
+    def deps_manifest_document() -> dict:
+        target_name = ".NETCoreApp,Version=v8.0/win-x64"
+        return {
+            "runtimeTarget": {"name": target_name, "signature": ""},
+            "targets": {
+                target_name: {
+                    "SampleApp/1.0.0": {
+                        "runtime": {"lib/net8.0/SampleApp.dll": {}},
+                        "native": {"runtimes/win-x64/native/codec.dll": {}},
+                        "runtimeTargets": {
+                            "runtimes/win-x64/lib/net8.0/Satellite.dll": {
+                                "rid": "win-x64",
+                                "assetType": "runtime",
+                            },
+                            "runtimes/win-x64/native/helper.dll": {
+                                "rid": "win-x64",
+                                "assetType": "native",
+                            },
+                        },
+                    },
+                },
+            },
+            "libraries": {
+                "SampleApp/1.0.0": {
+                    "type": "project",
+                    "serviceable": False,
+                    "sha512": "",
+                },
+            },
+        }
+
+    def test_detects_legacy_net_framework_target_from_app_config(self) -> None:
+        hints = self.inspect_with_app_config(
+            """<?xml version="1.0" encoding="utf-8"?>
+            <configuration>
+              <startup useLegacyV2RuntimeActivationPolicy="true">
+                <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.8.1" />
+              </startup>
+            </configuration>""",
+            clr_runtime=self.clr_runtime_report(),
+        )
+
+        profile = hints.runtime_requirements
+        self.assertEqual(hints.managed_runtime, "dotnet_framework")
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile.runtime_family, "dotnet_framework")
+        self.assertEqual(profile.target_framework, ".NETFramework,Version=v4.8.1")
+        self.assertEqual(
+            [(item.name, item.version) for item in profile.frameworks],
+            [("Microsoft.NETFramework", "4.8.1")],
+        )
+        self.assertEqual(profile.selection_policy, "first_available")
+        self.assertTrue(profile.legacy_v2_runtime_activation_policy)
+        self.assertIn("app_config_supported_runtime", profile.evidence)
+        self.assertIn("pe_clr_descriptor", profile.evidence)
+
+    def test_preserves_ordered_legacy_supported_runtime_fallback_choices(self) -> None:
+        hints = self.inspect_with_app_config(
+            """<configuration>
+              <startup>
+                <supportedRuntime version="v2.0.50727" />
+                <supportedRuntime version="v1.1.4322" />
+              </startup>
+            </configuration>"""
+        )
+
+        profile = hints.runtime_requirements
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile.runtime_family, "dotnet_framework")
+        self.assertIsNone(profile.target_framework)
+        self.assertEqual(profile.selection_policy, "first_available")
+        self.assertEqual(
+            [(item.name, item.version) for item in profile.frameworks],
+            [("CLR", "2.0.50727"), ("CLR", "1.1.4322")],
+        )
+
+    def test_detects_legacy_required_runtime_for_framework_10(self) -> None:
+        hints = self.inspect_with_app_config(
+            """<configuration>
+              <startup>
+                <requiredRuntime version="v1.0.3705" />
+              </startup>
+            </configuration>"""
+        )
+        profile = hints.runtime_requirements
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile.runtime_family, "dotnet_framework")
+        self.assertEqual(profile.frameworks[0].name, "CLR")
+        self.assertEqual(profile.frameworks[0].version, "1.0.3705")
+
+    def test_rejects_unsafe_or_malformed_legacy_app_config(self) -> None:
+        with self.assertRaisesRegex(PeInspectionError, "DTD or entities"):
+            self.inspect_with_app_config(
+                """<!DOCTYPE configuration [<!ENTITY marker "blocked">]>
+                <configuration><startup>
+                  <supportedRuntime version="v4.0" />
+                </startup></configuration>"""
+            )
+
+        with self.assertRaisesRegex(PeInspectionError, "invalid .NET Framework SKU"):
+            self.inspect_with_app_config(
+                """<configuration><startup>
+                  <supportedRuntime version="v4.0" sku=".NETFramework,Version=bad" />
+                </startup></configuration>"""
+            )
+
+        with self.assertRaisesRegex(PeInspectionError, "mixes supportedRuntime"):
+            self.inspect_with_app_config(
+                """<configuration><startup>
+                  <supportedRuntime version="v4.0" />
+                  <requiredRuntime version="v1.0.3705" />
+                </startup></configuration>"""
+            )
+
+    def test_rejects_oversized_and_symlinked_legacy_app_config(self) -> None:
+        config = Path(f"{self.executable}.config")
+        config.write_bytes(b" " * (MAX_APP_CONFIG_BYTES + 1))
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "size limit"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+        config.unlink()
+        external = self.root / "external.config"
+        external.write_text(
+            '<configuration><startup><supportedRuntime version="v4.0"/></startup></configuration>',
+            encoding="utf-8",
+        )
+        config.symlink_to(external)
+        with self.assertRaisesRegex(PeInspectionError, "cannot be opened safely"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+    def test_assesses_architecture_specific_wine_mono_runtime_in_prefix(self) -> None:
+        hints = self.inspect_with_app_config(
+            """<configuration><startup>
+              <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.8" />
+            </startup></configuration>"""
+        )
+        prefix = self.root / "wine-prefix"
+        mono_bin = (
+            prefix / "drive_c" / "windows" / "mono" / "mono-2.0" / "bin"
+        )
+        mono_bin.mkdir(parents=True)
+        (mono_bin / "libmono-2.0-x86_64.dll").write_bytes(b"verified fixture")
+
+        inspector = self.inspector(
+            lambda *_args, **_kwargs: self.fail("runtime assessment must not execute a process")
+        )
+        assessment = inspector.assess_runtime_requirements(
+            self.executable, prefix, hints, "win64"
+        )
+        self.assertEqual(assessment.status, "wine_mono_prefix_runtime_present")
+        self.assertEqual(assessment.runtime_family, "dotnet_framework")
+        self.assertEqual(assessment.target_framework, ".NETFramework,Version=v4.8")
+        self.assertIn("Wine Mono runtime files", assessment.summary)
+
+    def test_uses_x86_wine_mono_payload_for_x86_app_in_win64_prefix(self) -> None:
+        hints = self.inspect_with_app_config(
+            """<configuration><startup>
+              <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.7.2" />
+            </startup></configuration>"""
+        )
+        hints = WindowsExecutableHints(
+            architecture="x86",
+            graphics_requirement=hints.graphics_requirement,
+            imported_libraries=hints.imported_libraries,
+            managed_runtime=hints.managed_runtime,
+            runtime_requirements=hints.runtime_requirements,
+        )
+        prefix = self.root / "wine-prefix"
+        mono_bin = (
+            prefix / "drive_c" / "windows" / "mono" / "mono-2.0" / "bin"
+        )
+        mono_bin.mkdir(parents=True)
+        (mono_bin / "libmono-2.0-x86.dll").write_bytes(b"verified fixture")
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("runtime assessment must be read-only")
+        ).assess_runtime_requirements(self.executable, prefix, hints, "win64")
+        self.assertEqual(assessment.status, "wine_mono_prefix_runtime_present")
+
+    def test_does_not_count_symlinked_or_missing_wine_mono_runtime_files(self) -> None:
+        hints = self.inspect_with_app_config(
+            """<configuration><startup>
+              <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.8" />
+            </startup></configuration>"""
+        )
+        prefix = self.root / "wine-prefix"
+        mono_bin = (
+            prefix / "drive_c" / "windows" / "mono" / "mono-2.0" / "bin"
+        )
+        mono_bin.mkdir(parents=True)
+        external = self.root / "external-mono.dll"
+        external.write_bytes(b"external")
+        (mono_bin / "libmono-2.0-x86_64.dll").symlink_to(external)
+        inspector = self.inspector(
+            lambda *_args, **_kwargs: self.fail("runtime assessment must be read-only")
+        )
+        assessment = inspector.assess_runtime_requirements(
+            self.executable, prefix, hints, "win64"
+        )
+        self.assertEqual(assessment.status, "wine_mono_prefix_runtime_missing")
+
+    def test_parses_selected_deps_json_target_and_asset_categories(self) -> None:
+        hints = self.inspect_with_deps_manifest(self.deps_manifest_document())
+
+        manifest = hints.dependency_manifest
+        self.assertIsNotNone(manifest)
+        self.assertEqual(manifest.schema_version, 1)
+        self.assertEqual(manifest.target_framework, ".NETCoreApp,Version=v8.0")
+        self.assertEqual(manifest.runtime_identifier, "win-x64")
+        self.assertEqual(manifest.library_count, 1)
+        self.assertEqual(manifest.managed_asset_count, 2)
+        self.assertEqual(manifest.native_asset_count, 2)
+        self.assertIn("lib/net8.0/SampleApp.dll", manifest.managed_assets)
+        self.assertIn("runtimes/win-x64/native/codec.dll", manifest.native_assets)
+        self.assertEqual(hints.runtime_requirements.runtime_family, "dotnet")
+        self.assertEqual(hints.runtime_requirements.deployment_model, "unknown")
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("assessment must be read-only")
+        ).assess_runtime_requirements(
+            self.executable,
+            self.root / "not-created-prefix",
+            hints,
+            "win64",
+        )
+        self.assertEqual(assessment.status, "dotnet_runtime_target_unresolved")
+        self.assertIn(".NETCoreApp,Version=v8.0", assessment.summary)
+        self.assertIn("2 managed runtime assets", assessment.summary)
+        self.assertIn("2 native assets", assessment.summary)
+
+    def test_rejects_invalid_or_unsafe_deps_json_targets_and_assets(self) -> None:
+        invalid = self.deps_manifest_document()
+        invalid["runtimeTarget"]["name"] = ".NETCoreApp,Version=v8.0/../../host"
+        with self.assertRaisesRegex(PeInspectionError, "valid selected target"):
+            self.inspect_with_deps_manifest(invalid)
+
+        invalid = self.deps_manifest_document()
+        target = next(iter(invalid["targets"].values()))
+        target["SampleApp/1.0.0"]["runtime"] = {"../outside.dll": {}}
+        with self.assertRaisesRegex(PeInspectionError, "unsafe asset path"):
+            self.inspect_with_deps_manifest(invalid)
+
+    def test_rejects_duplicate_and_oversized_deps_json_manifests(self) -> None:
+        manifest = self.executable.with_suffix(".deps.json")
+        manifest.write_text(
+            '{"runtimeTarget":{"name":"a"},"runtimeTarget":{"name":"b"}}',
+            encoding="utf-8",
+        )
+        output = self.report()
+        with self.assertRaisesRegex(PeInspectionError, "duplicate keys"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
+        manifest.write_bytes(b" " * (MAX_DEPS_BYTES + 1))
+        with self.assertRaisesRegex(PeInspectionError, "size limit"):
             self.inspector(
                 lambda *_args, **_kwargs: SimpleNamespace(
                     returncode=0, stdout=output, stderr=""

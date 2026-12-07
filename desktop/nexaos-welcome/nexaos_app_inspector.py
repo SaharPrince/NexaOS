@@ -12,6 +12,7 @@ import os
 import re
 import stat
 import subprocess
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -23,7 +24,20 @@ MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_IMPORT_LIBRARIES = 4096
 MAX_LIBRARY_NAME_LENGTH = 260
 MAX_RUNTIME_CONFIG_BYTES = 1024 * 1024
+MAX_APP_CONFIG_BYTES = 256 * 1024
+MAX_DEPS_BYTES = 4 * 1024 * 1024
 MAX_RUNTIME_FRAMEWORKS = 16
+MAX_DEPS_LIBRARIES = 4096
+MAX_DEPS_ASSETS = 16384
+_NETFX_SKU_RE = re.compile(
+    r"\.NETFramework,Version=v(?P<version>\d+\.\d+(?:\.\d+){0,2})"
+    r"(?:,Profile=(?P<profile>[A-Za-z][A-Za-z0-9._-]{0,31}))?\Z",
+    re.IGNORECASE,
+)
+_CLR_VERSION_RE = re.compile(r"v\d+\.\d+(?:\.\d+){0,2}\Z", re.IGNORECASE)
+_DEPS_TARGET_RE = re.compile(
+    r"[A-Za-z0-9._,=+-]{1,256}(?:/[A-Za-z0-9._-]{1,64})?\Z"
+)
 _TFM_RE = re.compile(
     r"net(?:coreapp|standard)?\d+(?:\.\d+){0,2}(?:-[A-Za-z0-9][A-Za-z0-9.]*)?\Z",
     re.IGNORECASE,
@@ -66,6 +80,24 @@ class RuntimeRequirementProfile:
     frameworks: tuple[RuntimeFrameworkRequirement, ...]
     roll_forward: str | None
     evidence: tuple[str, ...]
+    selection_policy: str = "all_required"
+    legacy_v2_runtime_activation_policy: bool | None = None
+
+
+@dataclass(frozen=True)
+class DependencyManifestProfile:
+    """Bounded, read-only summary of the selected .NET dependency target."""
+
+    schema_version: int
+    runtime_target: str
+    target_framework: str
+    runtime_identifier: str | None
+    library_count: int
+    managed_asset_count: int
+    native_asset_count: int
+    managed_assets: tuple[str, ...]
+    native_assets: tuple[str, ...]
+    evidence: tuple[str, ...] = ("deps_json",)
 
 
 @dataclass(frozen=True)
@@ -85,31 +117,80 @@ class ManagedRuntimeAssessment:
     status: str
     frameworks: tuple[ManagedFrameworkAvailability, ...] = ()
     searched_locations: tuple[str, ...] = ()
+    runtime_family: str | None = None
+    target_framework: str | None = None
+    dependency_target: str | None = None
+    dependency_runtime_identifier: str | None = None
+    dependency_library_count: int = 0
+    dependency_managed_asset_count: int = 0
+    dependency_native_asset_count: int = 0
 
     @property
     def summary(self) -> str:
-        if self.status == "not_managed":
-            return "No managed runtime requirement was detected."
-        if self.status == "clr_target_unknown":
-            return (
+        descriptions = {
+            "not_managed": "No managed runtime requirement was detected.",
+            "clr_target_unknown": (
                 "CLR metadata was detected, but the target framework is unknown; "
                 "the metadata version is not a runtime installation check."
+            ),
+            "dotnet_framework_target_unknown": (
+                "Legacy CLR metadata was detected, but the application configuration "
+                "does not declare a precise .NET Framework target."
+            ),
+            "runtime_config_without_framework": (
+                "A .NET runtime configuration was found but declares no shared framework."
+            ),
+            "self_contained_runtime_files_present": (
+                "Self-contained .NET runtime files were found beside the application; "
+                "compatibility is not yet proven."
+            ),
+            "self_contained_payload_unverified": (
+                "The app declares self-contained .NET deployment, but its local runtime "
+                "files were not verified."
+            ),
+            "frameworks_exactly_present": (
+                "All declared .NET shared frameworks have exact-version directories in this prefix."
+            ),
+            "other_framework_versions_present": (
+                "Other .NET framework versions are present; roll-forward compatibility has not been evaluated."
+            ),
+            "frameworks_partially_present": (
+                "Only some declared .NET shared frameworks were found at their exact versions."
+            ),
+            "frameworks_not_found": (
+                "Declared .NET shared frameworks were not found in the standard prefix locations."
+            ),
+            "wine_mono_prefix_runtime_present": (
+                "Wine Mono runtime files for this application's architecture were found in this prefix. "
+                "This does not guarantee compatibility with every .NET Framework API."
+            ),
+            "wine_mono_prefix_runtime_missing": (
+                "The selected prefix is missing the expected Wine Mono runtime files for this application's architecture."
+            ),
+            "dotnet_runtime_target_unresolved": (
+                "A dependency manifest was found, but a runtime configuration or installed runtime could not be verified."
+            ),
+            "prefix_unavailable": (
+                "The selected Wine prefix could not be inspected safely for managed-runtime files."
+            ),
+        }
+        message = descriptions.get(
+            self.status,
+            "The managed runtime requirement could not be verified.",
+        )
+        if self.dependency_target is not None:
+            rid = (
+                f", runtime identifier {self.dependency_runtime_identifier}"
+                if self.dependency_runtime_identifier
+                else ""
             )
-        if self.status == "runtime_config_without_framework":
-            return "A .NET runtime configuration was found but declares no shared framework."
-        if self.status == "self_contained_runtime_files_present":
-            return "Self-contained .NET runtime files were found beside the application; compatibility is not yet proven."
-        if self.status == "self_contained_payload_unverified":
-            return "The app declares self-contained .NET deployment, but its local runtime files were not verified."
-        if self.status == "frameworks_exactly_present":
-            return "All declared .NET shared frameworks have exact-version directories in this prefix."
-        if self.status == "other_framework_versions_present":
-            return "Other .NET framework versions are present; roll-forward compatibility has not been evaluated."
-        if self.status == "frameworks_partially_present":
-            return "Only some declared .NET shared frameworks were found at their exact versions."
-        if self.status == "frameworks_not_found":
-            return "Declared .NET shared frameworks were not found in the standard prefix locations."
-        return "The .NET runtime requirement could not be verified."
+            message += (
+                f" Dependency manifest target: {self.dependency_target}{rid}; "
+                f"{self.dependency_library_count} libraries, "
+                f"{self.dependency_managed_asset_count} managed runtime assets, and "
+                f"{self.dependency_native_asset_count} native assets."
+            )
+        return message
 
 
 @dataclass(frozen=True)
@@ -125,6 +206,7 @@ class WindowsExecutableHints:
     clr_metadata_version: str | None = None
     clr_flags: int | None = None
     runtime_requirements: RuntimeRequirementProfile | None = None
+    dependency_manifest: DependencyManifestProfile | None = None
     detection_basis: str = "static_pe_imports"
 
 
@@ -372,12 +454,353 @@ class NexaAppInspector:
             evidence=("runtimeconfig_json",),
         )
 
+    @staticmethod
+    def _read_bounded_sidecar(
+        path: Path,
+        maximum_bytes: int,
+        label: str,
+    ) -> bytes | None:
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(path, flags)
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise PeInspectionError(
+                f"The adjacent {label} cannot be opened safely."
+            ) from error
+
+        try:
+            with os.fdopen(descriptor, "rb") as source:
+                info = os.fstat(source.fileno())
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_size <= 0
+                    or info.st_size > maximum_bytes
+                ):
+                    raise PeInspectionError(
+                        f"The adjacent {label} is not a regular file within its size limit."
+                    )
+                raw = source.read(maximum_bytes + 1)
+        except PeInspectionError:
+            raise
+        except OSError as error:
+            raise PeInspectionError(
+                f"The adjacent {label} could not be read."
+            ) from error
+
+        if len(raw) > maximum_bytes:
+            raise PeInspectionError(f"The adjacent {label} exceeded its size limit.")
+        return raw
+
+    @classmethod
+    def _read_legacy_app_config(
+        cls,
+        executable: Path,
+    ) -> RuntimeRequirementProfile | None:
+        """Extract ordered .NET Framework runtime choices from an app.config sidecar."""
+        config_path = Path(f"{executable}.config")
+        raw = cls._read_bounded_sidecar(
+            config_path,
+            MAX_APP_CONFIG_BYTES,
+            "legacy application configuration",
+        )
+        if raw is None:
+            return None
+
+        try:
+            if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+                document_text = raw.decode("utf-16")
+            else:
+                document_text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as error:
+            raise PeInspectionError(
+                "The adjacent legacy application configuration is not valid UTF-8 or UTF-16 XML."
+            ) from error
+
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", document_text, re.IGNORECASE):
+            raise PeInspectionError(
+                "The adjacent legacy application configuration must not declare XML DTDs or entities."
+            )
+        try:
+            root = ET.fromstring(document_text)
+        except ET.ParseError as error:
+            raise PeInspectionError(
+                "The adjacent legacy application configuration is malformed XML."
+            ) from error
+
+        if root.tag != "configuration":
+            raise PeInspectionError(
+                "The adjacent legacy application configuration has an unexpected root element."
+            )
+
+        node_count = 0
+        stack: list[tuple[ET.Element, int]] = [(root, 0)]
+        while stack:
+            current, depth = stack.pop()
+            node_count += 1
+            if node_count > 512 or depth > 32:
+                raise PeInspectionError(
+                    "The adjacent legacy application configuration exceeds the XML complexity limit."
+                )
+            stack.extend((child, depth + 1) for child in list(current))
+
+        startup_nodes = root.findall("./startup")
+        if len(startup_nodes) > 1:
+            raise PeInspectionError(
+                "The adjacent legacy application configuration repeats its startup section."
+            )
+        if not startup_nodes:
+            return None
+
+        startup = startup_nodes[0]
+        supported = startup.findall("./supportedRuntime")
+        required = startup.findall("./requiredRuntime")
+        if len(supported) > MAX_RUNTIME_FRAMEWORKS or len(required) > 1:
+            raise PeInspectionError(
+                "The adjacent legacy application configuration declares too many runtime choices."
+            )
+        if supported and required:
+            raise PeInspectionError(
+                "The adjacent legacy application configuration mixes supportedRuntime and requiredRuntime."
+            )
+        if not supported and not required:
+            return None
+
+        legacy_policy_raw = startup.attrib.get("useLegacyV2RuntimeActivationPolicy")
+        legacy_policy: bool | None = None
+        if legacy_policy_raw is not None:
+            normalized_policy = legacy_policy_raw.casefold()
+            if normalized_policy not in {"true", "false"}:
+                raise PeInspectionError(
+                    "The adjacent legacy application configuration has an invalid useLegacyV2RuntimeActivationPolicy value."
+                )
+            legacy_policy = normalized_policy == "true"
+
+        choices: list[RuntimeFrameworkRequirement] = []
+        target_framework: str | None = None
+        runtime_nodes = supported if supported else required
+        for item in runtime_nodes:
+            clr_version = item.attrib.get("version")
+            sku = item.attrib.get("sku")
+            if clr_version is not None and not _CLR_VERSION_RE.fullmatch(clr_version):
+                raise PeInspectionError(
+                    "The adjacent legacy application configuration has an invalid CLR version."
+                )
+            if sku is not None:
+                sku_match = _NETFX_SKU_RE.fullmatch(sku)
+                if sku_match is None:
+                    raise PeInspectionError(
+                        "The adjacent legacy application configuration has an invalid .NET Framework SKU."
+                    )
+                framework_version = sku_match.group("version")
+                if target_framework is None:
+                    target_framework = sku
+                choices.append(RuntimeFrameworkRequirement(
+                    name="Microsoft.NETFramework",
+                    version=framework_version,
+                ))
+            elif clr_version is not None:
+                # CLR v4.0 is shared by .NET Framework 4.0 through 4.8.1; do not
+                # reinterpret it as one exact .NET Framework release.
+                choices.append(RuntimeFrameworkRequirement(
+                    name="CLR",
+                    version=clr_version[1:],
+                ))
+            else:
+                raise PeInspectionError(
+                    "The adjacent legacy application configuration has a runtime choice without a version or SKU."
+                )
+
+        if not choices:
+            return None
+        return RuntimeRequirementProfile(
+            schema_version=1,
+            runtime_family="dotnet_framework",
+            deployment_model="framework_dependent",
+            target_framework=target_framework,
+            frameworks=tuple(choices),
+            roll_forward=None,
+            evidence=("app_config_supported_runtime",),
+            selection_policy="first_available",
+            legacy_v2_runtime_activation_policy=legacy_policy,
+        )
+
+    @classmethod
+    def _read_dependency_manifest(
+        cls,
+        executable: Path,
+    ) -> DependencyManifestProfile | None:
+        """Summarize only the selected dependency target; never load its assets."""
+        manifest_path = executable.with_suffix(".deps.json")
+        raw = cls._read_bounded_sidecar(
+            manifest_path,
+            MAX_DEPS_BYTES,
+            ".deps.json dependency manifest",
+        )
+        if raw is None:
+            return None
+        try:
+            document = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=cls._reject_duplicate_json_keys,
+                parse_constant=cls._reject_json_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            raise PeInspectionError(
+                "The adjacent .deps.json dependency manifest is invalid JSON or contains duplicate keys."
+            ) from error
+        if not isinstance(document, dict):
+            raise PeInspectionError(
+                "The adjacent .deps.json dependency manifest must contain a JSON object."
+            )
+
+        runtime_target = document.get("runtimeTarget")
+        targets = document.get("targets")
+        libraries = document.get("libraries")
+        if (
+            not isinstance(runtime_target, dict)
+            or not isinstance(targets, dict)
+            or not isinstance(libraries, dict)
+            or len(targets) > 64
+            or len(libraries) > MAX_DEPS_LIBRARIES
+        ):
+            raise PeInspectionError(
+                "The adjacent .deps.json dependency manifest has an invalid target or library table."
+            )
+        target_name = runtime_target.get("name")
+        if (
+            not isinstance(target_name, str)
+            or not _DEPS_TARGET_RE.fullmatch(target_name)
+            or target_name not in targets
+        ):
+            raise PeInspectionError(
+                "The adjacent .deps.json dependency manifest does not identify a valid selected target."
+            )
+
+        selected_target = targets[target_name]
+        if (
+            not isinstance(selected_target, dict)
+            or len(selected_target) > MAX_DEPS_LIBRARIES
+        ):
+            raise PeInspectionError(
+                "The selected .deps.json target contains an invalid library table."
+            )
+        for library_name, metadata in libraries.items():
+            if (
+                not isinstance(library_name, str)
+                or not library_name
+                or len(library_name) > 256
+                or "\x00" in library_name
+                or not isinstance(metadata, dict)
+            ):
+                raise PeInspectionError(
+                    "The .deps.json library metadata contains an invalid entry."
+                )
+
+        managed_assets: set[str] = set()
+        native_assets: set[str] = set()
+        asset_total = 0
+
+        def validate_asset_path(asset_path: object) -> str:
+            if (
+                not isinstance(asset_path, str)
+                or not asset_path
+                or len(asset_path) > 512
+                or "\x00" in asset_path
+            ):
+                raise PeInspectionError(
+                    "The .deps.json dependency manifest contains an invalid asset path."
+                )
+            normalized = asset_path.replace("\\", "/")
+            parts = normalized.split("/")
+            if (
+                normalized.startswith("/")
+                or ":" in normalized
+                or any(part in {"", ".", ".."} for part in parts)
+            ):
+                raise PeInspectionError(
+                    "The .deps.json dependency manifest contains an unsafe asset path."
+                )
+            return normalized
+
+        for library_name, library_data in selected_target.items():
+            if (
+                not isinstance(library_name, str)
+                or not library_name
+                or len(library_name) > 256
+                or "\x00" in library_name
+                or not isinstance(library_data, dict)
+            ):
+                raise PeInspectionError(
+                    "The selected .deps.json target contains malformed library metadata."
+                )
+
+            for section_name, destination in (
+                ("runtime", managed_assets),
+                ("native", native_assets),
+            ):
+                section = library_data.get(section_name, {})
+                if not isinstance(section, dict):
+                    raise PeInspectionError(
+                        f"The selected .deps.json target has a malformed {section_name} asset table."
+                    )
+                for asset_path, asset_metadata in section.items():
+                    asset_total += 1
+                    if asset_total > MAX_DEPS_ASSETS or not isinstance(asset_metadata, dict):
+                        raise PeInspectionError(
+                            "The selected .deps.json target exceeds its asset limit or has malformed asset metadata."
+                        )
+                    destination.add(validate_asset_path(asset_path))
+
+            runtime_targets = library_data.get("runtimeTargets", {})
+            if not isinstance(runtime_targets, dict):
+                raise PeInspectionError(
+                    "The selected .deps.json target has a malformed runtimeTargets table."
+                )
+            for asset_path, asset_metadata in runtime_targets.items():
+                asset_total += 1
+                if asset_total > MAX_DEPS_ASSETS or not isinstance(asset_metadata, dict):
+                    raise PeInspectionError(
+                        "The selected .deps.json target exceeds its runtime asset limit."
+                    )
+                asset_type = asset_metadata.get("assetType")
+                if asset_type == "runtime":
+                    managed_assets.add(validate_asset_path(asset_path))
+                elif asset_type == "native":
+                    native_assets.add(validate_asset_path(asset_path))
+                elif asset_type not in {"resources", "compile", "build", "buildMultitargeting", "analyzers"}:
+                    raise PeInspectionError(
+                        "The selected .deps.json target contains an unknown runtime asset type."
+                    )
+
+        target_framework = target_name.split("/", 1)[0]
+        runtime_identifier = (
+            target_name.split("/", 1)[1]
+            if "/" in target_name
+            else None
+        )
+        return DependencyManifestProfile(
+            schema_version=1,
+            runtime_target=target_name,
+            target_framework=target_framework,
+            runtime_identifier=runtime_identifier,
+            library_count=len(selected_target),
+            managed_asset_count=len(managed_assets),
+            native_asset_count=len(native_assets),
+            managed_assets=tuple(sorted(managed_assets)[:128]),
+            native_assets=tuple(sorted(native_assets)[:128]),
+        )
+
     @classmethod
     def _parse_report(
         cls,
         output: str,
         *,
         runtime_config: RuntimeRequirementProfile | None = None,
+        app_config: RuntimeRequirementProfile | None = None,
+        dependency_manifest: DependencyManifestProfile | None = None,
     ) -> WindowsExecutableHints:
         try:
             report = json.loads(output)
@@ -511,20 +934,49 @@ class NexaAppInspector:
             clr_metadata_version = metadata_version
 
         runtime_requirements: RuntimeRequirementProfile | None = None
-        if runtime_config is not None:
-            evidence = list(runtime_config.evidence)
+        selected_profile = runtime_config or app_config
+        if selected_profile is not None:
+            evidence = list(selected_profile.evidence)
+            if raw_clr is not None:
+                evidence.insert(0, "pe_clr_descriptor")
+            if runtime_config is not None and app_config is not None:
+                evidence.append("app_config_present")
+            if dependency_manifest is not None:
+                evidence.append("deps_json")
+            runtime_requirements = RuntimeRequirementProfile(
+                schema_version=selected_profile.schema_version,
+                runtime_family=selected_profile.runtime_family,
+                deployment_model=selected_profile.deployment_model,
+                target_framework=selected_profile.target_framework,
+                frameworks=selected_profile.frameworks,
+                roll_forward=selected_profile.roll_forward,
+                evidence=tuple(dict.fromkeys(evidence)),
+                selection_policy=selected_profile.selection_policy,
+                legacy_v2_runtime_activation_policy=(
+                    selected_profile.legacy_v2_runtime_activation_policy
+                ),
+            )
+            managed_runtime = selected_profile.runtime_family
+        elif dependency_manifest is not None:
+            target = dependency_manifest.target_framework
+            runtime_family = (
+                "dotnet_framework"
+                if target.casefold().startswith(".netframework,")
+                else "dotnet"
+            )
+            evidence = list(dependency_manifest.evidence)
             if raw_clr is not None:
                 evidence.insert(0, "pe_clr_descriptor")
             runtime_requirements = RuntimeRequirementProfile(
-                schema_version=runtime_config.schema_version,
-                runtime_family=runtime_config.runtime_family,
-                deployment_model=runtime_config.deployment_model,
-                target_framework=runtime_config.target_framework,
-                frameworks=runtime_config.frameworks,
-                roll_forward=runtime_config.roll_forward,
+                schema_version=1,
+                runtime_family=runtime_family,
+                deployment_model="unknown",
+                target_framework=target,
+                frameworks=(),
+                roll_forward=None,
                 evidence=tuple(evidence),
             )
-            managed_runtime = "dotnet"
+            managed_runtime = runtime_family
         elif raw_clr is not None:
             runtime_requirements = RuntimeRequirementProfile(
                 schema_version=1,
@@ -535,6 +987,7 @@ class NexaAppInspector:
                 roll_forward=None,
                 evidence=("pe_clr_descriptor",),
             )
+            managed_runtime = "clr"
 
         return WindowsExecutableHints(
             architecture=architecture,
@@ -546,6 +999,7 @@ class NexaAppInspector:
             clr_metadata_version=clr_metadata_version,
             clr_flags=clr_flags,
             runtime_requirements=runtime_requirements,
+            dependency_manifest=dependency_manifest,
             detection_basis=(
                 "static_and_delay_load_pe_imports"
                 if delay_libraries
@@ -628,18 +1082,86 @@ class NexaAppInspector:
         hints: WindowsExecutableHints,
         prefix_architecture: str,
     ) -> ManagedRuntimeAssessment:
-        """Compare declared .NET dependencies with safe default locations in one prefix.
-
-        This is an inventory hint, not a .NET host-resolution emulator. Alternate
-        versions are reported but never assumed compatible from roll-forward
-        metadata alone. Custom DOTNET_ROOT and registry locations are not yet
-        enumerated.
-        """
+        """Compare declared .NET requirements with bounded, prefix-local evidence."""
         profile = hints.runtime_requirements
+        manifest = hints.dependency_manifest
+
+        def assessed(
+            status: str,
+            *,
+            frameworks: tuple[ManagedFrameworkAvailability, ...] = (),
+            searched: tuple[str, ...] = (),
+            runtime_family: str | None = None,
+            target_framework: str | None = None,
+        ) -> ManagedRuntimeAssessment:
+            return ManagedRuntimeAssessment(
+                status=status,
+                frameworks=frameworks,
+                searched_locations=searched,
+                runtime_family=runtime_family or (profile.runtime_family if profile else None),
+                target_framework=(
+                    target_framework
+                    if target_framework is not None
+                    else profile.target_framework if profile else None
+                ),
+                dependency_target=manifest.target_framework if manifest else None,
+                dependency_runtime_identifier=manifest.runtime_identifier if manifest else None,
+                dependency_library_count=manifest.library_count if manifest else 0,
+                dependency_managed_asset_count=manifest.managed_asset_count if manifest else 0,
+                dependency_native_asset_count=manifest.native_asset_count if manifest else 0,
+            )
+
         if profile is None:
-            return ManagedRuntimeAssessment("not_managed")
-        if profile.runtime_family == "clr" or profile.deployment_model == "unknown":
-            return ManagedRuntimeAssessment("clr_target_unknown")
+            return assessed("not_managed")
+        if profile.runtime_family == "dotnet_framework":
+            if profile.deployment_model != "framework_dependent" or not profile.frameworks:
+                return assessed("dotnet_framework_target_unknown")
+
+            owner = os.getuid()
+            prefix = Path(prefix_path).absolute()
+            try:
+                resolved = prefix.resolve(strict=True)
+            except OSError:
+                return assessed("prefix_unavailable")
+            if resolved != prefix or not self._trusted_prefix_directory(prefix, owner):
+                return assessed("prefix_unavailable")
+
+            if prefix_architecture not in {"win32", "win64"}:
+                return assessed("prefix_unavailable")
+            if hints.architecture == "x64" and prefix_architecture != "win64":
+                return assessed("prefix_unavailable")
+
+            mono_relative = Path("drive_c") / "windows" / "mono" / "mono-2.0" / "bin"
+            mono_directory = self._safe_child_directory(prefix, mono_relative, owner)
+            searched = (str(prefix / mono_relative),)
+            if mono_directory is None:
+                return assessed(
+                    "wine_mono_prefix_runtime_missing",
+                    searched=searched,
+                    target_framework=profile.target_framework,
+                )
+
+            expected_dlls = (
+                ("libmono-2.0-x86_64.dll", "mono-2.0.dll", "libmono-2.0.dll")
+                if hints.architecture == "x64"
+                else ("libmono-2.0-x86.dll", "mono-2.0.dll", "libmono-2.0.dll")
+            )
+            present = any(
+                self._trusted_runtime_file(mono_directory / filename, owner)
+                for filename in expected_dlls
+            )
+            return assessed(
+                "wine_mono_prefix_runtime_present"
+                if present
+                else "wine_mono_prefix_runtime_missing",
+                searched=searched,
+                target_framework=profile.target_framework,
+            )
+
+        if profile.runtime_family == "clr":
+            return assessed("clr_target_unknown")
+        if profile.deployment_model == "unknown":
+            return assessed("dotnet_runtime_target_unresolved")
         if profile.deployment_model == "self_contained_declared":
             application_directory = Path(executable).parent
             owner = os.getuid()
@@ -648,28 +1170,28 @@ class NexaAppInspector:
                 self._trusted_runtime_file(application_directory / name, owner)
                 for name in required_files
             )
-            return ManagedRuntimeAssessment(
+            return assessed(
                 "self_contained_runtime_files_present"
                 if found
                 else "self_contained_payload_unverified",
-                searched_locations=(str(application_directory),),
+                searched=(str(application_directory),),
             )
         if profile.deployment_model != "framework_dependent" or not profile.frameworks:
-            return ManagedRuntimeAssessment("runtime_config_without_framework")
+            return assessed("runtime_config_without_framework")
 
         owner = os.getuid()
         prefix = Path(prefix_path).absolute()
         try:
             resolved = prefix.resolve(strict=True)
         except OSError:
-            return ManagedRuntimeAssessment("frameworks_not_found")
+            return assessed("frameworks_not_found")
         if resolved != prefix or not self._trusted_prefix_directory(prefix, owner):
-            return ManagedRuntimeAssessment("frameworks_not_found")
+            return assessed("frameworks_not_found")
 
         if prefix_architecture not in {"win32", "win64"}:
-            return ManagedRuntimeAssessment("frameworks_not_found")
+            return assessed("frameworks_not_found")
         if hints.architecture == "x64" and prefix_architecture != "win64":
-            return ManagedRuntimeAssessment("frameworks_not_found")
+            return assessed("frameworks_not_found")
 
         program_files = (
             "Program Files (x86)"
@@ -680,10 +1202,7 @@ class NexaAppInspector:
         shared_root = self._safe_child_directory(prefix, shared_relative, owner)
         searched = (str(prefix / shared_relative),)
         if shared_root is None:
-            return ManagedRuntimeAssessment(
-                "frameworks_not_found",
-                searched_locations=searched,
-            )
+            return assessed("frameworks_not_found", searched=searched)
 
         assessments: list[ManagedFrameworkAvailability] = []
         for framework in profile.frameworks:
@@ -727,10 +1246,10 @@ class NexaAppInspector:
         else:
             status = "frameworks_not_found"
 
-        return ManagedRuntimeAssessment(
-            status=status,
+        return assessed(
+            status,
             frameworks=tuple(assessments),
-            searched_locations=searched,
+            searched=searched,
         )
 
     def inspect(self, executable: Path | str) -> WindowsExecutableHints:
@@ -782,11 +1301,19 @@ class NexaAppInspector:
             suffix = f" {detail[:400]}" if detail else ""
             raise PeInspectionError(f"The selected file is not a supported PE executable.{suffix}")
         runtime_config = self._read_runtime_config(selected)
-        return self._parse_report(stdout, runtime_config=runtime_config)
+        app_config = self._read_legacy_app_config(selected)
+        dependency_manifest = self._read_dependency_manifest(selected)
+        return self._parse_report(
+            stdout,
+            runtime_config=runtime_config,
+            app_config=app_config,
+            dependency_manifest=dependency_manifest,
+        )
 
 
 __all__ = [
     "ManagedFrameworkAvailability",
+    "DependencyManifestProfile",
     "ManagedRuntimeAssessment",
     "NexaAppInspector",
     "PeInspectionError",

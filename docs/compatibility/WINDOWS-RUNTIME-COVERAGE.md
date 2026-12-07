@@ -32,7 +32,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Dynamic module loading | Owned x86/x64 executables call `LoadLibraryW`/`GetProcAddress` for a companion DLL; Wine `+loaddll` must report the module, with a 1 MiB log cap and 45-second timeout; no API relay trace |
 | Multimedia | WinMM audio-device capability discovery and multimedia timer APIs |
 | Graphics | Direct3D 9/10/11/12 device/render/readback; DXVK and VKD3D-Proton paths where available |
-| Managed runtime | CLR descriptor/flags are extracted from PE32/PE32+; an adjacent, bounded `.runtimeconfig.json` produces versioned profile v1 with TFM, framework dependencies, deployment declaration and roll-forward setting; no managed file is executed during inspection |
+| Managed runtime | CLR metadata, bounded modern `.runtimeconfig.json`, legacy `.exe.config` `supportedRuntime`/SKU choices, architecture-aware prefix-local Wine Mono presence, and selected `.deps.json` runtime/native asset summaries; static inspection only |
 | Installer lifecycle | Owned MSI install, repair and uninstall fixtures |
 
 The Unicode file/mapping, Unicode environment, TLS, waitable timer, CNG
@@ -79,43 +79,50 @@ tracked separately.
 
 ## Next shared API gaps
 
-The read-only PE inspector now reports ordinary imports, the PE Delay Import
+The read-only PE inspector reports ordinary imports, the PE Delay Import
 Descriptor table (including RVA-based and legacy VA-based descriptors), and
 the CLR/COM descriptor plus bounded CLR metadata-root version and flags. A CLR
-header is evidence that the PE declares the CLR execution model; its metadata
-version is not an exact .NET Framework target and does not prove that a
-compatible runtime is installed. The desktop inspector also reads only the
-executable's adjacent `.runtimeconfig.json` file (maximum 1 MiB, regular
-non-symlink file, duplicate JSON keys rejected). Profile schema version 1
-distinguishes framework-dependent declarations from `includedFrameworks`
-self-contained declarations and preserves the TFM, framework names/versions,
-and `rollForward` value. This is metadata evidence only: it does not verify
-that a framework is installed, that self-contained files exist, or that Wine
-can run the specific .NET application. A CLR-only executable without a
-runtimeconfig remains an unknown deployment/runtime target rather than being
-assigned a guessed .NET Framework version. The Compatibility Test Lab also
-runs a controlled x86/x64 `LoadLibraryW`/`GetProcAddress` fixture and verifies Wine
-`+loaddll` reports the separate DLL. That trace is limited to the owned fixture
-(1 MiB, 45 seconds); it is not a general trace of arbitrary applications or
-individual API calls. User-initiated real-application module profiling remains
-follow-up work.
+header proves only that the PE declares the CLR execution model; its metadata
+version is not an exact .NET Framework target.
 
-The desktop launch path now performs a read-only managed-runtime assessment
-for the selected Wine prefix. For framework-dependent .NET apps it checks
-the standard prefix-local shared-framework directories under
-`Program Files\dotnet\shared` and, for 32-bit workloads in a 64-bit prefix,
-`Program Files (x86)\dotnet\shared`. It reports exact requested versions
-separately from other installed versions and validates directory/file types,
-ownership, and writable permissions before counting a runtime payload.
-Self-contained declarations are reported only when the expected host/runtime
-files are present beside the application; this is not a compatibility test.
+The desktop inspector reads the adjacent `.runtimeconfig.json` (maximum
+1 MiB), legacy `.exe.config` XML (maximum 256 KiB, with DTD/entity declarations
+rejected), and selected `.deps.json` manifest (maximum 4 MiB). Sidecars must
+be regular non-symlink files. Duplicate JSON keys, unsafe dependency asset
+paths, invalid XML structures, and excessive metadata counts are rejected.
+Runtime profile schema version 1 distinguishes modern framework-dependent
+and self-contained declarations, and represents legacy `supportedRuntime`
+entries as ordered fallback choices rather than simultaneous dependencies.
 
-The assessment intentionally does not emulate .NET roll-forward selection,
-enumerate custom `DOTNET_ROOT` or registry install locations, verify publisher
-signatures of app-local frameworks, or prove a runtime will execute correctly
-under Wine. Alternate versions are not labelled compatible. The assessment is
-diagnostic only: it neither blocks a launch on a negative default-location
-scan nor downloads, installs, or modifies a runtime or Wine prefix.
+For legacy .NET Framework applications, the target SKU is retained separately
+from the CLR version. In particular, CLR `v4.0` is shared by .NET Framework
+4.0 through 4.8.1; the optional SKU identifies the specific target. This
+follows Microsoft's documented `supportedRuntime` semantics: the SKU names
+the Framework release, while the CLR version is shared across the 4.x family.
+The launch assessment checks the selected prefix for the architecture-
+appropriate Wine Mono DLL under
+`C:\windows\mono\mono-2.0\bin`. This confirms that Wine Mono runtime files
+for that architecture exist in that prefix; it does not guarantee that every
+Framework API or application will work. It also does not infer a precise
+installed Wine Mono version from the directory name.
+
+The dependency-manifest reader selects only the manifest's declared
+`runtimeTarget` and reports that target's library, managed runtime asset, and
+native asset counts plus a bounded list of relative asset names. It never
+loads, extracts, resolves, or executes those assets. A dependency manifest
+without a matching runtime configuration remains an unresolved target hint;
+it does not prove a shared runtime is installed. The Wine Mono runtime
+directory check follows Wine's built-in `mscoree` lookup for local Mono files.
+The Compatibility Test Lab also runs a controlled x86/x64
+`LoadLibraryW`/`GetProcAddress` fixture and verifies Wine `+loaddll` reports
+the separate DLL. That trace is limited to the owned fixture (1 MiB, 45
+seconds); it is not a general trace of arbitrary applications or individual
+API calls. User-initiated real-application module profiling remains follow-up
+work.
+
+These profiles and prefix checks are diagnostic only. They do not install or
+modify runtimes, emulate the complete .NET host/framework resolution algorithm,
+verify every API, or prove that Wine can run the specific application.
 
 After this batch is validated, expand the shared compatibility matrix around
 full Schannel TLS handshakes and system trust-store/revocation behavior,
