@@ -15,7 +15,8 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 
 | Compatibility area | Covered behavior |
 |---|---|
-| Win32 file and process APIs | Temporary file I/O, registry create/query/delete, threads, events, process creation and exit status |
+| Win32 file and process APIs | Temporary file I/O, registry create/query/delete, threads, events, and `CreateProcessA` child creation/exit-status verification |
+| Windows Job Objects | A separate x86/x64 fixture creates a suspended child, assigns it to a job, verifies job accounting and the configured kill-on-job-close flag, then verifies that closing the last job handle terminates the child; current-head CI validation is pending |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
 | Windows CNG | SHA-256 provider discovery, object/hash length queries, hash lifecycle and known-answer verification |
@@ -53,6 +54,10 @@ The duplex named-pipe IPC fixture passed in both x86 and x64 Wine
 prefixes. It verified a local duplex connection, byte-mode handle state,
 buffer metadata, exact bidirectional payloads, server completion, and clean
 disconnect.
+
+## New process-management coverage under validation
+
+The current development batch adds an owned x86/x64 Job Object fixture. It uses a disposable child process, checks `AssignProcessToJobObject` and `QueryInformationJobObject` accounting, verifies the `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` configuration, and confirms the child is no longer running after the job handle is closed. This exercises process-group lifecycle semantics beyond the existing basic `CreateProcess` smoke. It does not test CPU, memory, I/O, nested-job, breakaway, or completion-port policies. Treat this as pending until the Windows compatibility workflow reports a successful run on the new PR head.
 
 ## Baseline evidence and limitations
 
