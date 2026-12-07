@@ -140,7 +140,7 @@ verify every API, or prove that Wine can run the specific application.
 
 The read-only PE inspector also identifies known Visual C++ runtime DLL
 families from ordinary and delay-load imports (2005, 2008, 2010, 2012, 2013,
-and 2015–2022). This is a dependency hint, not proof that a redistributable
+and 2015 and later (v14 family)). This is a dependency hint, not proof that a redistributable
 package is required: applications may ship app-local DLLs, and dynamic
 LoadLibrary/GetProcAddress use is not necessarily represented in the import
 tables.
