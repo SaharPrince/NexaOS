@@ -611,12 +611,14 @@ class NexaAppInspector:
             )
 
         try:
-            entries = list(directory.iterdir())
+            entries = directory.iterdir()
+            for index, entry in enumerate(entries):
+                if index >= 256:
+                    break
+                if entry.suffix.casefold() == ".dll" and cls._trusted_runtime_file(entry, uid):
+                    return True
         except OSError:
             return False
-        for entry in entries[:256]:
-            if entry.suffix.casefold() == ".dll" and cls._trusted_runtime_file(entry, uid):
-                return True
         return False
 
     def assess_runtime_requirements(
@@ -690,17 +692,19 @@ class NexaAppInspector:
                 available_versions: tuple[str, ...] = ()
             else:
                 try:
-                    candidates = sorted(
-                        (
-                            entry for entry in framework_directory.iterdir()
-                            if _FRAMEWORK_VERSION_RE.fullmatch(entry.name)
+                    candidates = []
+                    for index, entry in enumerate(framework_directory.iterdir()):
+                        if index >= 64:
+                            break
+                        if (
+                            _FRAMEWORK_VERSION_RE.fullmatch(entry.name)
                             and self._trusted_prefix_directory(entry, owner)
                             and self._framework_has_runtime_payload(
                                 entry, framework.name, owner
                             )
-                        ),
-                        key=lambda item: item.name,
-                    )
+                        ):
+                            candidates.append(entry)
+                    candidates.sort(key=lambda item: item.name)
                 except OSError:
                     candidates = []
                 available_versions = tuple(item.name for item in candidates)
