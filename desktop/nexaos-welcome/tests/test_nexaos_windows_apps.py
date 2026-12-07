@@ -170,12 +170,29 @@ class FakeAppInspector:
         )
         self.error = error
         self.paths: list[Path] = []
+        self.assessment_calls: list[tuple[Path, Path, str]] = []
+        self.assessment = SimpleNamespace(
+            status="not_managed",
+            summary="No managed runtime requirement was detected.",
+        )
 
     def inspect(self, executable: Path):
         self.paths.append(Path(executable))
         if self.error is not None:
             raise self.error
         return self.hints
+
+    def assess_runtime_requirements(
+        self,
+        executable: Path,
+        prefix_path: Path,
+        hints: WindowsExecutableHints,
+        prefix_architecture: str,
+    ):
+        self.assessment_calls.append(
+            (Path(executable), Path(prefix_path), prefix_architecture)
+        )
+        return self.assessment
 
 
 class WindowsAppRunnerTests(unittest.TestCase):
@@ -314,7 +331,33 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertEqual(self.compatibility_client.calls, [self.wine.resolve()])
         self.assertEqual(self.compatibility_client.graphics_calls, ["none"])
         self.assertEqual(self.app_inspector.paths, [self.app_path])
+        self.assertEqual(
+            self.app_inspector.assessment_calls,
+            [(self.app_path, self.prefix_path, "win64")],
+        )
+        self.assertEqual(
+            self.runner.last_runtime_assessment,
+            self.app_inspector.assessment,
+        )
         self.assertEqual(self.runtime_manager.calls, 1)
+
+    def test_launch_preserves_managed_runtime_assessment_for_desktop_diagnostics(self) -> None:
+        self.app_inspector.assessment = SimpleNamespace(
+            status="frameworks_not_found",
+            summary="Declared .NET frameworks were not found in standard prefix locations.",
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(self.app, self.prefix)
+
+        self.assertEqual(
+            self.runner.last_runtime_assessment.status,
+            "frameworks_not_found",
+        )
+        self.assertIn(
+            "not found",
+            self.runner.last_runtime_assessment.summary,
+        )
+        self.assertEqual(len(self.calls), 1)
 
     def test_blocked_nexa_compat_plan_prevents_application_launch(self) -> None:
         blocked_client = FakeCompatibilityClient(
