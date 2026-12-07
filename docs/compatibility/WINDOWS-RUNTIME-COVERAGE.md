@@ -66,17 +66,22 @@ covers real process-group lifecycle behavior beyond the basic
 
 Extended-limit readback is tested as a separate optional diagnostic so that
 the behavioral test remains independent of a known Wine implementation gap.
-Wine's `NtQueryInformationJobObject` currently zero-fills the output for
-`JobObjectExtendedLimitInformation` and returns success, while
+Wine 10.0's `NtQueryInformationJobObject` implementation zero-fills the
+output for `JobObjectExtendedLimitInformation` and returns success, while
 `NtSetInformationJobObject` forwards the limit flags to the server and the
 server uses `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` when the final handle closes.
+This is confirmed directly in the
+[Wine 10.0 query implementation](https://github.com/wine-mirror/wine/blob/b073859675060c9211fcbccfd90e4e87520dc2c2/dlls/ntdll/unix/sync.c#L748-L839),
+[Wine 10.0 job-handle close path](https://github.com/wine-mirror/wine/blob/b073859675060c9211fcbccfd90e4e87520dc2c2/server/process.c#L414-L424),
+and [Wine's own kill-on-close conformance test](https://github.com/wine-mirror/wine/blob/b073859675060c9211fcbccfd90e4e87520dc2c2/dlls/kernel32/tests/process.c#L2974-L3010).
+Microsoft documents the query function as retrieving limit and job-state
+information
+([QueryInformationJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-queryinformationjobobject)).
 The runner therefore reports the readback case as **SKIP**, with the returned
-flags in the log, rather than treating the misleading zero-filled result as
-proof that kill-on-close itself failed. A future Wine version that returns the
-configured flags will make this diagnostic pass automatically. The Microsoft
-API contract says `QueryInformationJobObject` retrieves limit and job-state
-information, so this remains a real compatibility gap to track, not a claim of
-full Job Object support.
+flags in the log, rather than treating the known zero-filled result as proof
+that kill-on-close itself failed. A future Wine version that returns the
+configured flags will make this diagnostic pass automatically. This remains
+a real compatibility gap to track, not a claim of full Job Object support.
 
 This batch does not test CPU, memory, I/O, nested-job, breakaway, completion-port,
 or job notification policies. Those remain separate compatibility work.

@@ -429,7 +429,7 @@ run_job_object_limit_query_diagnostic() {
 
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         timeout 45s wine "$executable" --query-limit-readback 2>&1)"; then
-        printf 'FAIL: %s\\n%s\\n' "$label" "$output" >&2
+        printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
@@ -437,16 +437,16 @@ run_job_object_limit_query_diagnostic() {
     if [[ "$output" == *"NEXAOS_JOB_OBJECT_LIMIT_QUERY_OK"* ]]; then
         PASSED=$((PASSED + 1))
         OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
-        printf 'PASS: %s\\n' "$label"
+        printf 'PASS: %s\n' "$label"
         return 0
     fi
     if [[ "$output" == *"NEXAOS_JOB_OBJECT_LIMIT_QUERY_UNSUPPORTED"* ]]; then
         SKIPPED=$((SKIPPED + 1))
         OPTIONAL_SKIPPED=$((OPTIONAL_SKIPPED + 1))
-        printf 'SKIP: %s — %s\\n' "$label" "$output"
+        printf 'SKIP: %s — %s\n' "$label" "$output"
         return 0
     fi
-    printf 'FAIL: %s did not report a verified result or an explicit unsupported result\\n%s\\n' "$label" "$output" >&2
+    printf 'FAIL: %s did not report a verified result or an explicit unsupported result\n%s\n' "$label" "$output" >&2
     FAILED=$((FAILED + 1))
     OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
     return 1
