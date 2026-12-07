@@ -112,6 +112,110 @@ class NexaAppInspectorTests(unittest.TestCase):
             {"static_or_delay_load_pe_import"},
         )
 
+    def test_assesses_native_runtime_dlls_in_app_directory_and_selected_prefix(self) -> None:
+        output = self.report(imports=[
+            {"name": "MSVCP140.dll", "symbols": []},
+            {"name": "VCRUNTIME140_1.dll", "symbols": []},
+        ])
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        prefix = self.root / "prefix"
+        system32 = prefix / "drive_c" / "windows" / "system32"
+        system32.mkdir(parents=True)
+        (self.executable.parent / "msvcp140.dll").write_bytes(b"app-local")
+        (system32 / "vcruntime140_1.dll").write_bytes(b"prefix-runtime")
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("native assessment must be read-only")
+        ).assess_native_runtime_requirements(
+            self.executable, prefix, hints, "win64"
+        )
+        self.assertEqual(assessment.status, "imports_present")
+        self.assertEqual(
+            assessment.runtimes[0].available_libraries,
+            ("msvcp140.dll", "vcruntime140_1.dll"),
+        )
+        self.assertEqual(assessment.runtimes[0].missing_libraries, ())
+
+    def test_assesses_x86_runtime_imports_in_syswow64_of_win64_prefix(self) -> None:
+        output = self.report(
+            machine="x86", machine_raw=0x014C,
+            imports=[{"name": "MSVCR120.dll", "symbols": []}],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        prefix = self.root / "prefix"
+        syswow64 = prefix / "drive_c" / "windows" / "syswow64"
+        system32 = prefix / "drive_c" / "windows" / "system32"
+        syswow64.mkdir(parents=True)
+        system32.mkdir(parents=True)
+        (syswow64 / "msvcr120.dll").write_bytes(b"x86-runtime")
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("native assessment must be read-only")
+        ).assess_native_runtime_requirements(
+            self.executable, prefix, hints, "win64"
+        )
+        self.assertEqual(assessment.status, "imports_present")
+        self.assertIn("syswow64", assessment.searched_locations[1])
+        self.assertEqual(assessment.runtimes[0].available_libraries, ("msvcr120.dll",))
+
+    def test_reports_missing_native_imports_without_installing_anything(self) -> None:
+        output = self.report(imports=[
+            {"name": "MSVCP140.dll", "symbols": []},
+        ])
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        prefix = self.root / "prefix"
+        (prefix / "drive_c" / "windows" / "system32").mkdir(parents=True)
+
+        assessment = self.inspector(
+            lambda *_args, **_kwargs: self.fail("native assessment must not execute a process")
+        ).assess_native_runtime_requirements(
+            self.executable, prefix, hints, "win64"
+        )
+        self.assertEqual(assessment.status, "missing_imports")
+        self.assertEqual(assessment.runtimes[0].missing_libraries, ("msvcp140.dll",))
+        self.assertIn("not found", assessment.summary)
+
+    def test_rejects_unsafe_prefix_and_wrong_architecture_for_native_assessment(self) -> None:
+        output = self.report(imports=[
+            {"name": "MSVCP140.dll", "symbols": []},
+        ])
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        prefix = self.root / "prefix"
+        (prefix / "drive_c" / "windows" / "system32").mkdir(parents=True)
+        inspector = self.inspector(
+            lambda *_args, **_kwargs: self.fail("native assessment must be read-only")
+        )
+        self.assertEqual(
+            inspector.assess_native_runtime_requirements(
+                self.executable, prefix, hints, "win32"
+            ).status,
+            "prefix_unavailable",
+        )
+        linked_prefix = self.root / "linked-prefix"
+        linked_prefix.symlink_to(prefix, target_is_directory=True)
+        self.assertEqual(
+            inspector.assess_native_runtime_requirements(
+                self.executable, linked_prefix, hints, "win64"
+            ).status,
+            "prefix_unavailable",
+        )
+
     def test_detects_direct3d9_to11_from_static_imports(self) -> None:
         output = self.report(imports=[
             {"name": "kernel32.dll", "symbols": []},
