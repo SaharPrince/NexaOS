@@ -66,7 +66,7 @@ prefixes. It verified a local duplex connection, byte-mode handle state,
 buffer metadata, exact bidirectional payloads, server completion, and clean
 disconnect.
 
-## Process-management coverage and known Wine gap
+## Latest validated CNG batch\n\nOn commit `6262ec8cc7bcc4ed18f8a0bd359eea962e959ac3`, the Wine job reported\n**64 total; 62 passed; 2 skipped; 0 failed**. The CNG known-answer suite\npassed in both x86 and x64 prefixes, including HMAC-SHA256,\nPBKDF2-HMAC-SHA1, AES-CBC, and AES-GCM. The two skips are the documented\nJob Object extended-limit readback gap, not CNG failures. This is runtime\ncompatibility evidence, not cryptographic module certification or FIPS validation.\n\n## Process-management coverage and known Wine gap
 
 The owned x86/x64 Job Object fixture verifies `SetInformationJobObject` accepts
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigns a suspended child, checks
