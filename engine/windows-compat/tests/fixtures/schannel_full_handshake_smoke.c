@@ -81,7 +81,8 @@ static int create_server_certificate(PCCERT_CONTEXT *certificate,
     }
     container_created = TRUE;
 
-    if (!CryptGenKey(*provider, AT_SIGNATURE,
+    /* Schannel server credentials require the certificate's AT_KEYEXCHANGE key. */
+    if (!CryptGenKey(*provider, AT_KEYEXCHANGE,
                      (2048u << 16) | CRYPT_EXPORTABLE, key)) {
         report_win32_error("CryptGenKey(RSA-2048 server certificate)");
         goto cleanup;
@@ -112,7 +113,7 @@ static int create_server_certificate(PCCERT_CONTEXT *certificate,
         (LPWSTR)MS_ENH_RSA_AES_PROV_W;
     key_provider_info.dwProvType = PROV_RSA_AES;
     key_provider_info.dwFlags = 0;
-    key_provider_info.dwKeySpec = AT_SIGNATURE;
+    key_provider_info.dwKeySpec = AT_KEYEXCHANGE;
     /* This CSP supports the SHA-256 signature algorithm selected below. */
     signature_algorithm.pszObjId = (LPSTR)szOID_RSA_SHA256RSA;
 
