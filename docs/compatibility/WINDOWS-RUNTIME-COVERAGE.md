@@ -128,7 +128,8 @@ integrity, and stream semantics on both peers, and requires both contexts to
 finish successfully.
 
 The server certificate is generated at runtime with a short-lived RSA-2048
-CryptoAPI key container. The container is process-specific and deleted during
+CryptoAPI key container and an `AT_KEYEXCHANGE` key, as required for Schannel
+server credentials. The container is process-specific and deleted during
 cleanup; the private key is not written to the repository or exported. The
 client uses manual credential validation, retrieves the remote certificate,
 builds a chain using only a private in-memory exclusive-root store containing
