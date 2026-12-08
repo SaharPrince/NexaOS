@@ -74,8 +74,8 @@ static int create_server_certificate(PCCERT_CONTEXT *certificate,
         report_win32_error("MultiByteToWideChar(key-container name)");
         goto cleanup;
     }
-    if (!CryptAcquireContextA(provider, container_name, MS_ENHANCED_PROV_A,
-                              PROV_RSA_FULL, CRYPT_NEWKEYSET)) {
+    if (!CryptAcquireContextA(provider, container_name, MS_ENH_RSA_AES_PROV_A,
+                              PROV_RSA_AES, CRYPT_NEWKEYSET)) {
         report_win32_error("CryptAcquireContextA(create temporary server key container)");
         goto cleanup;
     }
@@ -109,10 +109,11 @@ static int create_server_certificate(PCCERT_CONTEXT *certificate,
 
     key_provider_info.pwszContainerName = wide_container;
     key_provider_info.pwszProvName =
-        (LPWSTR)L"Microsoft Enhanced Cryptographic Provider v1.0";
-    key_provider_info.dwProvType = PROV_RSA_FULL;
+        (LPWSTR)MS_ENH_RSA_AES_PROV_W;
+    key_provider_info.dwProvType = PROV_RSA_AES;
     key_provider_info.dwFlags = 0;
     key_provider_info.dwKeySpec = AT_SIGNATURE;
+    /* This CSP supports the SHA-256 signature algorithm selected below. */
     signature_algorithm.pszObjId = (LPSTR)szOID_RSA_SHA256RSA;
 
     *certificate = CertCreateSelfSignCertificate(
@@ -145,7 +146,7 @@ cleanup:
         {
             HCRYPTPROV delete_provider = 0;
             CryptAcquireContextA(&delete_provider, container_name,
-                                 MS_ENHANCED_PROV_A, PROV_RSA_FULL,
+                                 MS_ENH_RSA_AES_PROV_A, PROV_RSA_AES,
                                  CRYPT_DELETEKEYSET);
         }
     }
@@ -162,7 +163,7 @@ static void delete_server_key_container(HCRYPTPROV *provider,
     if (container_name != NULL && container_name[0] != '\0') {
         HCRYPTPROV delete_provider = 0;
         CryptAcquireContextA(&delete_provider, container_name,
-                             MS_ENHANCED_PROV_A, PROV_RSA_FULL,
+                             MS_ENH_RSA_AES_PROV_A, PROV_RSA_AES,
                              CRYPT_DELETEKEYSET);
     }
 }
