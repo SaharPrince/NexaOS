@@ -19,7 +19,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 provider discovery, object/hash length queries, hash lifecycle and known-answer verification |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC known-answer encryption/decryption; authenticated AES-GCM encryption/decryption, tag-length property, and known-answer ciphertext/tag (new x86/x64 fixture pending current-head CI) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
@@ -44,6 +44,17 @@ The Wine job reported **50 passed, 0 skipped, 0 failed** in run
 https://github.com/SaharPrince/NexaOS/actions/runs/47635394523.
 The runner sets `C.UTF-8` explicitly so the Unicode path fixture exercises
 wide-character conversion under a deterministic UTF-8 locale.
+
+The new CNG fixture uses deterministic known-answer checks. The CBC and GCM
+vectors are also present in the Wine 10.0 bcrypt conformance suite; the HMAC
+and PBKDF2 checks follow RFC 4231 and RFC 6070 vectors. Microsoft documents
+CBC and GCM as supported CNG modes, with GCM requiring Vista SP1 or later.
+The fixture verifies implementation behavior; it is not a cryptographic
+module certification or a claim of FIPS validation. Current-head execution
+results must be recorded separately from the earlier SHA-256-only baseline.
+See [Wine 10.0 bcrypt tests](https://github.com/wine-mirror/wine/blob/b073859675060c9211fcbccfd90e4e87520dc2c2/dlls/bcrypt/tests/bcrypt.c),
+[Microsoft CNG modes](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-features),
+and [Microsoft PBKDF2](https://learn.microsoft.com/en-us/windows/desktop/api/bcrypt/nf-bcrypt-bcryptderivekeypbkdf2).
 
 The offline certificate-chain and SSL hostname-policy fixture uses only an
 embedded test root in a private in-memory store; it does not alter the host
@@ -199,7 +210,8 @@ not a security attestation or proof of compatibility.
 
 After this batch is validated, expand the shared compatibility matrix around
 full Schannel TLS handshakes and system trust-store/revocation behavior,
-additional CNG primitives, process/job semantics, persistent COM registry/DLL activation, service-control
+CNG asymmetric signatures/key import and additional KDFs, extended job-limit
+query semantics, persistent COM registry/DLL activation, service-control
 behavior where supported, display/input/audio
 devices, and suspend/resume.
 Prioritize APIs used by many applications rather than implementing features
