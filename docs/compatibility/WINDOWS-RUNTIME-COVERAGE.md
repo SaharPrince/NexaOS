@@ -19,7 +19,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 signing, public-key blob export/import, verification and modified-digest rejection (new x86/x64 fixture pending CI) |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and ECDSA P-256 SHA-256 signing, public-key blob export/import, verification and modified-digest rejection (RSA passed both architectures on 2026-12-08; ECDSA added in this batch) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
@@ -30,7 +30,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
 | GDI | Drawing, fonts, text and pixel readback |
 | Shell | Known-folder APIs and shell-link save/load round-trip |
-| COM/OLE | Automation variants, BSTR conversion, SAFEARRAY, IStream read/write/seek, shell COM objects; custom local class-object registration/activation, QueryInterface, method dispatch and revocation (new fixture pending CI) |
+| COM/OLE | Automation variants, BSTR conversion, SAFEARRAY, IStream read/write/seek, shell COM objects; custom local class-object registration/activation, QueryInterface, method dispatch and revocation (x86/x64 Wine CI passed on 2026-12-08) |
 | Networking | Winsock 2.2 local TCP client/server round-trip; named-pipe duplex byte-mode IPC, state discovery, bidirectional payload round-trip and disconnect (x86/x64 Wine CI passed) |
 | Dynamic module loading | Owned x86/x64 executables call `LoadLibraryW`/`GetProcAddress` for a companion DLL; Wine `+loaddll` must report the module, with a 1 MiB log cap and 45-second timeout; no API relay trace |
 | Multimedia | WinMM audio-device capability discovery and multimedia timer APIs |
@@ -68,7 +68,16 @@ prefixes. It verified a local duplex connection, byte-mode handle state,
 buffer metadata, exact bidirectional payloads, server completion, and clean
 disconnect.
 
-## Latest validated CNG batch\n\nOn commit `6262ec8cc7bcc4ed18f8a0bd359eea962e959ac3`, the Wine job reported\n**64 total; 62 passed; 2 skipped; 0 failed**. The CNG known-answer suite\npassed in both x86 and x64 prefixes, including HMAC-SHA256,\nPBKDF2-HMAC-SHA1, AES-CBC, and AES-GCM. The two skips are the documented\nJob Object extended-limit readback gap, not CNG failures. This is runtime\ncompatibility evidence, not cryptographic module certification or FIPS validation.\n\n## CNG RSA signature and public-key-import coverage
+## Latest validated CNG symmetric-crypto batch
+
+On commit `6262ec8cc7bcc4ed18f8a0bd359eea962e959ac3`, the Wine job reported
+**64 total; 62 passed; 2 skipped; 0 failed**. The CNG known-answer suite
+passed in both x86 and x64 prefixes, including HMAC-SHA256,
+PBKDF2-HMAC-SHA1, AES-CBC, and AES-GCM. The two skips are the documented
+Job Object extended-limit readback gap, not CNG failures. This is runtime
+compatibility evidence, not cryptographic module certification or FIPS validation.
+
+## CNG RSA signature and public-key-import coverage
 
 A separate x86/x64 fixture generates an ephemeral 2048-bit RSA key pair using
 CNG, hashes a fixed test message with SHA-256, signs the digest with RSA
@@ -79,13 +88,35 @@ verification to reject it. The private key is never exported or persisted;
 all key handles and temporary buffers are released and sensitive buffers are
 cleared on exit. This is a compatibility test of CNG asymmetric operations,
 not a production key-management design, cryptographic-module certification,
-or a FIPS validation claim. Current-head Wine execution is pending.
+or a FIPS validation claim. The RSA portion passed on both x86 and x64 Wine on commit `6ebb48a3f60697ccbfb1171d008264446a3f3cca`; the Wine run reported 70 total, 68 passed, 2 skipped, and 0 failed. The two skips were the Job Object extended-limit readback diagnostic. The ECDSA P-256 addition in the next section is pending validation on its own commit.
 
 The flow follows Microsoft's documented [`BCryptGenerateKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgeneratekeypair),
 [`BCryptFinalizeKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptfinalizekeypair),
 [`BCryptSignHash`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptsignhash),
 [`BCryptExportKey`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptexportkey),
 [`BCryptImportKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptimportkeypair),
+and [`BCryptVerifySignature`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature).
+
+
+## CNG ECDSA P-256 signature and public-key-import coverage
+
+The x86/x64 asymmetric-signature fixture also generates an ephemeral
+ECDSA P-256 key pair, hashes a fixed message with SHA-256, creates a
+64-byte ECDSA signature, exports the public key as
+`BCRYPT_ECCPUBLIC_BLOB`, imports it into a separate key handle, and verifies
+the signature. It then changes the digest and requires verification to reject
+it. The fixture validates the P-256 public-blob magic and 32-byte coordinate
+size, never exports or persists the private key, and clears the temporary
+signature, public blob, and digest buffers. This is an API compatibility
+smoke, not cryptographic-module certification or FIPS validation. Current-head
+Wine execution is pending.
+
+The flow uses Microsoft's documented
+[`BCryptGenerateKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgeneratekeypair),
+[`BCryptFinalizeKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptfinalizekeypair),
+[`BCryptSignHash`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptsignhash),
+[`BCryptExportKey`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptexportkey),
+[`BCryptImportKeyPair`](https://learn.microsoft.com/en-us/windows/desktop/api/bcrypt/nf-bcrypt-bcryptimportkeypair),
 and [`BCryptVerifySignature`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature).
 
 ## Schannel handshake-initiation coverage
@@ -141,18 +172,22 @@ or job notification policies. Those remain separate compatibility work.
 
 ## Baseline evidence and limitations
 
-The latest fully validated commit is
-`c23fa3e3e646bd911a650f821a7dad97ac6550e3`. Its real Wine 32-bit/64-bit
-smoke passed **52/52 checks, 0 skipped, 0 failed**, including checksum-pinned
-7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1, owned Win32/API and named
-pipe IPC fixtures, DPAPI, WinHTTP, WinINet, CryptoAPI and certificate-policy
-fixtures, MSI lifecycle checks, Direct3D 9/10/11/12, DXVK, and
-VKD3D-Proton 3.2.
+The prior validated checkpoint before the ECDSA expansion was
+`6ebb48a3f60697ccbfb1171d008264446a3f3cca`. Its real Wine 32-bit/64-bit
+smoke passed **70 total; 68 passed; 2 skipped; 0 failed**. This included the
+Win32/API and COM fixtures, CNG symmetric known-answer tests, RSA-2048
+PKCS#1 signing/public-key export-import/verification, DPAPI, WinHTTP, WinINet,
+CryptoAPI and certificate-policy fixtures, Schannel ClientHello generation,
+MSI lifecycle checks, Direct3D 9/10/11/12, DXVK, and VKD3D-Proton 3.2.
+The two skips were only the documented Job Object extended-limit readback
+diagnostic in each architecture; the behavioral kill-on-close tests passed.
 
-The same commit passed desktop validation without building an ISO, Linux and
-Windows Rust tests, formatting, Clippy with warnings denied, external PE layout
-validation, Linux and Windows PE corpus validation, parser fuzz smoke,
-dependency audit, and read-only EAC Linux v2 host preflight.
+That checkpoint also passed all seven required PR workflows: desktop
+validation, Rust checks, PE parser fuzz smoke, dependency security audit,
+anti-cheat compatibility preflight, real-world PE corpus validation, and
+Windows compatibility smoke. Its pinned UMU-managed Proton job also executed
+the x64 Windows GUI fixture successfully. The new ECDSA extension in this
+commit remains pending its own validation.
 
 This is CI evidence for the listed software versions and test environment. It
 does not establish universal Windows API coverage, every .NET version, every
@@ -252,7 +287,7 @@ not a security attestation or proof of compatibility.
 
 After this batch is validated, expand the shared compatibility matrix around
 complete Schannel client/server TLS handshakes, server-certificate validation, encrypted application-data round-trips, and system trust-store/revocation behavior,
-additional CNG signature modes (RSA-PSS and ECDSA), key-import edge cases, and additional KDFs, extended job-limit
+additional CNG signature modes (RSA-PSS), ECDSA P-384/P-521, key-import edge cases, and additional KDFs, extended job-limit
 query semantics, persistent COM registry/DLL activation, service-control
 behavior where supported, display/input/audio
 devices, and suspend/resume.

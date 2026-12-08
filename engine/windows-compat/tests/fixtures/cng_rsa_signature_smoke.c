@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define SUCCESS_MARKER "NEXAOS_CNG_RSA_SIGNATURE_OK"
+#define SUCCESS_MARKER "NEXAOS_CNG_ASYMMETRIC_SIGNATURE_OK"
 #define MAX_RSA_BLOB_BYTES 4096u
 #define MAX_SIGNATURE_BYTES 8192u
 
@@ -235,9 +235,118 @@ cleanup:
     return success;
 }
 
+
+static int test_ecdsa_p256_sha256_sign_export_import_verify(void)
+{
+    static const UCHAR message[] =
+        "NexaOS CNG ECDSA P-256 SHA-256 public-key import compatibility probe v1";
+    BCRYPT_ALG_HANDLE algorithm = NULL;
+    BCRYPT_KEY_HANDLE private_key = NULL;
+    BCRYPT_KEY_HANDLE imported_public_key = NULL;
+    UCHAR signature[128] = {0};
+    UCHAR public_blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64] = {0};
+    UCHAR digest[32] = {0};
+    UCHAR altered_digest[32] = {0};
+    ULONG signature_length = 0;
+    ULONG public_blob_length = 0;
+    NTSTATUS status;
+    BCRYPT_ECCKEY_BLOB *ecc_header = (BCRYPT_ECCKEY_BLOB *)public_blob;
+    int success = 0;
+
+    if (!hash_message_sha256(message, (ULONG)(sizeof(message) - 1), digest))
+        goto cleanup;
+
+    status = BCryptOpenAlgorithmProvider(
+        &algorithm, BCRYPT_ECDSA_P256_ALGORITHM, NULL, 0
+    );
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptOpenAlgorithmProvider(ECDSA-P256)", status);
+        goto cleanup;
+    }
+
+    status = BCryptGenerateKeyPair(algorithm, &private_key, 256, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptGenerateKeyPair(ECDSA-P256)", status);
+        goto cleanup;
+    }
+
+    status = BCryptFinalizeKeyPair(private_key, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptFinalizeKeyPair(ECDSA-P256)", status);
+        goto cleanup;
+    }
+
+    status = BCryptSignHash(private_key, NULL,
+                            digest, (ULONG)sizeof(digest),
+                            signature, (ULONG)sizeof(signature),
+                            &signature_length, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptSignHash(ECDSA-P256 SHA-256)", status);
+        goto cleanup;
+    }
+    if (signature_length != 64) {
+        fprintf(stderr, "ECDSA-P256 signature length was not 64 bytes\n");
+        goto cleanup;
+    }
+
+    status = BCryptExportKey(private_key, NULL, BCRYPT_ECCPUBLIC_BLOB,
+                             public_blob, (ULONG)sizeof(public_blob),
+                             &public_blob_length, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptExportKey(ECDSA-P256 public blob)", status);
+        goto cleanup;
+    }
+    if (public_blob_length != sizeof(public_blob) ||
+        ecc_header->dwMagic != BCRYPT_ECDSA_PUBLIC_P256_MAGIC ||
+        ecc_header->cbKey != 32) {
+        fprintf(stderr, "ECDSA-P256 public blob header or size was invalid\n");
+        goto cleanup;
+    }
+
+    status = BCryptImportKeyPair(algorithm, NULL, BCRYPT_ECCPUBLIC_BLOB,
+                                 &imported_public_key, public_blob,
+                                 public_blob_length, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptImportKeyPair(ECDSA-P256 public blob)", status);
+        goto cleanup;
+    }
+
+    status = BCryptVerifySignature(imported_public_key, NULL,
+                                   digest, (ULONG)sizeof(digest),
+                                   signature, signature_length, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptVerifySignature(imported ECDSA-P256 public key)", status);
+        goto cleanup;
+    }
+
+    memcpy(altered_digest, digest, sizeof(altered_digest));
+    altered_digest[0] ^= 0x80;
+    status = BCryptVerifySignature(imported_public_key, NULL,
+                                   altered_digest, (ULONG)sizeof(altered_digest),
+                                   signature, signature_length, 0);
+    if (BCRYPT_SUCCESS(status)) {
+        fprintf(stderr, "ECDSA signature verification accepted a modified digest\n");
+        goto cleanup;
+    }
+
+    success = 1;
+
+cleanup:
+    if (imported_public_key != NULL) BCryptDestroyKey(imported_public_key);
+    if (private_key != NULL) BCryptDestroyKey(private_key);
+    if (algorithm != NULL) BCryptCloseAlgorithmProvider(algorithm, 0);
+    SecureZeroMemory(public_blob, sizeof(public_blob));
+    SecureZeroMemory(signature, sizeof(signature));
+    SecureZeroMemory(digest, sizeof(digest));
+    SecureZeroMemory(altered_digest, sizeof(altered_digest));
+    return success;
+}
+
 int main(void)
 {
     if (!test_rsa_sha256_sign_export_import_verify())
+        return 1;
+    if (!test_ecdsa_p256_sha256_sign_export_import_verify())
         return 1;
 
     puts(SUCCESS_MARKER);

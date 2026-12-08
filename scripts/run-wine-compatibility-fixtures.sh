@@ -1100,8 +1100,8 @@ run_architecture() {
     run_program "$label CNG HMAC-SHA256/PBKDF2-HMAC-SHA1/AES-CBC/AES-GCM known-answer suite" \
         "$FIXTURE_DIR/cng-crypto-$suffix.exe" "NEXAOS_CNG_CRYPTO_OK" \
         "$prefix" "$architecture" || true
-    run_program "$label CNG RSA-2048 SHA-256 sign/public export-import/verify/tamper rejection" \
-        "$FIXTURE_DIR/cng-rsa-signature-$suffix.exe" "NEXAOS_CNG_RSA_SIGNATURE_OK" \
+    run_program "$label CNG RSA-2048 PKCS#1 and ECDSA-P256 SHA-256 sign/public export-import/verify/tamper rejection" \
+        "$FIXTURE_DIR/cng-rsa-signature-$suffix.exe" "NEXAOS_CNG_ASYMMETRIC_SIGNATURE_OK" \
         "$prefix" "$architecture" || true
     run_program "$label Windows Job Object membership/accounting/kill-on-close" \
         "$FIXTURE_DIR/job-object-$suffix.exe" "NEXAOS_JOB_OBJECT_SEMANTICS_OK" \
