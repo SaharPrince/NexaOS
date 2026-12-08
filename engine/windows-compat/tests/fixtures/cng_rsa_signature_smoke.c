@@ -156,13 +156,15 @@ static int test_rsa_sha256_sign_export_import_verify(void)
 
     status = BCryptExportKey(private_key, NULL, BCRYPT_RSAPUBLIC_BLOB,
                              NULL, 0, &public_blob_length, 0);
-    if ((status != STATUS_BUFFER_TOO_SMALL && !BCRYPT_SUCCESS(status)) ||
-        public_blob_length < sizeof(BCRYPT_RSAKEY_BLOB) ||
+    /* CNG's documented size-query form succeeds with a NULL output buffer
+       and cbOutput == 0; accept success and validate the returned bound. */
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptExportKey(RSA public blob size query)", status);
+        goto cleanup;
+    }
+    if (public_blob_length < sizeof(BCRYPT_RSAKEY_BLOB) ||
         public_blob_length > MAX_RSA_BLOB_BYTES) {
-        if (!BCRYPT_SUCCESS(status) && status != STATUS_BUFFER_TOO_SMALL)
-            fail_status("BCryptExportKey(RSA public blob size query)", status);
-        else
-            fprintf(stderr, "RSA public blob size was outside the fixture bounds\n");
+        fprintf(stderr, "RSA public blob size was outside the fixture bounds\n");
         goto cleanup;
     }
 
