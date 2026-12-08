@@ -78,6 +78,8 @@ for fixture in \
     hello-x64.exe hello-x86.exe \
     dynamic-load-smoke-x64.exe dynamic-load-smoke-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
+    cng-crypto-x64.exe cng-crypto-x86.exe \
+    cng-rsa-signature-x64.exe cng-rsa-signature-x86.exe \
     named-pipe-ipc-x64.exe named-pipe-ipc-x86.exe \
     com-class-activation-x64.exe com-class-activation-x86.exe \
     dpapi-x64.exe dpapi-x86.exe \
@@ -1098,6 +1100,9 @@ run_architecture() {
     run_program "$label CNG HMAC-SHA256/PBKDF2-HMAC-SHA1/AES-CBC/AES-GCM known-answer suite" \
         "$FIXTURE_DIR/cng-crypto-$suffix.exe" "NEXAOS_CNG_CRYPTO_OK" \
         "$prefix" "$architecture" || true
+    run_program "$label CNG RSA-2048 SHA-256 sign/public export-import/verify/tamper rejection" \
+        "$FIXTURE_DIR/cng-rsa-signature-$suffix.exe" "NEXAOS_CNG_RSA_SIGNATURE_OK" \
+        "$prefix" "$architecture" || true
     run_program "$label Windows Job Object membership/accounting/kill-on-close" \
         "$FIXTURE_DIR/job-object-$suffix.exe" "NEXAOS_JOB_OBJECT_SEMANTICS_OK" \
         "$prefix" "$architecture" || true
@@ -1183,7 +1188,7 @@ printf 'NexaOS Compatibility Test Lab\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Scope: 46 project-owned PE test programs, 2 dynamic-load probe DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 48 project-owned PE test programs, 2 dynamic-load probe DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 credential acquisition and first ClientHello token only; no completed peer handshake in this fixture\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
