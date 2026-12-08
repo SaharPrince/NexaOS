@@ -19,7 +19,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC known-answer encryption/decryption; authenticated AES-GCM encryption/decryption, tag-length property, and known-answer ciphertext/tag (new x86/x64 fixture pending current-head CI) |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 signing, public-key blob export/import, verification and modified-digest rejection (new x86/x64 fixture pending CI) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
@@ -68,7 +68,27 @@ prefixes. It verified a local duplex connection, byte-mode handle state,
 buffer metadata, exact bidirectional payloads, server completion, and clean
 disconnect.
 
-## Latest validated CNG batch\n\nOn commit `6262ec8cc7bcc4ed18f8a0bd359eea962e959ac3`, the Wine job reported\n**64 total; 62 passed; 2 skipped; 0 failed**. The CNG known-answer suite\npassed in both x86 and x64 prefixes, including HMAC-SHA256,\nPBKDF2-HMAC-SHA1, AES-CBC, and AES-GCM. The two skips are the documented\nJob Object extended-limit readback gap, not CNG failures. This is runtime\ncompatibility evidence, not cryptographic module certification or FIPS validation.\n\n## Schannel handshake-initiation coverage
+## Latest validated CNG batch\n\nOn commit `6262ec8cc7bcc4ed18f8a0bd359eea962e959ac3`, the Wine job reported\n**64 total; 62 passed; 2 skipped; 0 failed**. The CNG known-answer suite\npassed in both x86 and x64 prefixes, including HMAC-SHA256,\nPBKDF2-HMAC-SHA1, AES-CBC, and AES-GCM. The two skips are the documented\nJob Object extended-limit readback gap, not CNG failures. This is runtime\ncompatibility evidence, not cryptographic module certification or FIPS validation.\n\n## CNG RSA signature and public-key-import coverage
+
+A separate x86/x64 fixture generates an ephemeral 2048-bit RSA key pair using
+CNG, hashes a fixed test message with SHA-256, signs the digest with RSA
+PKCS#1 v1.5, exports only the public key as `BCRYPT_RSAPUBLIC_BLOB`, imports
+that public key into a separate key handle, and verifies the signature with
+that imported key. It then changes the digest and requires signature
+verification to reject it. The private key is never exported or persisted;
+all key handles and temporary buffers are released and sensitive buffers are
+cleared on exit. This is a compatibility test of CNG asymmetric operations,
+not a production key-management design, cryptographic-module certification,
+or a FIPS validation claim. Current-head Wine execution is pending.
+
+The flow follows Microsoft's documented [`BCryptGenerateKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgeneratekeypair),
+[`BCryptFinalizeKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptfinalizekeypair),
+[`BCryptSignHash`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptsignhash),
+[`BCryptExportKey`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptexportkey),
+[`BCryptImportKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptimportkeypair),
+and [`BCryptVerifySignature`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature).
+
+## Schannel handshake-initiation coverage
 
 The new x86/x64 fixture acquires outbound credentials from the Schannel SSPI
 package with TLS 1.2 explicitly selected, then calls
@@ -232,7 +252,7 @@ not a security attestation or proof of compatibility.
 
 After this batch is validated, expand the shared compatibility matrix around
 complete Schannel client/server TLS handshakes, server-certificate validation, encrypted application-data round-trips, and system trust-store/revocation behavior,
-CNG asymmetric signatures/key import and additional KDFs, extended job-limit
+additional CNG signature modes (RSA-PSS and ECDSA), key-import edge cases, and additional KDFs, extended job-limit
 query semantics, persistent COM registry/DLL activation, service-control
 behavior where supported, display/input/audio
 devices, and suspend/resume.
