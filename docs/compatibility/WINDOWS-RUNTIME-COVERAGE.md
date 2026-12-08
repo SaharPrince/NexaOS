@@ -129,7 +129,10 @@ finish successfully.
 
 The server certificate is generated at runtime with a short-lived RSA-2048
 CryptoAPI key container and an `AT_KEYEXCHANGE` key, as required for Schannel
-server credentials. The container is process-specific and deleted during
+server credentials. After certificate creation, the transient key handle is
+destroyed and the provider context is released before Schannel credential
+acquisition so the named private-key container is persisted and can be
+reopened by Schannel. The container is process-specific and deleted during
 cleanup; the private key is not written to the repository or exported. The
 client uses manual credential validation, retrieves the remote certificate,
 builds a chain using only a private in-memory exclusive-root store containing
