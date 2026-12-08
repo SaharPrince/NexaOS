@@ -85,6 +85,7 @@ for fixture in \
     wininet-loopback-x64.exe wininet-loopback-x86.exe \
     cryptoapi-sha256-x64.exe cryptoapi-sha256-x86.exe \
     certificate-tls-policy-x64.exe certificate-tls-policy-x86.exe \
+    scm-readonly-x64.exe scm-readonly-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
@@ -1116,6 +1117,8 @@ run_architecture() {
         "NEXAOS_CRYPTOAPI_SHA256_OK" "$prefix" "$architecture" || true
     run_program "$label certificate chain and SSL hostname policy" "$FIXTURE_DIR/certificate-tls-policy-$suffix.exe" \
         "NEXAOS_CERTIFICATE_TLS_POLICY_OK" "$prefix" "$architecture" || true
+    run_program "$label read-only Service Control Manager enumeration/status" "$FIXTURE_DIR/scm-readonly-$suffix.exe" \
+        "NEXAOS_SCM_READONLY_ENUMERATION_OK" "$prefix" "$architecture" || true
     run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
         "$FIXTURE_DIR/winsock-loopback-$suffix.exe" "NEXAOS_WINSOCK_LOOPBACK_OK" \
         "$prefix" "$architecture" || true
