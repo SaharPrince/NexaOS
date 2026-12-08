@@ -78,10 +78,14 @@ int main(void) {
                     service, SC_STATUS_PROCESS_INFO, (LPBYTE)&status,
                     sizeof(status), &status_bytes
                 );
+                DWORD status_error = status_ok ? ERROR_SUCCESS : GetLastError();
                 CloseServiceHandle(service);
-                if (!status_ok || status_bytes < sizeof(status)) {
+                /* pcbBytesNeeded is defined for insufficient-buffer failure;
+                   its value is unspecified when QueryServiceStatusEx succeeds.
+                   Do not treat a zero/stale value as a short-buffer failure. */
+                if (!status_ok) {
                     fprintf(stderr, "QueryServiceStatusEx failed (Win32 error %lu)\n",
-                            (unsigned long)GetLastError());
+                            (unsigned long)status_error);
                     goto cleanup;
                 }
                 queried_service = TRUE;
