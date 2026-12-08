@@ -126,6 +126,7 @@ jobs:
           test -s engine/windows-compat/tests/fixtures/cng_rsa_signature_smoke.c
           test -s engine/windows-compat/tests/fixtures/scm_readonly_smoke.c
           test -s engine/windows-compat/tests/fixtures/schannel_client_hello_smoke.c
+          test -s engine/windows-compat/tests/fixtures/schannel_full_handshake_smoke.c
           test -s engine/windows-compat/tests/fixtures/win32_gui_smoke.c
           test -s engine/windows-compat/tests/fixtures/d3d9_smoke.c
           test -s engine/windows-compat/tests/fixtures/d3d11_smoke.c

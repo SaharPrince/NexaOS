@@ -31,6 +31,7 @@ WININET_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/wininet_loopback_
 CRYPTOAPI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/cryptoapi_sha256_smoke.c"
 CERT_TLS_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/certificate_tls_policy_smoke.c"
 SCHANNEL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/schannel_client_hello_smoke.c"
+SCHANNEL_FULL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/schannel_full_handshake_smoke.c"
 SCM_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/scm_readonly_smoke.c"
 GUI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gui_smoke.c"
 GDI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_gdi_smoke.c"
@@ -49,7 +50,7 @@ PDF_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/compatibility-smoke.p
 MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
 MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
 
-for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$CNG_SOURCE" "$CNG_RSA_SOURCE" "$JOB_OBJECT_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$SCM_SOURCE" "$SCHANNEL_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$DOTNET_REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
+for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$CNG_SOURCE" "$CNG_RSA_SOURCE" "$JOB_OBJECT_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$SCM_SOURCE" "$SCHANNEL_SOURCE" "$SCHANNEL_FULL_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$DOTNET_REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -87,6 +88,8 @@ x86_64-w64-mingw32-gcc -static -O2 "$CERT_TLS_SOURCE" -lcrypt32 -o "$OUTPUT_DIR/
 i686-w64-mingw32-gcc -static -O2 "$CERT_TLS_SOURCE" -lcrypt32 -o "$OUTPUT_DIR/certificate-tls-policy-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$SCHANNEL_SOURCE" -lsecur32 -lcrypt32 -o "$OUTPUT_DIR/schannel-client-hello-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$SCHANNEL_SOURCE" -lsecur32 -lcrypt32 -o "$OUTPUT_DIR/schannel-client-hello-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$SCHANNEL_FULL_SOURCE" -lsecur32 -lcrypt32 -ladvapi32 -o "$OUTPUT_DIR/schannel-full-handshake-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$SCHANNEL_FULL_SOURCE" -lsecur32 -lcrypt32 -ladvapi32 -o "$OUTPUT_DIR/schannel-full-handshake-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$SCM_SOURCE" -ladvapi32 -o "$OUTPUT_DIR/scm-readonly-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$SCM_SOURCE" -ladvapi32 -o "$OUTPUT_DIR/scm-readonly-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$GUI_SOURCE" -lcomctl32 -luser32 -o "$OUTPUT_DIR/win32-gui-x64.exe"
@@ -142,6 +145,7 @@ for fixture in \
     wininet-loopback-x64.exe wininet-loopback-x86.exe \
     cryptoapi-sha256-x64.exe cryptoapi-sha256-x86.exe \
     certificate-tls-policy-x64.exe certificate-tls-policy-x86.exe \
+    schannel-full-handshake-x64.exe schannel-full-handshake-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \

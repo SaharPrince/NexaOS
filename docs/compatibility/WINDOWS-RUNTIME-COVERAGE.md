@@ -24,7 +24,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
 | Certificate and SSL policy | Test-only root in an in-memory exclusive trust store, offline two-certificate chain construction, server-auth EKU, matching hostname acceptance, and exact `CERT_E_CN_NO_MATCH` rejection for a mismatched hostname; no TLS handshake |
-| Schannel SSPI | Outbound TLS 1.2 credential acquisition and bounded first-leg ClientHello token generation through `InitializeSecurityContext`; no peer handshake or application-data encryption yet (x86/x64 Wine CI passed) |
+| Schannel SSPI | Full in-process TLS 1.2 client/server SSPI handshake, server certificate validation against a private in-memory root, wrong-hostname rejection, and bidirectional encrypted application-data round-trips (new fixture pending current-head Wine CI); separate first-leg ClientHello smoke passed x86/x64 Wine |
 | Service Control Manager | Read-only SCM open, bounded service enumeration, and query of a returned service status; no service creation, configuration changes, start/stop, or deletion (x86/x64 Wine CI passed) |
 | WinHTTP | HTTP GET/200 response and bounded body read through a local loopback server with proxy disabled |
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
@@ -88,7 +88,7 @@ verification to reject it. The private key is never exported or persisted;
 all key handles and temporary buffers are released and sensitive buffers are
 cleared on exit. This is a compatibility test of CNG asymmetric operations,
 not a production key-management design, cryptographic-module certification,
-or a FIPS validation claim. The RSA portion passed on both x86 and x64 Wine on commit `6ebb48a3f60697ccbfb1171d008264446a3f3cca`; the Wine run reported 70 total, 68 passed, 2 skipped, and 0 failed. The two skips were the Job Object extended-limit readback diagnostic. The ECDSA P-256 addition in the next section is pending validation on its own commit.
+or a FIPS validation claim. The RSA portion passed on both x86 and x64 Wine on commit `6ebb48a3f60697ccbfb1171d008264446a3f3cca`; the Wine run reported 70 total, 68 passed, 2 skipped, and 0 failed. The two skips were the Job Object extended-limit readback diagnostic. The ECDSA P-256 fixture passed on both x86 and x64 Wine on commit `941470409af32620d9a5c7b93f6fe62b55747e63`; the Wine job reported 70 total, 68 passed, 2 skipped, and 0 failed. The two skips remain the Job Object extended-limit readback diagnostic.
 
 The flow follows Microsoft's documented [`BCryptGenerateKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgeneratekeypair),
 [`BCryptFinalizeKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptfinalizekeypair),
@@ -119,25 +119,36 @@ The flow uses Microsoft's documented
 [`BCryptImportKeyPair`](https://learn.microsoft.com/en-us/windows/desktop/api/bcrypt/nf-bcrypt-bcryptimportkeypair),
 and [`BCryptVerifySignature`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature).
 
-## Schannel handshake-initiation coverage
+## Schannel TLS client/server handshake and message protection
 
-The new x86/x64 fixture acquires outbound credentials from the Schannel SSPI
-package with TLS 1.2 explicitly selected, then calls
-`InitializeSecurityContext` for `nexaos-compat.local`. It verifies that the
-provider returns a bounded TLS handshake record containing a ClientHello and
-releases the allocated SSPI context/token resources. This exercises only the
-client first leg; it does **not** claim a peer handshake, server-certificate
-validation, negotiated cipher, or encrypted application-data exchange. Those
-remain required follow-up coverage before NexaOS can claim Schannel TLS
-compatibility.
+The new x86/x64 fixture performs a complete TLS 1.2 handshake between two
+Schannel SSPI contexts in the same process. It relays the opaque client and
+server tokens through a bounded eight-round exchange, requests confidentiality,
+integrity, and stream semantics on both peers, and requires both contexts to
+finish successfully.
 
-Microsoft documents the client token exchange and repeated
-`InitializeSecurityContext` calls in its [Schannel client handshake
-flow](https://learn.microsoft.com/en-us/windows/win32/secauthn/initializesecuritycontext--schannel)
-and [Schannel security-context creation](https://learn.microsoft.com/en-us/windows/win32/secauthn/creating-an-schannel-security-context).
-The subsequent record-protection stage uses `SECPKG_ATTR_STREAM_SIZES`,
-`EncryptMessage`, and `DecryptMessage`; see Microsoft's [Schannel
-EncryptMessage buffer contract](https://learn.microsoft.com/en-us/windows/win32/secauthn/encryptmessage--schannel).
+The server certificate is generated at runtime with a short-lived RSA-2048
+CryptoAPI key container. The container is process-specific and deleted during
+cleanup; the private key is not written to the repository or exported. The
+client uses manual credential validation, retrieves the remote certificate,
+builds a chain using only a private in-memory exclusive-root store containing
+the fixture certificate, accepts the expected
+`nexaos-compat.local` hostname, and requires SSL policy to reject a different
+hostname. No system certificate store is changed and no network access is
+used by this fixture.
+
+After the handshake, the client encrypts a bounded application payload and
+the server decrypts and compares it byte-for-byte. The server then performs
+the reverse exchange. Both use `SECPKG_ATTR_STREAM_SIZES`,
+`EncryptMessage`, and `DecryptMessage`; this is actual Schannel record
+protection, not only ClientHello construction. The test does not cover OS-wide
+trust-store policy, CRL/OCSP revocation, client certificates/mutual TLS,
+renegotiation, or all cipher suites. Current-head Wine execution is pending.
+
+The earlier ClientHello-only fixture remains separate: it acquires outbound
+TLS 1.2 credentials and validates the bounded first-leg handshake record.
+That smoke is useful as a small diagnostic but does not substitute for the
+full client/server and data-protection flow above.
 
 ## Process-management coverage and known Wine gap
 
@@ -286,7 +297,7 @@ not a security attestation or proof of compatibility.
 
 
 After this batch is validated, expand the shared compatibility matrix around
-complete Schannel client/server TLS handshakes, server-certificate validation, encrypted application-data round-trips, and system trust-store/revocation behavior,
+system trust-store and revocation behavior, Schannel client-certificate/mutual-TLS handling, renegotiation and cipher-suite coverage,
 additional CNG signature modes (RSA-PSS), ECDSA P-384/P-521, key-import edge cases, and additional KDFs, extended job-limit
 query semantics, persistent COM registry/DLL activation, service-control
 behavior where supported, display/input/audio
