@@ -623,6 +623,19 @@ int main(void)
                                    &server_key, key_container_name))
         goto cleanup;
 
+    /*
+     * Persist the named CAPI key container before Schannel acquires the
+     * certificate. Wine's RSA provider writes the private-key blob when its
+     * provider context is released; Schannel reopens that persisted key.
+     */
+    if (key_provider != 0) {
+        if (!CryptReleaseContext(key_provider, 0)) {
+            report_win32_error("CryptReleaseContext(persist temporary TLS server key)");
+            goto cleanup;
+        }
+        key_provider = 0;
+    }
+
     root_store = CertOpenStore(
         CERT_STORE_PROV_MEMORY, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
         0, CERT_STORE_CREATE_NEW_FLAG, NULL
