@@ -21,6 +21,7 @@ DYNAMIC_LOAD_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dynamic_load
 DYNAMIC_DLL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos_dynamic_probe.c"
 API_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/win32_api_smoke.c"
 CNG_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/cng_crypto_smoke.c"
+CNG_RSA_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/cng_rsa_signature_smoke.c"
 JOB_OBJECT_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/job_object_smoke.c"
 NAMED_PIPE_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/named_pipe_ipc_smoke.c"
 COM_CLASS_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_class_activation_smoke.c"
@@ -48,7 +49,7 @@ PDF_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/compatibility-smoke.p
 MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
 MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
 
-for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$CNG_SOURCE" "$JOB_OBJECT_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$SCM_SOURCE" "$SCHANNEL_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$DOTNET_REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
+for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$CNG_SOURCE" "$CNG_RSA_SOURCE" "$JOB_OBJECT_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$SCM_SOURCE" "$SCHANNEL_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$DOTNET_REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -66,6 +67,8 @@ x86_64-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -lbcrypt -o "$OUTPUT
 i686-w64-mingw32-gcc -static -O2 "$API_SOURCE" -ladvapi32 -lbcrypt -o "$OUTPUT_DIR/win32-api-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$CNG_SOURCE" -lbcrypt -o "$OUTPUT_DIR/cng-crypto-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$CNG_SOURCE" -lbcrypt -o "$OUTPUT_DIR/cng-crypto-x86.exe"
+x86_64-w64-mingw32-gcc -static -O2 "$CNG_RSA_SOURCE" -lbcrypt -o "$OUTPUT_DIR/cng-rsa-signature-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$CNG_RSA_SOURCE" -lbcrypt -o "$OUTPUT_DIR/cng-rsa-signature-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$JOB_OBJECT_SOURCE" -o "$OUTPUT_DIR/job-object-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$JOB_OBJECT_SOURCE" -o "$OUTPUT_DIR/job-object-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$NAMED_PIPE_SOURCE" -o "$OUTPUT_DIR/named-pipe-ipc-x64.exe"
