@@ -85,6 +85,7 @@ for fixture in \
     wininet-loopback-x64.exe wininet-loopback-x86.exe \
     cryptoapi-sha256-x64.exe cryptoapi-sha256-x86.exe \
     certificate-tls-policy-x64.exe certificate-tls-policy-x86.exe \
+    schannel-client-hello-x64.exe schannel-client-hello-x86.exe \
     scm-readonly-x64.exe scm-readonly-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
@@ -1117,6 +1118,8 @@ run_architecture() {
         "NEXAOS_CRYPTOAPI_SHA256_OK" "$prefix" "$architecture" || true
     run_program "$label certificate chain and SSL hostname policy" "$FIXTURE_DIR/certificate-tls-policy-$suffix.exe" \
         "NEXAOS_CERTIFICATE_TLS_POLICY_OK" "$prefix" "$architecture" || true
+    run_program "$label Schannel TLS 1.2 ClientHello generation" "$FIXTURE_DIR/schannel-client-hello-$suffix.exe" \
+        "NEXAOS_SCHANNEL_CLIENT_HELLO_OK" "$prefix" "$architecture" || true
     run_program "$label read-only Service Control Manager enumeration/status" "$FIXTURE_DIR/scm-readonly-$suffix.exe" \
         "NEXAOS_SCM_READONLY_ENUMERATION_OK" "$prefix" "$architecture" || true
     run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
@@ -1180,9 +1183,9 @@ printf 'NexaOS Compatibility Test Lab\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Scope: 44 project-owned PE test programs, 2 dynamic-load probe DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 46 project-owned PE test programs, 2 dynamic-load probe DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
-printf 'Runtime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
+printf 'Schannel scope: outbound TLS 1.2 credential acquisition and first ClientHello token only; no completed peer handshake in this fixture\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
 run_architecture "32-bit" "win32" "x86" "$PREFIX32"
 
