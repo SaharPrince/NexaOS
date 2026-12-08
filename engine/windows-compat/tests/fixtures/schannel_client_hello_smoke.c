@@ -30,6 +30,7 @@ int main(void) {
     BYTE *token = NULL;
     DWORD token_length;
     DWORD record_length;
+    DWORD handshake_length;
     int result = 1;
 
     ZeroMemory(&configuration, sizeof(configuration));
@@ -88,10 +89,13 @@ int main(void) {
        ClientHello handshake message. This fixture does not claim a completed
        peer handshake; it verifies the first outbound SSPI leg only. */
     record_length = ((DWORD)token[3] << 8) | (DWORD)token[4];
+    handshake_length = ((DWORD)token[6] << 16) |
+                       ((DWORD)token[7] << 8) |
+                       (DWORD)token[8];
     if (token[0] != 0x16 || token[1] != 0x03 ||
-        record_length == 0 || record_length > token_length - 5 ||
-        token[5] != 0x01) {
-        fprintf(stderr, "Schannel output is not a bounded TLS ClientHello record\n");
+        record_length < 4 || record_length + 5 != token_length ||
+        token[5] != 0x01 || handshake_length + 4 != record_length) {
+        fprintf(stderr, "Schannel output is not one complete, bounded TLS ClientHello record\n");
         goto cleanup;
     }
 
