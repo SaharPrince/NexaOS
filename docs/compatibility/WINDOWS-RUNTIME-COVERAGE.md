@@ -24,7 +24,8 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
 | Certificate and SSL policy | Test-only root in an in-memory exclusive trust store, offline two-certificate chain construction, server-auth EKU, matching hostname acceptance, and exact `CERT_E_CN_NO_MATCH` rejection for a mismatched hostname; no TLS handshake |
-| Service Control Manager | Read-only SCM open, bounded service enumeration, and query of a returned service status; no service creation, configuration changes, start/stop, or deletion (new x86/x64 fixture pending CI) |
+| Schannel SSPI | Outbound TLS 1.2 credential acquisition and bounded first-leg ClientHello token generation through `InitializeSecurityContext`; no peer handshake or application-data encryption yet (x86/x64 Wine CI passed) |
+| Service Control Manager | Read-only SCM open, bounded service enumeration, and query of a returned service status; no service creation, configuration changes, start/stop, or deletion (x86/x64 Wine CI passed) |
 | WinHTTP | HTTP GET/200 response and bounded body read through a local loopback server with proxy disabled |
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
 | GDI | Drawing, fonts, text and pixel readback |
@@ -67,7 +68,27 @@ prefixes. It verified a local duplex connection, byte-mode handle state,
 buffer metadata, exact bidirectional payloads, server completion, and clean
 disconnect.
 
-## Latest validated CNG batch\n\nOn commit `6262ec8cc7bcc4ed18f8a0bd359eea962e959ac3`, the Wine job reported\n**64 total; 62 passed; 2 skipped; 0 failed**. The CNG known-answer suite\npassed in both x86 and x64 prefixes, including HMAC-SHA256,\nPBKDF2-HMAC-SHA1, AES-CBC, and AES-GCM. The two skips are the documented\nJob Object extended-limit readback gap, not CNG failures. This is runtime\ncompatibility evidence, not cryptographic module certification or FIPS validation.\n\n## Process-management coverage and known Wine gap
+## Latest validated CNG batch\n\nOn commit `6262ec8cc7bcc4ed18f8a0bd359eea962e959ac3`, the Wine job reported\n**64 total; 62 passed; 2 skipped; 0 failed**. The CNG known-answer suite\npassed in both x86 and x64 prefixes, including HMAC-SHA256,\nPBKDF2-HMAC-SHA1, AES-CBC, and AES-GCM. The two skips are the documented\nJob Object extended-limit readback gap, not CNG failures. This is runtime\ncompatibility evidence, not cryptographic module certification or FIPS validation.\n\n## Schannel handshake-initiation coverage
+
+The new x86/x64 fixture acquires outbound credentials from the Schannel SSPI
+package with TLS 1.2 explicitly selected, then calls
+`InitializeSecurityContext` for `nexaos-compat.local`. It verifies that the
+provider returns a bounded TLS handshake record containing a ClientHello and
+releases the allocated SSPI context/token resources. This exercises only the
+client first leg; it does **not** claim a peer handshake, server-certificate
+validation, negotiated cipher, or encrypted application-data exchange. Those
+remain required follow-up coverage before NexaOS can claim Schannel TLS
+compatibility.
+
+Microsoft documents the client token exchange and repeated
+`InitializeSecurityContext` calls in its [Schannel client handshake
+flow](https://learn.microsoft.com/en-us/windows/win32/secauthn/initializesecuritycontext--schannel)
+and [Schannel security-context creation](https://learn.microsoft.com/en-us/windows/win32/secauthn/creating-an-schannel-security-context).
+The subsequent record-protection stage uses `SECPKG_ATTR_STREAM_SIZES`,
+`EncryptMessage`, and `DecryptMessage`; see Microsoft's [Schannel
+EncryptMessage buffer contract](https://learn.microsoft.com/en-us/windows/win32/secauthn/encryptmessage--schannel).
+
+## Process-management coverage and known Wine gap
 
 The owned x86/x64 Job Object fixture verifies `SetInformationJobObject` accepts
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigns a suspended child, checks
@@ -210,7 +231,7 @@ not a security attestation or proof of compatibility.
 
 
 After this batch is validated, expand the shared compatibility matrix around
-full Schannel TLS handshakes and system trust-store/revocation behavior,
+complete Schannel client/server TLS handshakes, server-certificate validation, encrypted application-data round-trips, and system trust-store/revocation behavior,
 CNG asymmetric signatures/key import and additional KDFs, extended job-limit
 query semantics, persistent COM registry/DLL activation, service-control
 behavior where supported, display/input/audio
