@@ -24,7 +24,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
 | Certificate and SSL policy | Test-only root in an in-memory exclusive trust store, offline two-certificate chain construction, server-auth EKU, matching hostname acceptance, and exact `CERT_E_CN_NO_MATCH` rejection for a mismatched hostname; no TLS handshake |
-| Schannel SSPI | Full in-process TLS 1.2 client/server SSPI handshake, server certificate validation against a private in-memory root, wrong-hostname rejection, and bidirectional encrypted application-data round-trips (new fixture pending current-head Wine CI); separate first-leg ClientHello smoke passed x86/x64 Wine |
+| Schannel SSPI | Full in-process TLS 1.2 client/server SSPI handshake, server certificate validation against a private in-memory root, wrong-hostname rejection, and bidirectional encrypted application-data round-trips; current-head Wine revalidation pending after correcting the expected Schannel return-attribute set |
 | Service Control Manager | Read-only SCM open, bounded service enumeration, and query of a returned service status; no service creation, configuration changes, start/stop, or deletion (x86/x64 Wine CI passed) |
 | WinHTTP | HTTP GET/200 response and bounded body read through a local loopback server with proxy disabled |
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
@@ -125,7 +125,11 @@ The new x86/x64 fixture performs a complete TLS 1.2 handshake between two
 Schannel SSPI contexts in the same process. It relays the opaque client and
 server tokens through a bounded eight-round exchange, requests confidentiality,
 integrity, and stream semantics on both peers, and requires both contexts to
-finish successfully.
+finish successfully. The fixture requires the confidentiality and stream
+return attributes; it does not require a standalone `*_RET_INTEGRITY` bit,
+because the TLS record-protection path is exercised directly through the
+bidirectional `EncryptMessage`/`DecryptMessage` round-trips. This fixture does
+not yet test rejection of deliberately modified TLS records.
 
 The server certificate is generated at runtime with a short-lived RSA-2048
 CryptoAPI key container and an `AT_KEYEXCHANGE` key, as required for Schannel
