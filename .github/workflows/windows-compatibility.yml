@@ -282,7 +282,7 @@ jobs:
             fi
 
             printf '%s\n' "$output"
-            if ! grep -Fqx 'NEXAOS_CNG_WINE11_EXTENDED_CURVES_OK' <<< "$output"; then
+            if ! printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'NEXAOS_CNG_WINE11_EXTENDED_CURVES_OK'; then
               echo "FAIL: $label did not emit the extended CNG success marker" >&2
               return 1
             fi
