@@ -19,12 +19,12 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and ECDSA P-256 SHA-256 signing, public-key blob export/import, verification and modified-digest rejection (RSA passed both architectures on 2026-12-08; ECDSA added in this batch) |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and RSA-PSS (32-byte salt), plus ECDSA P-256 SHA-256 signing, public-key blob export/import, verification and modified-digest rejection (PKCS#1 and ECDSA passed both architectures; RSA-PSS added and awaiting current-head CI) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
 | Certificate and SSL policy | Test-only root in an in-memory exclusive trust store, offline two-certificate chain construction, server-auth EKU, matching hostname acceptance, and exact `CERT_E_CN_NO_MATCH` rejection for a mismatched hostname; no TLS handshake |
-| Schannel SSPI | Full in-process TLS 1.2 client/server SSPI handshake, server certificate validation against a private in-memory root, wrong-hostname rejection, and bidirectional encrypted application-data round-trips; current-head Wine revalidation pending after correcting the expected Schannel return-attribute set |
+| Schannel SSPI | Full in-process TLS 1.2 client/server SSPI handshake, server certificate validation against a private in-memory root, wrong-hostname rejection, and bidirectional encrypted application-data round-trips (x86/x64 Wine CI passed on commit 2e942b709e079101fa42b89ddbf6cb65501684cc) |
 | Service Control Manager | Read-only SCM open, bounded service enumeration, and query of a returned service status; no service creation, configuration changes, start/stop, or deletion (x86/x64 Wine CI passed) |
 | WinHTTP | HTTP GET/200 response and bounded body read through a local loopback server with proxy disabled |
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
@@ -90,6 +90,17 @@ cleared on exit. This is a compatibility test of CNG asymmetric operations,
 not a production key-management design, cryptographic-module certification,
 or a FIPS validation claim. The RSA portion passed on both x86 and x64 Wine on commit `6ebb48a3f60697ccbfb1171d008264446a3f3cca`; the Wine run reported 70 total, 68 passed, 2 skipped, and 0 failed. The two skips were the Job Object extended-limit readback diagnostic. The ECDSA P-256 fixture passed on both x86 and x64 Wine on commit `941470409af32620d9a5c7b93f6fe62b55747e63`; the Wine job reported 70 total, 68 passed, 2 skipped, and 0 failed. The two skips remain the Job Object extended-limit readback diagnostic.
 
+## CNG RSA-PSS SHA-256 coverage
+
+The same x86/x64 RSA fixture now also signs the precomputed SHA-256 digest
+with RSA-PSS using `BCRYPT_PSS_PADDING_INFO`, `BCRYPT_PAD_PSS`, and an
+explicit 32-byte salt. It verifies the signature with the separately imported
+public key and requires a modified digest to be rejected. This extends the
+existing RSA-2048 PKCS#1 v1.5 path without exporting or persisting the private
+key. Current-head execution is pending; the result will be recorded only after
+both architecture jobs complete.
+
+
 The flow follows Microsoft's documented [`BCryptGenerateKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgeneratekeypair),
 [`BCryptFinalizeKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptfinalizekeypair),
 [`BCryptSignHash`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptsignhash),
@@ -108,8 +119,9 @@ the signature. It then changes the digest and requires verification to reject
 it. The fixture validates the P-256 public-blob magic and 32-byte coordinate
 size, never exports or persists the private key, and clears the temporary
 signature, public blob, and digest buffers. This is an API compatibility
-smoke, not cryptographic-module certification or FIPS validation. Current-head
-Wine execution is pending.
+smoke, not cryptographic-module certification or FIPS validation. The P-256 leg passed on both x86
+and x64 Wine in the compatibility run for commit
+`2e942b709e079101fa42b89ddbf6cb65501684cc`.
 
 The flow uses Microsoft's documented
 [`BCryptGenerateKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgeneratekeypair),

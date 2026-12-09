@@ -80,6 +80,66 @@ cleanup:
     return success;
 }
 
+static int test_rsa_pss_sha256_sign_and_verify(
+    BCRYPT_KEY_HANDLE private_key,
+    BCRYPT_KEY_HANDLE imported_public_key,
+    const UCHAR digest[32])
+{
+    BCRYPT_PSS_PADDING_INFO padding;
+    UCHAR signature[512] = {0};
+    UCHAR altered_digest[32] = {0};
+    ULONG signature_length = 0;
+    NTSTATUS status;
+    int success = 0;
+
+    padding.pszAlgId = BCRYPT_SHA256_ALGORITHM;
+    padding.cbSalt = 32;
+
+    status = BCryptSignHash(
+        private_key, &padding,
+        (PUCHAR)digest, 32,
+        signature, (ULONG)sizeof(signature),
+        &signature_length, BCRYPT_PAD_PSS
+    );
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptSignHash(RSA-PSS SHA-256, 32-byte salt)", status);
+        goto cleanup;
+    }
+    if (signature_length != 256) {
+        fprintf(stderr, "RSA-PSS signature was not 256 bytes for the RSA-2048 key\n");
+        goto cleanup;
+    }
+
+    status = BCryptVerifySignature(
+        imported_public_key, &padding,
+        (PUCHAR)digest, 32,
+        signature, signature_length, BCRYPT_PAD_PSS
+    );
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptVerifySignature(imported RSA-PSS public key)", status);
+        goto cleanup;
+    }
+
+    memcpy(altered_digest, digest, sizeof(altered_digest));
+    altered_digest[0] ^= 0x80;
+    status = BCryptVerifySignature(
+        imported_public_key, &padding,
+        altered_digest, (ULONG)sizeof(altered_digest),
+        signature, signature_length, BCRYPT_PAD_PSS
+    );
+    if (BCRYPT_SUCCESS(status)) {
+        fprintf(stderr, "RSA-PSS verification accepted a modified digest\n");
+        goto cleanup;
+    }
+
+    success = 1;
+
+cleanup:
+    SecureZeroMemory(signature, sizeof(signature));
+    SecureZeroMemory(altered_digest, sizeof(altered_digest));
+    return success;
+}
+
 static int test_rsa_sha256_sign_export_import_verify(void)
 {
     static const UCHAR message[] =
@@ -216,6 +276,9 @@ static int test_rsa_sha256_sign_export_import_verify(void)
         goto cleanup;
     }
 
+    if (!test_rsa_pss_sha256_sign_and_verify(
+            private_key, imported_public_key, digest))
+        goto cleanup;
     success = 1;
 
 cleanup:
