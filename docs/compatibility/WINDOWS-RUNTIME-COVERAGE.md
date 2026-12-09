@@ -19,7 +19,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and RSA-PSS (32-byte salt), plus ECDSA P-256 SHA-256 signing, public-key blob export/import, verification and modified-digest rejection (PKCS#1 and ECDSA passed both architectures; RSA-PSS added and awaiting current-head CI) |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and RSA-PSS (32-byte salt), plus ECDSA P-256/SHA-256 and P-384/SHA-384 signing, public-key blob export/import, verification and modified-digest rejection (RSA and P-256 passed both architectures; P-384 added for current-head revalidation) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
@@ -97,8 +97,9 @@ with RSA-PSS using `BCRYPT_PSS_PADDING_INFO`, `BCRYPT_PAD_PSS`, and an
 explicit 32-byte salt. It verifies the signature with the separately imported
 public key and requires a modified digest to be rejected. This extends the
 existing RSA-2048 PKCS#1 v1.5 path without exporting or persisting the private
-key. Current-head execution is pending; the result will be recorded only after
-both architecture jobs complete.
+key. The RSA-PSS path passed both x86 and x64 Wine on commit
+`44bbc3363a2360449ccdf865ac397c6554009f78`; each signature verified with the
+imported public key and rejected a modified digest.
 
 
 The flow follows Microsoft's documented [`BCryptGenerateKeyPair`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgeneratekeypair),
@@ -130,6 +131,26 @@ The flow uses Microsoft's documented
 [`BCryptExportKey`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptexportkey),
 [`BCryptImportKeyPair`](https://learn.microsoft.com/en-us/windows/desktop/api/bcrypt/nf-bcrypt-bcryptimportkeypair),
 and [`BCryptVerifySignature`](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature).
+
+## CNG ECDSA P-384 SHA-384 coverage
+
+The x86/x64 asymmetric-signature fixture now also generates an ephemeral
+ECDSA P-384 key pair, hashes the test message with SHA-384, signs the digest,
+exports only the public key as `BCRYPT_ECCPUBLIC_BLOB`, imports it into a
+separate key handle, and verifies the signature. The fixture checks the
+P-384 public-blob magic, 48-byte coordinate size, and 96-byte signature,
+then changes the digest and requires verification to reject it. Private keys
+are never exported or persisted; temporary buffers are cleared during cleanup.
+Current-head Wine execution is pending.
+
+### P-521 backend limitation
+
+The compatibility CI currently pins Debian Wine 10.0. The Wine 10.0-to-11.0
+bcrypt source comparison shows the explicit ECDSA P-521 curve dispatch being
+added in Wine 11; P-521 is therefore not claimed as supported by this pinned
+backend and is not included in the required Wine 10 fixture. It remains an
+open coverage item for a future, separately pinned Wine 11+ test lane. See
+the [Wine bcrypt 10.0-to-11.0 source comparison](https://fossies.org/diffs/wine/10.0_vs_11.0/dlls/bcrypt/bcrypt_main.c-diff.html).
 
 ## Schannel TLS client/server handshake and message protection
 
@@ -318,7 +339,7 @@ not a security attestation or proof of compatibility.
 
 After this batch is validated, expand the shared compatibility matrix around
 system trust-store and revocation behavior, Schannel client-certificate/mutual-TLS handling, renegotiation and cipher-suite coverage,
-additional CNG signature modes (RSA-PSS), ECDSA P-384/P-521, key-import edge cases, and additional KDFs, extended job-limit
+additional CNG signature modes and key-import edge cases; ECDSA P-521 coverage on a later Wine baseline, and additional KDFs, extended job-limit
 query semantics, persistent COM registry/DLL activation, service-control
 behavior where supported, display/input/audio
 devices, and suspend/resume.

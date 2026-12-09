@@ -15,8 +15,9 @@ static int fail_status(const char *operation, NTSTATUS status)
     return 0;
 }
 
-static int hash_message_sha256(const UCHAR *message, ULONG message_length,
-                               UCHAR digest[32])
+static int hash_message_with_algorithm(const WCHAR *algorithm_name,
+                                      const UCHAR *message, ULONG message_length,
+                                      UCHAR *digest, ULONG digest_length)
 {
     BCRYPT_ALG_HANDLE algorithm = NULL;
     BCRYPT_HASH_HANDLE hash = NULL;
@@ -26,9 +27,15 @@ static int hash_message_sha256(const UCHAR *message, ULONG message_length,
     NTSTATUS status;
     int success = 0;
 
-    status = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0);
+    if (algorithm_name == NULL || digest == NULL ||
+        digest_length == 0 || digest_length > 64) {
+        fprintf(stderr, "Hash request exceeded the fixture bounds\n");
+        goto cleanup;
+    }
+
+    status = BCryptOpenAlgorithmProvider(&algorithm, algorithm_name, NULL, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptOpenAlgorithmProvider(SHA-256)", status);
+        fail_status("BCryptOpenAlgorithmProvider(hash)", status);
         goto cleanup;
     }
 
@@ -38,33 +45,33 @@ static int hash_message_sha256(const UCHAR *message, ULONG message_length,
     if (!BCRYPT_SUCCESS(status) || returned != sizeof(object_length) ||
         object_length == 0 || object_length > 1024u * 1024u) {
         if (!BCRYPT_SUCCESS(status))
-            fail_status("BCryptGetProperty(SHA-256 object length)", status);
+            fail_status("BCryptGetProperty(hash object length)", status);
         else
-            fprintf(stderr, "SHA-256 object length was invalid\n");
+            fprintf(stderr, "Hash object length was invalid\n");
         goto cleanup;
     }
 
     object = (PUCHAR)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, object_length);
     if (object == NULL) {
-        fprintf(stderr, "Could not allocate bounded SHA-256 object buffer\n");
+        fprintf(stderr, "Could not allocate bounded hash object buffer\n");
         goto cleanup;
     }
 
     status = BCryptCreateHash(algorithm, &hash, object, object_length, NULL, 0, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptCreateHash(SHA-256)", status);
+        fail_status("BCryptCreateHash", status);
         goto cleanup;
     }
 
     status = BCryptHashData(hash, (PUCHAR)message, message_length, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptHashData(SHA-256)", status);
+        fail_status("BCryptHashData", status);
         goto cleanup;
     }
 
-    status = BCryptFinishHash(hash, digest, 32, 0);
+    status = BCryptFinishHash(hash, digest, digest_length, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptFinishHash(SHA-256)", status);
+        fail_status("BCryptFinishHash", status);
         goto cleanup;
     }
 
@@ -79,6 +86,14 @@ cleanup:
     if (algorithm != NULL) BCryptCloseAlgorithmProvider(algorithm, 0);
     return success;
 }
+
+static int hash_message_sha256(const UCHAR *message, ULONG message_length,
+                               UCHAR digest[32])
+{
+    return hash_message_with_algorithm(BCRYPT_SHA256_ALGORITHM, message,
+                                       message_length, digest, 32);
+}
+
 
 static int test_rsa_pss_sha256_sign_and_verify(
     BCRYPT_KEY_HANDLE private_key,
@@ -299,56 +314,73 @@ cleanup:
 }
 
 
-static int test_ecdsa_p256_sha256_sign_export_import_verify(void)
+static int test_ecdsa_curve_sign_export_import_verify(
+    const WCHAR *algorithm_name, const WCHAR *hash_algorithm,
+    const char *curve_name, ULONG key_bits, ULONG coordinate_length,
+    ULONG digest_length, ULONG expected_magic)
 {
     static const UCHAR message[] =
-        "NexaOS CNG ECDSA P-256 SHA-256 public-key import compatibility probe v1";
+        "NexaOS CNG ECDSA curve signing and public-key import probe v1";
     BCRYPT_ALG_HANDLE algorithm = NULL;
     BCRYPT_KEY_HANDLE private_key = NULL;
     BCRYPT_KEY_HANDLE imported_public_key = NULL;
-    UCHAR signature[128] = {0};
-    UCHAR public_blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64] = {0};
-    UCHAR digest[32] = {0};
-    UCHAR altered_digest[32] = {0};
+    UCHAR signature[132] = {0};
+    UCHAR public_blob[sizeof(BCRYPT_ECCKEY_BLOB) + 132] = {0};
+    UCHAR digest[64] = {0};
+    UCHAR altered_digest[64] = {0};
     ULONG signature_length = 0;
     ULONG public_blob_length = 0;
+    ULONG expected_public_blob_length = 0;
+    BCRYPT_ECCKEY_BLOB ecc_header;
     NTSTATUS status;
-    BCRYPT_ECCKEY_BLOB *ecc_header = (BCRYPT_ECCKEY_BLOB *)public_blob;
     int success = 0;
 
-    if (!hash_message_sha256(message, (ULONG)(sizeof(message) - 1), digest))
+    ZeroMemory(&ecc_header, sizeof(ecc_header));
+    if (algorithm_name == NULL || hash_algorithm == NULL || curve_name == NULL ||
+        coordinate_length == 0 || coordinate_length > 66 ||
+        digest_length == 0 || digest_length > sizeof(digest) ||
+        coordinate_length * 2 > sizeof(signature)) {
+        fprintf(stderr, "ECDSA curve request exceeded the fixture bounds\n");
         goto cleanup;
-
-    status = BCryptOpenAlgorithmProvider(
-        &algorithm, BCRYPT_ECDSA_P256_ALGORITHM, NULL, 0
-    );
-    if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptOpenAlgorithmProvider(ECDSA-P256)", status);
+    }
+    expected_public_blob_length = (ULONG)sizeof(BCRYPT_ECCKEY_BLOB) +
+        2 * coordinate_length;
+    if (expected_public_blob_length > sizeof(public_blob)) {
+        fprintf(stderr, "ECDSA %s public blob exceeded the fixture bounds\n", curve_name);
         goto cleanup;
     }
 
-    status = BCryptGenerateKeyPair(algorithm, &private_key, 256, 0);
+    if (!hash_message_with_algorithm(hash_algorithm, message,
+            (ULONG)(sizeof(message) - 1), digest, digest_length))
+        goto cleanup;
+
+    status = BCryptOpenAlgorithmProvider(&algorithm, algorithm_name, NULL, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptGenerateKeyPair(ECDSA-P256)", status);
+        fail_status("BCryptOpenAlgorithmProvider(ECDSA)", status);
+        goto cleanup;
+    }
+
+    status = BCryptGenerateKeyPair(algorithm, &private_key, key_bits, 0);
+    if (!BCRYPT_SUCCESS(status)) {
+        fail_status("BCryptGenerateKeyPair(ECDSA)", status);
         goto cleanup;
     }
 
     status = BCryptFinalizeKeyPair(private_key, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptFinalizeKeyPair(ECDSA-P256)", status);
+        fail_status("BCryptFinalizeKeyPair(ECDSA)", status);
         goto cleanup;
     }
 
-    status = BCryptSignHash(private_key, NULL,
-                            digest, (ULONG)sizeof(digest),
+    status = BCryptSignHash(private_key, NULL, digest, digest_length,
                             signature, (ULONG)sizeof(signature),
                             &signature_length, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptSignHash(ECDSA-P256 SHA-256)", status);
+        fail_status("BCryptSignHash(ECDSA)", status);
         goto cleanup;
     }
-    if (signature_length != 64) {
-        fprintf(stderr, "ECDSA-P256 signature length was not 64 bytes\n");
+    if (signature_length != coordinate_length * 2) {
+        fprintf(stderr, "ECDSA %s signature length was invalid\n", curve_name);
         goto cleanup;
     }
 
@@ -356,13 +388,17 @@ static int test_ecdsa_p256_sha256_sign_export_import_verify(void)
                              public_blob, (ULONG)sizeof(public_blob),
                              &public_blob_length, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptExportKey(ECDSA-P256 public blob)", status);
+        fail_status("BCryptExportKey(ECDSA public blob)", status);
         goto cleanup;
     }
-    if (public_blob_length != sizeof(public_blob) ||
-        ecc_header->dwMagic != BCRYPT_ECDSA_PUBLIC_P256_MAGIC ||
-        ecc_header->cbKey != 32) {
-        fprintf(stderr, "ECDSA-P256 public blob header or size was invalid\n");
+    if (public_blob_length != expected_public_blob_length) {
+        fprintf(stderr, "ECDSA %s public blob length was invalid\n", curve_name);
+        goto cleanup;
+    }
+    memcpy(&ecc_header, public_blob, sizeof(ecc_header));
+    if (ecc_header.dwMagic != expected_magic ||
+        ecc_header.cbKey != coordinate_length) {
+        fprintf(stderr, "ECDSA %s public blob header was invalid\n", curve_name);
         goto cleanup;
     }
 
@@ -370,25 +406,24 @@ static int test_ecdsa_p256_sha256_sign_export_import_verify(void)
                                  &imported_public_key, public_blob,
                                  public_blob_length, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptImportKeyPair(ECDSA-P256 public blob)", status);
+        fail_status("BCryptImportKeyPair(ECDSA public blob)", status);
         goto cleanup;
     }
 
-    status = BCryptVerifySignature(imported_public_key, NULL,
-                                   digest, (ULONG)sizeof(digest),
+    status = BCryptVerifySignature(imported_public_key, NULL, digest, digest_length,
                                    signature, signature_length, 0);
     if (!BCRYPT_SUCCESS(status)) {
-        fail_status("BCryptVerifySignature(imported ECDSA-P256 public key)", status);
+        fail_status("BCryptVerifySignature(imported ECDSA public key)", status);
         goto cleanup;
     }
 
-    memcpy(altered_digest, digest, sizeof(altered_digest));
+    memcpy(altered_digest, digest, digest_length);
     altered_digest[0] ^= 0x80;
     status = BCryptVerifySignature(imported_public_key, NULL,
-                                   altered_digest, (ULONG)sizeof(altered_digest),
+                                   altered_digest, digest_length,
                                    signature, signature_length, 0);
     if (BCRYPT_SUCCESS(status)) {
-        fprintf(stderr, "ECDSA signature verification accepted a modified digest\n");
+        fprintf(stderr, "ECDSA %s verification accepted a modified digest\n", curve_name);
         goto cleanup;
     }
 
@@ -402,14 +437,32 @@ cleanup:
     SecureZeroMemory(signature, sizeof(signature));
     SecureZeroMemory(digest, sizeof(digest));
     SecureZeroMemory(altered_digest, sizeof(altered_digest));
+    SecureZeroMemory(&ecc_header, sizeof(ecc_header));
     return success;
 }
+
+static int test_ecdsa_p256_sha256_sign_export_import_verify(void)
+{
+    return test_ecdsa_curve_sign_export_import_verify(
+        BCRYPT_ECDSA_P256_ALGORITHM, BCRYPT_SHA256_ALGORITHM,
+        "P-256", 256, 32, 32, BCRYPT_ECDSA_PUBLIC_P256_MAGIC);
+}
+
+static int test_ecdsa_p384_sha384_sign_export_import_verify(void)
+{
+    return test_ecdsa_curve_sign_export_import_verify(
+        BCRYPT_ECDSA_P384_ALGORITHM, BCRYPT_SHA384_ALGORITHM,
+        "P-384", 384, 48, 48, BCRYPT_ECDSA_PUBLIC_P384_MAGIC);
+}
+
 
 int main(void)
 {
     if (!test_rsa_sha256_sign_export_import_verify())
         return 1;
     if (!test_ecdsa_p256_sha256_sign_export_import_verify())
+        return 1;
+    if (!test_ecdsa_p384_sha384_sign_export_import_verify())
         return 1;
 
     puts(SUCCESS_MARKER);
