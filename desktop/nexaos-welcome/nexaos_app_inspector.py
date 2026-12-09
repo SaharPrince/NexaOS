@@ -234,6 +234,15 @@ class ManagedRuntimeAssessment:
 
 
 @dataclass(frozen=True)
+class ApiFamilyRequirement:
+    """API-family hint inferred from imported DLLs, not proof of API execution."""
+
+    family: str
+    imported_libraries: tuple[str, ...]
+    evidence: str = "static_or_delay_load_pe_import"
+
+
+@dataclass(frozen=True)
 class WindowsExecutableHints:
     """Conservative metadata extracted from a PE file without executing it."""
 
@@ -249,6 +258,7 @@ class WindowsExecutableHints:
     dependency_manifest: DependencyManifestProfile | None = None
     native_runtime_requirements: tuple[NativeRuntimeRequirement, ...] = ()
     detection_basis: str = "static_pe_imports"
+    api_family_requirements: tuple[ApiFamilyRequirement, ...] = ()
 
 
 class NexaAppInspector:
@@ -324,6 +334,66 @@ class NexaAppInspector:
             if matches:
                 requirements.append(NativeRuntimeRequirement(runtime_id, matches))
         return tuple(requirements)
+
+    @staticmethod
+    def _api_family_requirements(
+        imported_libraries: tuple[str, ...],
+    ) -> tuple[ApiFamilyRequirement, ...]:
+        """Map known imported DLLs to broad API families conservatively.
+
+        This is dependency classification only. An import does not prove the
+        imported function executes, while LoadLibrary/GetProcAddress and other
+        runtime-generated dependencies may be absent from the PE tables.
+        Unknown DLLs remain visible in imported_libraries but are not guessed.
+        """
+        library_families = {
+            "ntdll.dll": {"ntdll"},
+            "kernel32.dll": {"kernel32", "file_system"},
+            "kernelbase.dll": {"kernel_base", "file_system"},
+            "user32.dll": {"user32"},
+            "gdi32.dll": {"gdi32"},
+            "shell32.dll": {"shell"},
+            "shlwapi.dll": {"shell"},
+            "ole32.dll": {"com"},
+            "oleaut32.dll": {"com"},
+            "combase.dll": {"com"},
+            "d3d9.dll": {"direct3d9"},
+            "d3d10.dll": {"direct3d10"},
+            "d3d10_1.dll": {"direct3d10"},
+            "d3d11.dll": {"direct3d11"},
+            "d3d12.dll": {"direct3d12"},
+            "d3d12core.dll": {"direct3d12"},
+            "dxgi.dll": {"dxgi"},
+            "ws2_32.dll": {"winsock"},
+            "winhttp.dll": {"win_http"},
+            "wininet.dll": {"win_inet"},
+            "advapi32.dll": {"registry", "services"},
+            "bcrypt.dll": {"cng"},
+            "ncrypt.dll": {"cng"},
+            "crypt32.dll": {"crypto_api", "dpapi"},
+            "secur32.dll": {"schannel"},
+            "sspicli.dll": {"schannel"},
+            "msi.dll": {"installer"},
+            "mscoree.dll": {"dot_net"},
+            "winmm.dll": {"audio"},
+            "dsound.dll": {"audio"},
+            "xaudio2_7.dll": {"audio"},
+            "xaudio2_8.dll": {"audio"},
+            "xaudio2_9.dll": {"audio"},
+            "winspool.drv": {"printing"},
+            "oleacc.dll": {"accessibility"},
+            "uiautomationcore.dll": {"accessibility"},
+        }
+        grouped: dict[str, set[str]] = {}
+        for library in imported_libraries:
+            normalized = library.casefold()
+            for family in library_families.get(normalized, ()):
+                grouped.setdefault(family, set()).add(normalized)
+
+        return tuple(
+            ApiFamilyRequirement(family, tuple(sorted(libraries)))
+            for family, libraries in sorted(grouped.items())
+        )
 
     @staticmethod
     def _graphics_requirement(imported_libraries: tuple[str, ...]) -> str:
@@ -1072,6 +1142,7 @@ class NexaAppInspector:
             runtime_requirements=runtime_requirements,
             dependency_manifest=dependency_manifest,
             native_runtime_requirements=cls._native_runtime_requirements(imported_libraries),
+            api_family_requirements=cls._api_family_requirements(imported_libraries),
             detection_basis=(
                 "static_and_delay_load_pe_imports"
                 if delay_libraries

@@ -23,6 +23,7 @@ pub enum WindowsApiFamily {
     Direct3d10,
     Direct3d11,
     Direct3d12,
+    Dxgi,
     Winsock,
     WinHttp,
     WinInet,
@@ -64,11 +65,21 @@ pub struct ApiCapabilityEvidence {
     pub evidence_ref: Option<String>,
 }
 
-/// A profile's declared API-family requirements.
+/// Exact runtime identity against which evidence must be evaluated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApiRuntimeTarget {
+    pub runtime: String,
+    pub runtime_version: String,
+    pub architecture: String,
+}
+
+/// A profile's declared API-family requirements for one exact runtime target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiCompatibilityProfile {
     pub required: Vec<WindowsApiFamily>,
+    pub target: ApiRuntimeTarget,
 }
 
 /// Evidence assessment for a profile. Only fully available evidence for every
@@ -103,7 +114,12 @@ impl ApiCompatibilityProfile {
         let mut unverified = Vec::new();
 
         for family in &self.required {
-            let mut matching = evidence.iter().filter(|item| item.family == *family);
+            let mut matching = evidence.iter().filter(|item| {
+                item.family == *family
+                    && item.runtime == self.target.runtime
+                    && item.runtime_version == self.target.runtime_version
+                    && item.architecture.eq_ignore_ascii_case(&self.target.architecture)
+            });
             let first = matching.next();
             // Multiple records for one family are ambiguous until a future
             // evidence resolver can reconcile runtime/version/architecture.
@@ -113,7 +129,10 @@ impl ApiCompatibilityProfile {
             }
 
             let item = first.expect("checked above");
-            if item.runtime.trim().is_empty()
+            if self.target.runtime.trim().is_empty()
+                || self.target.runtime_version.trim().is_empty()
+                || self.target.architecture.trim().is_empty()
+                || item.runtime.trim().is_empty()
                 || item.runtime_version.trim().is_empty()
                 || item.architecture.trim().is_empty()
                 || item.evidence_ref.as_deref().is_none_or(str::is_empty)
@@ -154,6 +173,21 @@ impl ApiCompatibilityProfile {
 mod tests {
     use super::*;
 
+    fn target() -> ApiRuntimeTarget {
+        ApiRuntimeTarget {
+            runtime: "wine".into(),
+            runtime_version: "11.0".into(),
+            architecture: "x86_64".into(),
+        }
+    }
+
+    fn profile(required: Vec<WindowsApiFamily>) -> ApiCompatibilityProfile {
+        ApiCompatibilityProfile {
+            required,
+            target: target(),
+        }
+    }
+
     fn evidence(family: WindowsApiFamily, status: CapabilityStatus) -> ApiCapabilityEvidence {
         ApiCapabilityEvidence {
             family,
@@ -167,9 +201,7 @@ mod tests {
 
     #[test]
     fn every_required_family_needs_versioned_evidence_for_full_coverage() {
-        let profile = ApiCompatibilityProfile {
-            required: vec![WindowsApiFamily::Kernel32, WindowsApiFamily::User32],
-        };
+        let profile = profile(vec![WindowsApiFamily::Kernel32, WindowsApiFamily::User32]);
         let report = profile.assess(&[
             evidence(WindowsApiFamily::Kernel32, CapabilityStatus::Available),
             evidence(WindowsApiFamily::User32, CapabilityStatus::Available),
@@ -180,9 +212,7 @@ mod tests {
 
     #[test]
     fn missing_or_unknown_evidence_never_counts_as_supported() {
-        let profile = ApiCompatibilityProfile {
-            required: vec![WindowsApiFamily::Kernel32, WindowsApiFamily::Cng],
-        };
+        let profile = profile(vec![WindowsApiFamily::Kernel32, WindowsApiFamily::Cng]);
         let report = profile.assess(&[evidence(
             WindowsApiFamily::Kernel32,
             CapabilityStatus::Available,
@@ -193,9 +223,7 @@ mod tests {
 
     #[test]
     fn partial_implementation_is_not_reported_as_full_coverage() {
-        let profile = ApiCompatibilityProfile {
-            required: vec![WindowsApiFamily::Direct3d12],
-        };
+        let profile = profile(vec![WindowsApiFamily::Direct3d12]);
         let report = profile.assess(&[evidence(
             WindowsApiFamily::Direct3d12,
             CapabilityStatus::Partial,
@@ -206,9 +234,7 @@ mod tests {
 
     #[test]
     fn unavailable_required_family_blocks_the_profile() {
-        let profile = ApiCompatibilityProfile {
-            required: vec![WindowsApiFamily::Schannel],
-        };
+        let profile = profile(vec![WindowsApiFamily::Schannel]);
         let report = profile.assess(&[evidence(
             WindowsApiFamily::Schannel,
             CapabilityStatus::Unavailable,
@@ -218,9 +244,7 @@ mod tests {
 
     #[test]
     fn duplicate_or_incomplete_evidence_is_unverified() {
-        let profile = ApiCompatibilityProfile {
-            required: vec![WindowsApiFamily::Cng],
-        };
+        let profile = profile(vec![WindowsApiFamily::Cng]);
         let item = evidence(WindowsApiFamily::Cng, CapabilityStatus::Available);
         let duplicate = profile.assess(&[item.clone(), item]);
         assert_eq!(duplicate.state, ApiCoverageState::Unverified);
@@ -231,9 +255,35 @@ mod tests {
         assert_eq!(report.state, ApiCoverageState::Unverified);
     }
 
+    
+    #[test]
+    fn evidence_is_scoped_to_exact_runtime_version_and_architecture() {
+        let profile = profile(vec![WindowsApiFamily::Cng]);
+        let mut wine10 = evidence(WindowsApiFamily::Cng, CapabilityStatus::Unavailable);
+        wine10.runtime_version = "10.0".into();
+        let mut x86 = evidence(WindowsApiFamily::Cng, CapabilityStatus::Partial);
+        x86.architecture = "x86".into();
+        let selected = evidence(WindowsApiFamily::Cng, CapabilityStatus::Available);
+
+        let report = profile.assess(&[wine10, x86, selected]);
+        assert_eq!(report.state, ApiCoverageState::FullyCovered);
+        assert_eq!(report.covered, vec![WindowsApiFamily::Cng]);
+    }
+
+    #[test]
+    fn wrong_runtime_evidence_does_not_turn_unknown_into_supported() {
+        let profile = profile(vec![WindowsApiFamily::Cng]);
+        let mut proton = evidence(WindowsApiFamily::Cng, CapabilityStatus::Available);
+        proton.runtime = "umu_proton".into();
+
+        let report = profile.assess(&[proton]);
+        assert_eq!(report.state, ApiCoverageState::Unverified);
+        assert_eq!(report.unverified, vec![WindowsApiFamily::Cng]);
+    }
+
     #[test]
     fn empty_profile_is_vacuously_covered() {
-        let report = ApiCompatibilityProfile { required: vec![] }.assess(&[]);
+        let report = profile(vec![]).assess(&[]);
         assert_eq!(report.state, ApiCoverageState::FullyCovered);
     }
 }

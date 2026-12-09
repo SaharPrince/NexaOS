@@ -10,7 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from nexaos_prefix_manager import WinePrefix
-from nexaos_app_inspector import PeInspectionError, WindowsExecutableHints
+from nexaos_app_inspector import (
+    ApiFamilyRequirement,
+    PeInspectionError,
+    WindowsExecutableHints,
+)
 from nexaos_windows_apps import (
     WindowsApp,
     WindowsAppAutoSetup,
@@ -365,6 +369,24 @@ class WindowsAppRunnerTests(unittest.TestCase):
             self.app_inspector.native_assessment,
         )
         self.assertEqual(self.runtime_manager.calls, 1)
+
+
+    def test_launch_preserves_api_family_import_profile_for_desktop_diagnostics(self) -> None:
+        profile = (
+            ApiFamilyRequirement("cng", ("bcrypt.dll",)),
+            ApiFamilyRequirement("user32", ("user32.dll",)),
+        )
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=("bcrypt.dll", "user32.dll"),
+            api_family_requirements=profile,
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(self.app, self.prefix)
+
+        self.assertEqual(self.runner.last_api_family_requirements, profile)
+        self.assertEqual(len(self.calls), 1)
 
     def test_launch_preserves_managed_runtime_assessment_for_desktop_diagnostics(self) -> None:
         self.app_inspector.assessment = SimpleNamespace(

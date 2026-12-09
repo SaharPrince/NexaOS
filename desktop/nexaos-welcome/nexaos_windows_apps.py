@@ -329,6 +329,7 @@ class WindowsAppRunner:
         self.app_inspector = app_inspector or NexaAppInspector()
         self.last_runtime_assessment = None
         self.last_native_runtime_assessment = None
+        self.last_api_family_requirements = ()
         self._runtime_initializer = runtime_initializer or subprocess.run
 
     def ensure_runtime_ready(self) -> None:
@@ -575,6 +576,9 @@ class WindowsAppRunner:
             raise WindowsAppError(
                 f"NexaOS could not safely inspect this Windows executable: {error}"
             ) from error
+        self.last_api_family_requirements = getattr(
+            hints, "api_family_requirements", ()
+        )
         runtime_assessor = getattr(
             self.app_inspector, "assess_runtime_requirements", None
         )
@@ -654,6 +658,7 @@ class WindowsAppRunner:
         selected = selected.resolve(strict=True)
         self.ensure_runtime_ready()
         graphics = "none"
+        self.last_api_family_requirements = ()
         if selected.suffix.lower() == ".exe":
             try:
                 hints = self.app_inspector.inspect(selected)
@@ -661,6 +666,9 @@ class WindowsAppRunner:
                 raise WindowsAppError(
                     f"NexaOS could not safely inspect this installer: {error}"
                 ) from error
+            self.last_api_family_requirements = getattr(
+                hints, "api_family_requirements", ()
+            )
             if hints.architecture == "x64" and prefix.architecture != "win64":
                 raise WindowsAppError(
                     "This 64-bit Windows installer requires a 64-bit NexaOS prefix."
@@ -1218,6 +1226,21 @@ class WindowsAppManagerDialog(QDialog):
         native_summary = getattr(native_assessment, "summary", None)
         if isinstance(native_summary, str) and native_summary:
             message += f" Native dependency assessment: {native_summary}"
+        api_requirements = getattr(
+            self.runner, "last_api_family_requirements", ()
+        )
+        api_families = sorted({
+            item.family
+            for item in api_requirements
+            if isinstance(getattr(item, "family", None), str)
+        })
+        if api_families:
+            message += (
+                " Static PE API-family hints: "
+                + ", ".join(api_families)
+                + ". These indicate imported DLL dependencies only; dynamic "
+                "loads and actual API execution are not included."
+            )
         return message
 
     def _automatic_install_completed(self, result: AutomaticInstallResult) -> None:

@@ -78,6 +78,43 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(options["env"]["PATH"], "/usr/bin:/usr/sbin:/bin:/sbin")
         self.assertNotIn("LD_PRELOAD", options["env"])
 
+
+    def test_builds_api_family_profile_from_static_and_delay_load_imports(self) -> None:
+        output = self.report(
+            imports=[
+                {"name": "KERNEL32.DLL", "symbols": []},
+                {"name": "USER32.dll", "symbols": []},
+                {"name": "bcrypt.dll", "symbols": []},
+                {"name": "unknown-vendor.dll", "symbols": []},
+            ],
+            delay_imports=[
+                {"name": "D3D12.dll", "symbols": []},
+                {"name": "WINHTTP.dll", "symbols": []},
+                {"name": "user32.DLL", "symbols": []},
+            ],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        profile = {item.family: item.imported_libraries for item in hints.api_family_requirements}
+        self.assertEqual(profile["kernel32"], ("kernel32.dll",))
+        self.assertEqual(profile["file_system"], ("kernel32.dll",))
+        self.assertEqual(profile["user32"], ("user32.dll",))
+        self.assertEqual(profile["cng"], ("bcrypt.dll",))
+        self.assertEqual(profile["direct3d12"], ("d3d12.dll",))
+        self.assertEqual(profile["win_http"], ("winhttp.dll",))
+        self.assertNotIn("unknown-vendor", profile)
+        self.assertEqual(
+            {item.evidence for item in hints.api_family_requirements},
+            {"static_or_delay_load_pe_import"},
+        )
+        # Import discovery is a profile hint only; it must not assert that
+        # any API family is implemented or that dynamic imports are absent.
+        self.assertEqual(hints.graphics_requirement, "direct3d12")
+
     def test_detects_known_visual_cpp_runtime_families_from_static_and_delay_imports(self) -> None:
         output = self.report(
             imports=[

@@ -157,7 +157,7 @@ The new lane is isolated from the Wine 10 baseline and tests P-521 and ECDH
 curve behavior in both Windows architectures. See the
 [Wine bcrypt 10.0-to-11.0 source comparison](https://fossies.org/diffs/wine/10.0_vs_11.0/dlls/bcrypt/bcrypt_main.c-diff.html).
 
-### Wine 11.0 extended CNG lane (pending CI)
+### Wine 11.0 extended CNG lane (validated)
 
 The project-owned fixture exercises ECDSA P-521 with SHA-384, a 132-byte raw
 signature, public-only ECC blob export/import, verification, and modified
@@ -178,8 +178,12 @@ separation from a third independent peer. Private keys are never exported or
 persisted. The fixture is compiled and run in fresh 64-bit and 32-bit prefixes
 under unprivileged Wine 11.0.
 
-The Wine 11.0 CI result is pending; no support claim is made until both
-architecture runs pass. The existing Wine 10 baseline is unchanged.
+The Wine 11.0 CI lane passed on commit
+`caf2e10e9f1302fc8c29297d97b7a53aa25008c9` for both 64-bit and 32-bit
+prefixes. ECDSA P-521/SHA-384 and ECDH P-256/P-384/P-521 checks emitted the
+required success marker in each architecture. The existing Wine 10 baseline
+is unchanged. This remains fixture-level evidence for the pinned Wine build,
+not a universal CNG or application-compatibility claim.
 
 ## Schannel TLS client/server handshake and message protection
 
@@ -341,6 +345,32 @@ work.
 These profiles and prefix checks are diagnostic only. They do not install or
 modify runtimes, emulate the complete .NET host/framework resolution algorithm,
 verify every API, or prove that Wine can run the specific application.
+
+## API-family dependency profiles and evidence assessment
+
+The read-only PE inspector now groups recognized ordinary and delay-load DLL
+imports into broad API-family hints. It currently recognizes NT/Win32 base
+libraries, User32/GDI, shell and COM, Direct3D 9/10/11/12 and DXGI, Winsock,
+WinHTTP/WinINet, CryptoAPI/CNG/DPAPI, Schannel, MSI, CLR, audio, registry and
+service-control libraries, printing, and accessibility. Every family retains
+the DLL names that caused the classification. Unknown DLL names are not
+guessed into a family.
+
+These profiles are dependency hints only. An imported DLL does not prove a
+specific API executes, and APIs resolved at runtime can be missing from import
+tables. The Windows application launch status reports the families derived
+from the selected executable's static and delay-load imports, alongside the
+existing managed-runtime and native dependency assessments.
+
+The Rust nexa-compat policy helper exposes assess-profile in addition to
+the runtime planning command. A profile is scoped to one exact runtime name,
+runtime version, and architecture. Evidence for another Wine/Proton build or
+the other PE architecture cannot satisfy it. Missing, ambiguous, unknown, or
+unreferenced evidence is unverified; partial support is not promoted to
+available; an unavailable required family blocks the profile. A fully covered
+API-family profile is still not proof that the complete application works:
+application-level behavior, dynamic dependencies, graphics hardware, services,
+drivers, and protected sessions require their own tests.
 
 ## Native Visual C++ dependency assessment
 

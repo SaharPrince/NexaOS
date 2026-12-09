@@ -85,6 +85,25 @@ Backend selection is capability-aware: it evaluates available graphics paths
 before choosing Wine or UMU/Proton, rather than choosing Wine unconditionally
 and then reporting a false graphics failure.
 Legacy workload strings deserialize to that same type during migration.
+
+The read-only PE inspector also derives an API-family dependency profile from
+ordinary and delay-load DLL imports. Recognized families include the NT and
+Win32 bases, GUI/GDI, shell and COM, Direct3D/DXGI, sockets and HTTP, CryptoAPI,
+CNG, DPAPI, Schannel, Windows Installer, .NET, audio, services, registry,
+printing, and accessibility. The profile records the imported DLLs behind
+each family; it is an import-table hint, not proof that an API is called.
+Unknown imports remain in the complete import list, and dynamic
+LoadLibrary/GetProcAddress dependencies still require runtime observation.
+
+The nexa-compat assess-profile command evaluates supplied API-family evidence
+against an exact runtime name, runtime version, and architecture. Evidence for
+other runtime builds or architectures is excluded. Missing evidence, duplicate
+matching records, unknown states, or evidence without a reference remain
+unverified; partial support stays partial and an unavailable required family
+blocks the profile. The desktop launch diagnostics retain and display the
+static import-family hints without presenting them as a compatibility
+certification.
+
 NexaOS Welcome calls the fixed system helper through
 `nexaos_compat_runtime.py` before installing or launching a registered
 Windows program. Internal adapters are selected from the detected inventory;
