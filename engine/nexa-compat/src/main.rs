@@ -55,8 +55,7 @@ fn main() {
     let mut arguments = std::env::args();
     let _program = arguments.next();
     let command = arguments.next();
-    if !matches!(command.as_deref(), Some("plan" | "assess-profile"))
-        || arguments.next().is_some()
+    if !matches!(command.as_deref(), Some("plan" | "assess-profile")) || arguments.next().is_some()
     {
         println!(
             "{}",
@@ -94,7 +93,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn assessment_command_scopes_evidence_to_the_requested_runtime_build() {
