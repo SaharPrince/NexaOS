@@ -126,7 +126,9 @@ impl ApiCompatibilityProfile {
                 item.family == *family
                     && item.runtime == self.target.runtime
                     && item.runtime_version == self.target.runtime_version
-                    && item.architecture.eq_ignore_ascii_case(&self.target.architecture)
+                    && item
+                        .architecture
+                        .eq_ignore_ascii_case(&self.target.architecture)
             });
             let first = matching.next();
             // Multiple records for one family are ambiguous until a future
@@ -263,7 +265,6 @@ mod tests {
         assert_eq!(report.state, ApiCoverageState::Unverified);
     }
 
-    
     #[test]
     fn evidence_is_scoped_to_exact_runtime_version_and_architecture() {
         let profile = profile(vec![WindowsApiFamily::Cng]);
@@ -289,14 +290,11 @@ mod tests {
         assert_eq!(report.unverified, vec![WindowsApiFamily::Cng]);
     }
 
-
     #[test]
     fn duplicate_required_families_cannot_inflate_the_coverage_result() {
         let profile = profile(vec![WindowsApiFamily::Cng, WindowsApiFamily::Cng]);
-        let report = profile.assess(&[evidence(
-            WindowsApiFamily::Cng,
-            CapabilityStatus::Available,
-        )]);
+        let report =
+            profile.assess(&[evidence(WindowsApiFamily::Cng, CapabilityStatus::Available)]);
         assert_eq!(report.state, ApiCoverageState::Unverified);
         assert_eq!(report.covered, vec![WindowsApiFamily::Cng]);
         assert_eq!(report.unverified, vec![WindowsApiFamily::Cng]);
