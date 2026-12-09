@@ -5,6 +5,7 @@
 //! application is implemented or works on a particular runtime build.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Coarse API families used to describe an application's declared requirements.
 /// These are diagnostic categories, not a promise that every API in a family
@@ -112,8 +113,15 @@ impl ApiCompatibilityProfile {
         let mut partial = Vec::new();
         let mut unavailable = Vec::new();
         let mut unverified = Vec::new();
+        let mut seen = BTreeSet::new();
 
         for family in &self.required {
+            if !seen.insert(*family) {
+                // Duplicate requirements are a malformed profile, not extra
+                // evidence of support for the same API family.
+                unverified.push(*family);
+                continue;
+            }
             let mut matching = evidence.iter().filter(|item| {
                 item.family == *family
                     && item.runtime == self.target.runtime
@@ -278,6 +286,19 @@ mod tests {
 
         let report = profile.assess(&[proton]);
         assert_eq!(report.state, ApiCoverageState::Unverified);
+        assert_eq!(report.unverified, vec![WindowsApiFamily::Cng]);
+    }
+
+
+    #[test]
+    fn duplicate_required_families_cannot_inflate_the_coverage_result() {
+        let profile = profile(vec![WindowsApiFamily::Cng, WindowsApiFamily::Cng]);
+        let report = profile.assess(&[evidence(
+            WindowsApiFamily::Cng,
+            CapabilityStatus::Available,
+        )]);
+        assert_eq!(report.state, ApiCoverageState::Unverified);
+        assert_eq!(report.covered, vec![WindowsApiFamily::Cng]);
         assert_eq!(report.unverified, vec![WindowsApiFamily::Cng]);
     }
 
