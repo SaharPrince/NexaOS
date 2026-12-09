@@ -249,6 +249,7 @@ jobs:
           chmod 0644 "$RUNNER_TEMP/cng-wine11-extended-x64.exe" "$RUNNER_TEMP/cng-wine11-extended-x86.exe"
 
       - name: Run Wine 11.0 curve tests in isolated unprivileged prefixes
+        shell: bash
         run: |
           set -Eeuo pipefail
           useradd --create-home --uid 1001 nexaos-wine11
