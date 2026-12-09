@@ -19,7 +19,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; Wine 10 x86/x64 RSA-2048 PKCS#1/PSS and ECDSA P-256/P-384 signing, public-key export/import, verification and tamper rejection; separate pinned Wine 11.0 x86/x64 lane for ECDSA P-521/SHA-512 and ECDH P-256/P-384/P-521 public-key export/import, reciprocal shared-secret agreement, SHA-256 KDF equality, and independent-peer separation (new lane pending CI) |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; Wine 10 x86/x64 RSA-2048 PKCS#1/PSS and ECDSA P-256/P-384 signing, public-key export/import, verification and tamper rejection; separate pinned Wine 11.0 x86/x64 lane for ECDSA P-521/SHA-384 and ECDH P-256/P-384/P-521 public-key export/import, reciprocal shared-secret agreement, SHA-256 KDF equality, and independent-peer separation (new lane pending CI) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
@@ -159,9 +159,19 @@ curve behavior in both Windows architectures. See the
 
 ### Wine 11.0 extended CNG lane (pending CI)
 
-The project-owned fixture exercises ECDSA P-521 with SHA-512, a 132-byte raw
+The project-owned fixture exercises ECDSA P-521 with SHA-384, a 132-byte raw
 signature, public-only ECC blob export/import, verification, and modified
-digest rejection. It also exercises ECDH P-256, P-384, and P-521: three
+digest rejection. SHA-384 is intentionally used for the complete round-trip:
+the pinned Wine 11.0 `key_asymmetric_verify` implementation accepts 20-, 32-,
+and 48-byte digests but returns `STATUS_INVALID_SIGNATURE` for a 64-byte
+digest, although its signing path accepts 64 bytes. This is an upstream Wine
+verifier limitation, not a NexaOS assertion failure; the Wine 11.0 upstream
+P-521 verification test also uses a 32-byte digest. Therefore this lane does
+not claim P-521/SHA-512 verification support. See the [Wine 11.0 verifier and
+signer](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/bcrypt/gnutls.c#L2310-L2335),
+[Wine 11.0 ECDSA signing path](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/bcrypt/gnutls.c#L2487-L2520),
+and [Wine 11.0 P-521 conformance test](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/bcrypt/tests/bcrypt.c#L2358-L2388).
+It also exercises ECDH P-256, P-384, and P-521: three
 independent ephemeral keypairs per curve, public-only blob export/import,
 reciprocal secret agreement, SHA-256 hash-KDF equality for both peers, and
 separation from a third independent peer. Private keys are never exported or

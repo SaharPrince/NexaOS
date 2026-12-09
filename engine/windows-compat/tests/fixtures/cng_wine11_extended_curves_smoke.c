@@ -69,11 +69,11 @@ cleanup:
 static int test_ecdsa_p521_sha512(void)
 {
     static const UCHAR message[] =
-        "NexaOS CNG P-521/SHA-512 public-key interoperability probe v1";
+        "NexaOS CNG P-521/SHA-384 public-key interoperability probe v1";
     BCRYPT_ALG_HANDLE algorithm = NULL;
     BCRYPT_KEY_HANDLE private_key = NULL, imported_public_key = NULL;
     BCRYPT_ECCKEY_BLOB header;
-    UCHAR digest[64] = {0}, altered_digest[64] = {0};
+    UCHAR digest[48] = {0}, altered_digest[48] = {0};
     UCHAR signature[132] = {0}, public_blob[MAX_PUBLIC_BLOB_BYTES] = {0};
     ULONG signature_length = 0, public_blob_length = 0;
     const ULONG expected_blob_length =
@@ -82,7 +82,7 @@ static int test_ecdsa_p521_sha512(void)
     int success = 0;
 
     ZeroMemory(&header, sizeof(header));
-    if (!hash_message(BCRYPT_SHA512_ALGORITHM, message,
+    if (!hash_message(BCRYPT_SHA384_ALGORITHM, message,
                       (ULONG)(sizeof(message) - 1), digest, sizeof(digest)))
         goto cleanup;
 
@@ -98,7 +98,7 @@ static int test_ecdsa_p521_sha512(void)
 
     status = BCryptSignHash(private_key, NULL, digest, sizeof(digest),
                             signature, sizeof(signature), &signature_length, 0);
-    if (!status_ok("BCryptSignHash(ECDSA P-521/SHA-512)", status))
+    if (!status_ok("BCryptSignHash(ECDSA P-521/SHA-384)", status))
         goto cleanup;
     if (signature_length != 132u) {
         fprintf(stderr, "ECDSA P-521 signature length was not 132 bytes\n");
@@ -146,7 +146,7 @@ static int test_ecdsa_p521_sha512(void)
         goto cleanup;
     }
 
-    puts("PASS: ECDSA P-521/SHA-512 sign, public export/import, verify, tamper rejection");
+    puts("PASS: ECDSA P-521/SHA-384 sign, public export/import, verify, tamper rejection");
     success = 1;
 
 cleanup:
