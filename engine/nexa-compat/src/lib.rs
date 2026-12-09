@@ -8,6 +8,8 @@
 //! A Ready plan means that the selected runtime components and declared
 //! prerequisites are present. It is not proof that a particular title works.
 
+pub mod capabilities;
+
 use serde::{Deserialize, Serialize};
 
 /// The one user-facing workload category. Backend details stay internal to NexaCompat.
