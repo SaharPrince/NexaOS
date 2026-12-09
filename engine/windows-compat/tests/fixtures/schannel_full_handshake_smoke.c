@@ -358,11 +358,17 @@ static int complete_in_memory_handshake(
         fprintf(stderr, "Schannel TLS handshake exceeded its eight-round bound\n");
         goto failure;
     }
+    /*
+     * Schannel reports TLS confidentiality and stream semantics here.
+     * Integrity is provided by the protected TLS records and exercised by
+     * the bidirectional EncryptMessage/DecryptMessage round-trips below;
+     * do not require a standalone *_RET_INTEGRITY bit from this provider.
+     */
     if ((*client_attributes & ISC_RET_CONFIDENTIALITY) == 0 ||
-        (*client_attributes & ISC_RET_INTEGRITY) == 0 ||
+        (*client_attributes & ISC_RET_STREAM) == 0 ||
         (*server_attributes & ASC_RET_CONFIDENTIALITY) == 0 ||
-        (*server_attributes & ASC_RET_INTEGRITY) == 0) {
-        fprintf(stderr, "Schannel did not negotiate confidentiality and integrity on both peers\n");
+        (*server_attributes & ASC_RET_STREAM) == 0) {
+        fprintf(stderr, "Schannel did not negotiate confidentiality and stream semantics on both peers\n");
         goto failure;
     }
     return 1;
