@@ -1194,7 +1194,7 @@ printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DX
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
 printf 'Scope: 50 project-owned PE test programs, 2 dynamic-load probe DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
-printf 'Schannel scope: outbound TLS 1.2 credential acquisition and first ClientHello token only; no completed peer handshake in this fixture\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
+printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
 run_architecture "32-bit" "win32" "x86" "$PREFIX32"
 
