@@ -19,7 +19,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and RSA-PSS (32-byte salt), plus ECDSA P-256/SHA-256 and P-384/SHA-384 signing, public-key blob export/import, verification and modified-digest rejection (RSA, P-256, and P-384 passed on both x86 and x64 Wine on commit `4e77b0bfd9f0522043e259333b4ad309eedb19b8`) |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; Wine 10 x86/x64 RSA-2048 PKCS#1/PSS and ECDSA P-256/P-384 signing, public-key export/import, verification and tamper rejection; separate pinned Wine 11.0 x86/x64 lane for ECDSA P-521/SHA-512 and ECDH P-256/P-384/P-521 public-key export/import, reciprocal shared-secret agreement, SHA-256 KDF equality, and independent-peer separation (new lane pending CI) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
@@ -149,12 +149,27 @@ checks passed in both architectures.
 
 ### P-521 backend limitation
 
-The compatibility CI currently pins Debian Wine 10.0. The Wine 10.0-to-11.0
-bcrypt source comparison shows the explicit ECDSA P-521 curve dispatch being
-added in Wine 11; P-521 is therefore not claimed as supported by this pinned
-backend and is not included in the required Wine 10 fixture. It remains an
-open coverage item for a future, separately pinned Wine 11+ test lane. See
-the [Wine bcrypt 10.0-to-11.0 source comparison](https://fossies.org/diffs/wine/10.0_vs_11.0/dlls/bcrypt/bcrypt_main.c-diff.html).
+The main Wine compatibility lane remains pinned to Debian Wine 10.0 and
+does not claim ECDSA P-521 support. A separate lane now uses official,
+APT-signature-verified Debian forky packages pinned to Wine
+`11.0~repack-1`; it does not add a third-party Wine repository or signing key.
+The new lane is isolated from the Wine 10 baseline and tests P-521 and ECDH
+curve behavior in both Windows architectures. See the
+[Wine bcrypt 10.0-to-11.0 source comparison](https://fossies.org/diffs/wine/10.0_vs_11.0/dlls/bcrypt/bcrypt_main.c-diff.html).
+
+### Wine 11.0 extended CNG lane (pending CI)
+
+The project-owned fixture exercises ECDSA P-521 with SHA-512, a 132-byte raw
+signature, public-only ECC blob export/import, verification, and modified
+digest rejection. It also exercises ECDH P-256, P-384, and P-521: three
+independent ephemeral keypairs per curve, public-only blob export/import,
+reciprocal secret agreement, SHA-256 hash-KDF equality for both peers, and
+separation from a third independent peer. Private keys are never exported or
+persisted. The fixture is compiled and run in fresh 64-bit and 32-bit prefixes
+under unprivileged Wine 11.0.
+
+The Wine 11.0 CI result is pending; no support claim is made until both
+architecture runs pass. The existing Wine 10 baseline is unchanged.
 
 ## Schannel TLS client/server handshake and message protection
 
@@ -348,7 +363,7 @@ not a security attestation or proof of compatibility.
 
 After this batch is validated, expand the shared compatibility matrix around
 system trust-store and revocation behavior, Schannel client-certificate/mutual-TLS handling, renegotiation and cipher-suite coverage,
-additional CNG signature modes and key-import edge cases; ECDSA P-521 coverage on a later Wine baseline, and additional KDFs, extended job-limit
+additional CNG signature modes, key-import edge cases, and KDFs after the Wine 11.0 extended-curve lane is validated; extended job-limit
 query semantics, persistent COM registry/DLL activation, service-control
 behavior where supported, display/input/audio
 devices, and suspend/resume.

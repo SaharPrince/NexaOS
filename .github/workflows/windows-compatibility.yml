@@ -207,3 +207,91 @@ jobs:
             XDG_DATA_HOME=/home/nexaos-umu/.local/share \
             PROTON_USE_XALIA=0 \
             bash -c 'cd "$HOME/nexaos-smoke" && exec bash "$HOME/nexaos-smoke/scripts/test-umu-proton-compatibility.sh"'
+
+  wine-11-curve-smoke:
+    name: Wine 11.0 extended CNG elliptic-curve smoke
+    runs-on: ubuntu-24.04
+    container: debian:forky-slim
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install signed Debian Wine 11.0 and both Windows architectures
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            ca-certificates \
+            passwd \
+            util-linux \
+            wine=11.0~repack-1 \
+            wine64=11.0~repack-1 \
+            wine32:i386=11.0~repack-1 \
+            mingw-w64
+
+          test "$(dpkg-query -W -f='${Version}' wine)" = "11.0~repack-1"
+          test "$(dpkg-query -W -f='${Version}' wine64)" = "11.0~repack-1"
+          test "$(dpkg-query -W -f='${Version}' wine32:i386)" = "11.0~repack-1"
+          command -v x86_64-w64-mingw32-gcc
+          command -v i686-w64-mingw32-gcc
+          wine --version
+
+      - name: Build the fixed extended CNG curve fixture for x86 and x64
+        run: |
+          source="$GITHUB_WORKSPACE/engine/windows-compat/tests/fixtures/cng_wine11_extended_curves_smoke.c"
+          x86_64-w64-mingw32-gcc -static -O2 "$source" -lbcrypt -o "$RUNNER_TEMP/cng-wine11-extended-x64.exe"
+          i686-w64-mingw32-gcc -static -O2 "$source" -lbcrypt -o "$RUNNER_TEMP/cng-wine11-extended-x86.exe"
+          test -s "$RUNNER_TEMP/cng-wine11-extended-x64.exe"
+          test -s "$RUNNER_TEMP/cng-wine11-extended-x86.exe"
+          chmod 0644 "$RUNNER_TEMP/cng-wine11-extended-x64.exe" "$RUNNER_TEMP/cng-wine11-extended-x86.exe"
+
+      - name: Run Wine 11.0 curve tests in isolated unprivileged prefixes
+        run: |
+          set -Eeuo pipefail
+          useradd --create-home --uid 1001 nexaos-wine11
+
+          run_curve_fixture() {
+            local label="$1"
+            local architecture="$2"
+            local executable="$3"
+            local suffix="$4"
+            local prefix="/tmp/nexaos-wine11-$suffix"
+            local output
+
+            install -d -o nexaos-wine11 -g nexaos-wine11 -m 0700 "$prefix"
+            if ! runuser -u nexaos-wine11 -- env \
+              HOME=/home/nexaos-wine11 \
+              PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+              WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+              timeout 90s wineboot --init; then
+              echo "FAIL: $label Wine prefix initialization" >&2
+              return 1
+            fi
+
+            if ! output="$(runuser -u nexaos-wine11 -- env \
+              HOME=/home/nexaos-wine11 \
+              PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+              WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+              timeout 90s wine "$executable" 2>&1)"; then
+              printf 'FAIL: %s extended CNG fixture\n%s\n' "$label" "$output" >&2
+              return 1
+            fi
+
+            printf '%s\n' "$output"
+            if ! grep -Fqx 'NEXAOS_CNG_WINE11_EXTENDED_CURVES_OK' <<< "$output"; then
+              echo "FAIL: $label did not emit the extended CNG success marker" >&2
+              return 1
+            fi
+            runuser -u nexaos-wine11 -- env \
+              HOME=/home/nexaos-wine11 \
+              PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+              WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+              wineserver -k >/dev/null 2>&1 || true
+            echo "PASS: $label Wine 11.0 extended CNG elliptic-curve suite"
+          }
+
+          run_curve_fixture "64-bit" win64 "$RUNNER_TEMP/cng-wine11-extended-x64.exe" x64
+          run_curve_fixture "32-bit" win32 "$RUNNER_TEMP/cng-wine11-extended-x86.exe" x86
