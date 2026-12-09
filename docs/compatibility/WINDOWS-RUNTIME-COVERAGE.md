@@ -19,7 +19,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
-| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and RSA-PSS (32-byte salt), plus ECDSA P-256/SHA-256 and P-384/SHA-384 signing, public-key blob export/import, verification and modified-digest rejection (RSA and P-256 passed both architectures; P-384 added for current-head revalidation) |
+| Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; ephemeral RSA-2048 SHA-256 PKCS#1 and RSA-PSS (32-byte salt), plus ECDSA P-256/SHA-256 and P-384/SHA-384 signing, public-key blob export/import, verification and modified-digest rejection (RSA, P-256, and P-384 passed on both x86 and x64 Wine on commit `4e77b0bfd9f0522043e259333b4ad309eedb19b8`) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |
 | Legacy CryptoAPI | `PROV_RSA_AES` SHA-256 provider, hash update, and known-answer verification through CryptoAPI |
@@ -141,7 +141,11 @@ separate key handle, and verifies the signature. The fixture checks the
 P-384 public-blob magic, 48-byte coordinate size, and 96-byte signature,
 then changes the digest and requires verification to reject it. Private keys
 are never exported or persisted; temporary buffers are cleared during cleanup.
-Current-head Wine execution is pending.
+The P-384 fixture passed on both x86 and x64 Wine on commit
+`4e77b0bfd9f0522043e259333b4ad309eedb19b8`. The combined Wine run reported
+**72 total; 70 passed; 2 skipped; 0 failed**. Both skips were the Wine 10.0
+Job Object extended-limit readback diagnostic; the behavioral kill-on-close
+checks passed in both architectures.
 
 ### P-521 backend limitation
 
@@ -234,12 +238,17 @@ MSI lifecycle checks, Direct3D 9/10/11/12, DXVK, and VKD3D-Proton 3.2.
 The two skips were only the documented Job Object extended-limit readback
 diagnostic in each architecture; the behavioral kill-on-close tests passed.
 
-That checkpoint also passed all seven required PR workflows: desktop
-validation, Rust checks, PE parser fuzz smoke, dependency security audit,
-anti-cheat compatibility preflight, real-world PE corpus validation, and
-Windows compatibility smoke. Its pinned UMU-managed Proton job also executed
-the x64 Windows GUI fixture successfully. The new ECDSA extension in this
-commit remains pending its own validation.
+The subsequent ECDSA P-384 expansion was validated on commit
+`4e77b0bfd9f0522043e259333b4ad309eedb19b8`: its fixture passed in both x86
+and x64 Wine, and the combined Wine run reported **72 total; 70 passed; 2
+skipped; 0 failed**. Both skips were the documented Job Object extended-limit
+readback diagnostic; the behavioral kill-on-close checks passed. This head
+also passed all seven required PR workflows: desktop validation, Rust checks,
+PE parser fuzz smoke, dependency security audit, anti-cheat compatibility
+preflight, real-world PE corpus validation, and Windows compatibility smoke.
+The pinned UMU job also passed with UMU 1.4.4-1, UMU-Proton-11.0-2e, and Steam
+Linux Runtime 4 build 4.0.20261110.268882, including execution of the x64
+Windows GUI fixture in a private Proton prefix.
 
 This is CI evidence for the listed software versions and test environment. It
 does not establish universal Windows API coverage, every .NET version, every
