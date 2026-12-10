@@ -57,46 +57,184 @@ static int test_file_io(void) {
 }
 
 static int test_registry(void) {
-    HKEY key = NULL;
+    static const WCHAR registry_path[] =
+        L"Software\\NexaOS\\CompatibilitySmokeTypes";
+    static const WCHAR display_name[] = L"NexaOS Unicode registry fixture";
+    static const WCHAR display_value_name[] = L"DisplayName";
+    static const WCHAR counter_value_name[] = L"Counter64";
+    static const WCHAR payload_value_name[] = L"BinaryPayload";
+    static const ULONGLONG expected_counter = 0x4e4558414f530001ULL;
+    static const BYTE expected_payload[] = {0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff};
+
+    HKEY root = NULL;
+    HKEY values = NULL;
     DWORD disposition = 0;
-    LSTATUS status = RegCreateKeyExA(
-        HKEY_CURRENT_USER, REGISTRY_PATH, 0, NULL, REG_OPTION_NON_VOLATILE,
-        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key, &disposition);
+    DWORD value_count = 0;
+    DWORD query_type = 0;
+    ULONGLONG actual_counter = 0;
+    DWORD actual_size = sizeof(actual_counter);
+    LSTATUS status = RegCreateKeyExW(
+        HKEY_CURRENT_USER, registry_path, 0, NULL, REG_OPTION_NON_VOLATILE,
+        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_ENUMERATE_SUB_KEYS,
+        NULL, &root, &disposition
+    );
     if (status != ERROR_SUCCESS) {
-        fprintf(stderr, "RegCreateKeyExA failed (%ld)\n", (long)status);
+        fprintf(stderr, "RegCreateKeyExW(root) failed (%ld)\n", (long)status);
         return 0;
     }
 
-    DWORD expected = REGISTRY_EXPECTED;
-    status = RegSetValueExA(key, REGISTRY_VALUE, 0, REG_DWORD,
-                            (const BYTE *)&expected, sizeof(expected));
-    DWORD actual = 0;
-    DWORD actual_size = sizeof(actual);
-    DWORD value_type = 0;
-    if (status == ERROR_SUCCESS) {
-        status = RegQueryValueExA(key, REGISTRY_VALUE, NULL, &value_type,
-                                  (BYTE *)&actual, &actual_size);
+    status = RegCreateKeyExW(
+        root, L"Values", 0, NULL, REG_OPTION_NON_VOLATILE,
+        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_ENUMERATE_SUB_KEYS,
+        NULL, &values, &disposition
+    );
+    if (status != ERROR_SUCCESS) {
+        fprintf(stderr, "RegCreateKeyExW(Values) failed (%ld)\n", (long)status);
+        goto cleanup;
     }
-    if (status == ERROR_SUCCESS
-        && (value_type != REG_DWORD || actual_size != sizeof(actual)
-            || actual != expected)) {
-        status = ERROR_INVALID_DATA;
+
+    status = RegSetValueExW(
+        values, display_value_name, 0, REG_SZ,
+        (const BYTE *)display_name, (DWORD)sizeof(display_name)
+    );
+    if (status == ERROR_SUCCESS) {
+        status = RegSetValueExW(
+            values, counter_value_name, 0, REG_QWORD,
+            (const BYTE *)&expected_counter, (DWORD)sizeof(expected_counter)
+        );
     }
     if (status == ERROR_SUCCESS) {
-        status = RegDeleteValueA(key, REGISTRY_VALUE);
-    }
-    RegCloseKey(key);
-    if (status == ERROR_SUCCESS) {
-        status = RegDeleteKeyA(HKEY_CURRENT_USER, REGISTRY_PATH);
+        status = RegSetValueExW(
+            values, payload_value_name, 0, REG_BINARY,
+            expected_payload, (DWORD)sizeof(expected_payload)
+        );
     }
     if (status != ERROR_SUCCESS) {
-        fprintf(stderr, "registry create/query/delete verification failed (%ld)\n",
+        fprintf(stderr, "RegSetValueExW(multiple value types) failed (%ld)\n",
+                (long)status);
+        goto cleanup;
+    }
+
+    status = RegQueryInfoKeyW(
+        values, NULL, NULL, NULL, NULL, NULL, NULL,
+        &value_count, NULL, NULL, NULL, NULL
+    );
+    if (status != ERROR_SUCCESS || value_count != 3) {
+        fprintf(stderr,
+                "RegQueryInfoKeyW returned an unexpected value count (%ld, %lu)\n",
+                (long)status, (unsigned long)value_count);
+        goto cleanup;
+    }
+
+    status = RegQueryValueExW(
+        values, counter_value_name, NULL, &query_type,
+        (BYTE *)&actual_counter, &actual_size
+    );
+    if (status != ERROR_SUCCESS || query_type != REG_QWORD
+        || actual_size != sizeof(actual_counter)
+        || actual_counter != expected_counter) {
+        fprintf(stderr, "RegQueryValueExW(REG_QWORD) returned unexpected data (%ld)\n",
+                (long)status);
+        goto cleanup;
+    }
+
+    BOOL saw_display = FALSE;
+    BOOL saw_counter = FALSE;
+    BOOL saw_payload = FALSE;
+    for (DWORD index = 0; index < value_count; ++index) {
+        WCHAR name[64] = {0};
+        BYTE data[128] = {0};
+        DWORD name_chars = (DWORD)(sizeof(name) / sizeof(name[0]));
+        DWORD data_bytes = (DWORD)sizeof(data);
+        DWORD type = 0;
+        status = RegEnumValueW(
+            values, index, name, &name_chars, NULL,
+            &type, data, &data_bytes
+        );
+        if (status != ERROR_SUCCESS) {
+            fprintf(stderr, "RegEnumValueW(%lu) failed (%ld)\n",
+                    (unsigned long)index, (long)status);
+            goto cleanup;
+        }
+
+        if (wcscmp(name, display_value_name) == 0) {
+            saw_display = type == REG_SZ
+                && data_bytes == sizeof(display_name)
+                && memcmp(data, display_name, sizeof(display_name)) == 0;
+        } else if (wcscmp(name, counter_value_name) == 0) {
+            saw_counter = type == REG_QWORD
+                && data_bytes == sizeof(expected_counter)
+                && memcmp(data, &expected_counter, sizeof(expected_counter)) == 0;
+        } else if (wcscmp(name, payload_value_name) == 0) {
+            saw_payload = type == REG_BINARY
+                && data_bytes == sizeof(expected_payload)
+                && memcmp(data, expected_payload, sizeof(expected_payload)) == 0;
+        } else {
+            fprintf(stderr, "RegEnumValueW returned an unexpected value name\n");
+            status = ERROR_INVALID_DATA;
+            goto cleanup;
+        }
+    }
+
+    if (!saw_display || !saw_counter || !saw_payload) {
+        fprintf(stderr, "RegEnumValueW did not return all expected values\n");
+        status = ERROR_INVALID_DATA;
+        goto cleanup;
+    }
+
+    {
+        WCHAR extra_name[64] = {0};
+        DWORD extra_name_chars = (DWORD)(sizeof(extra_name) / sizeof(extra_name[0]));
+        DWORD extra_data_bytes = 0;
+        status = RegEnumValueW(
+            values, value_count, extra_name, &extra_name_chars, NULL,
+            NULL, NULL, &extra_data_bytes
+        );
+        if (status != ERROR_NO_MORE_ITEMS) {
+            fprintf(stderr,
+                    "RegEnumValueW end-of-list returned %ld instead of ERROR_NO_MORE_ITEMS\n",
+                    (long)status);
+            status = ERROR_INVALID_DATA;
+            goto cleanup;
+        }
+    }
+
+    status = ERROR_SUCCESS;
+
+cleanup:
+    if (values != NULL) {
+        LSTATUS close_status = RegCloseKey(values);
+        values = NULL;
+        if (status == ERROR_SUCCESS && close_status != ERROR_SUCCESS) {
+            status = close_status;
+        }
+    }
+    if (root != NULL) {
+        LSTATUS delete_child = RegDeleteKeyW(root, L"Values");
+        if (status == ERROR_SUCCESS
+            && delete_child != ERROR_SUCCESS
+            && delete_child != ERROR_FILE_NOT_FOUND) {
+            status = delete_child;
+        }
+        LSTATUS close_status = RegCloseKey(root);
+        root = NULL;
+        if (status == ERROR_SUCCESS && close_status != ERROR_SUCCESS) {
+            status = close_status;
+        }
+    }
+    LSTATUS delete_root = RegDeleteKeyW(HKEY_CURRENT_USER, registry_path);
+    if (status == ERROR_SUCCESS
+        && delete_root != ERROR_SUCCESS
+        && delete_root != ERROR_FILE_NOT_FOUND) {
+        status = delete_root;
+    }
+    if (status != ERROR_SUCCESS) {
+        fprintf(stderr, "registry value enumeration/cleanup failed (%ld)\n",
                 (long)status);
         return 0;
     }
     return 1;
 }
-
 static DWORD WINAPI signal_event_thread(LPVOID parameter) {
     HANDLE event = (HANDLE)parameter;
     return SetEvent(event) ? 0 : 1;

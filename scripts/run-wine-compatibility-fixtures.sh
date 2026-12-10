@@ -1097,7 +1097,7 @@ run_architecture() {
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
     run_dynamic_module_load_trace "$label runtime LoadLibraryW/GetProcAddress trace" \
         "$suffix" "$architecture" || true
-    run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
+    run_program "$label Win32 file/Unicode/registry value and thread/process API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
     run_program "$label Win32 virtual memory/private heap/SRW lock/condition variable/I/O completion port/thread-pool work/timer/InitOnce/interlocked suite" \
         "$FIXTURE_DIR/win32-kernel-runtime-$suffix.exe" "NEXAOS_WIN32_KERNEL_RUNTIME_OK" \

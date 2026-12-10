@@ -15,7 +15,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 
 | Compatibility area | Covered behavior |
 |---|---|
-| Win32 file and process APIs | Temporary file I/O, registry create/query/delete, threads, events, and `CreateProcessA` child creation/exit-status verification |
+| Win32 file and process APIs | Temporary file I/O, registry `REG_SZ`/`REG_DWORD`/`REG_QWORD`/`REG_BINARY` create/query/enumeration with Unicode names and exact byte/type readback, key metadata and end-of-list behavior, threads, events, and `CreateProcessA` child creation/exit-status verification |
 | Win32 memory and synchronization | x86/x64 fixture verifies `VirtualAlloc`/`VirtualProtect`/`VirtualQuery`, private heap allocate/reallocate/free, SRW lock and condition-variable thread handoff, `InitOnceExecuteOnce`, and interlocked operations |
 | I/O completion ports | x86/x64 fixture associates an overlapped temporary file with an I/O completion port; verifies asynchronous write/read completion bytes, completion key and `OVERLAPPED` identity, `PostQueuedCompletionStatus`, data round-trip, and empty-queue timeout semantics |
 | Windows thread pool | x86/x64 fixture submits eight work callbacks and verifies all complete before the work object closes; a one-shot thread-pool timer must signal within a bounded wait and is explicitly disarmed/drained before cleanup |

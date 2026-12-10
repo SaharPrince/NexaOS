@@ -65,7 +65,7 @@ static int test_threadpool_work_callbacks(void) {
     }
 
     DWORD wait_result = WaitForSingleObject(context.event, 10000);
-    WaitForThreadpoolWorkCallbacks(work, FALSE);
+    WaitForThreadpoolWorkCallbacks(work, wait_result != WAIT_OBJECT_0);
     LONG completed = InterlockedCompareExchange(
         &context.callback_count, 0, 0
     );
