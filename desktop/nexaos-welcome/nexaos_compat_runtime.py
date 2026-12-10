@@ -209,6 +209,7 @@ class NexaCompatClient:
         allowed_anti_cheat = {
             "not_required",
             "user_mode_linux_module_enabled",
+            "easy_anti_cheat_linux_v2",
             "publisher_enablement_required",
             "kernel_mode_driver_required",
             "unknown",

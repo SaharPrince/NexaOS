@@ -43,11 +43,9 @@ fn handle(input: &[u8]) -> Result<Value, &'static str> {
     }
 
     let plan = match command.eac_linux_v2 {
-        Some(eac) => command.inventory.plan_eac_linux_v2(
-            command.request,
-            eac.host,
-            &eac.publisher,
-        ),
+        Some(eac) => command
+            .inventory
+            .plan_eac_linux_v2(command.request, eac.host, &eac.publisher),
         None => command.inventory.plan(command.request),
     };
     serde_json::to_value(plan)
@@ -216,4 +214,100 @@ mod tests {
         let version = br#"{"protocol_version":2,"request":{"workload":"desktop_application","graphics":"none","anti_cheat":"not_required"},"inventory":{"backends":[]}}"#;
         assert_eq!(handle(version), Err("unsupported_protocol_version"));
     }
+
+    #[test]
+    fn eac_linux_v2_cli_requires_full_host_and_publisher_evidence() {
+        let input = json!({
+            "protocol_version": 1,
+            "request": {
+                "workload": "windows_application",
+                "graphics": "direct3d12",
+                "anti_cheat": "easy_anti_cheat_linux_v2"
+            },
+            "inventory": {
+                "backends": [{
+                    "kind": "umu_proton",
+                    "wine_d3d_available": true,
+                    "dxvk_available": true,
+                    "vkd3d_proton_available": true
+                }]
+            },
+            "eac_linux_v2": {
+                "host": {
+                    "secure_boot_enabled": "pass",
+                    "recognized_signing_key": "pass",
+                    "tpm2_enabled": "pass",
+                    "measured_boot_present": "pass",
+                    "iommu_enabled": "pass",
+                    "iommu_passthrough_disabled": "pass",
+                    "kernel_lockdown_integrity": "pass",
+                    "kexec_disabled": "pass",
+                    "bpf_lsm_active": "pass",
+                    "systemd_available": "pass",
+                    "vendor_service_installed": "pass"
+                },
+                "publisher": {
+                    "confirmed": {
+                        "title_id": "fixture-game-001",
+                        "game_build": "test-build-2026.12",
+                        "evidence_ref": "https://publisher.example/linux-support"
+                    }
+                }
+            }
+        });
+        let response = handle(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(response["plan"]["status"], "ready");
+        assert_eq!(response["plan"]["backend"], "umu_proton");
+        assert_eq!(response["plan"]["graphics"], "vkd3d_proton");
+        assert_eq!(response["plan"]["launch_permitted"], true);
+    }
+
+    #[test]
+    fn eac_linux_v2_cli_does_not_infer_a_recognized_signing_key() {
+        let input = json!({
+            "protocol_version": 1,
+            "request": {
+                "workload": "windows_application",
+                "graphics": "none",
+                "anti_cheat": "easy_anti_cheat_linux_v2"
+            },
+            "inventory": {
+                "backends": [{
+                    "kind": "umu_proton",
+                    "wine_d3d_available": true,
+                    "dxvk_available": true,
+                    "vkd3d_proton_available": true
+                }]
+            },
+            "eac_linux_v2": {
+                "host": {
+                    "secure_boot_enabled": "pass",
+                    "recognized_signing_key": "unknown",
+                    "tpm2_enabled": "pass",
+                    "measured_boot_present": "pass",
+                    "iommu_enabled": "pass",
+                    "iommu_passthrough_disabled": "pass",
+                    "kernel_lockdown_integrity": "pass",
+                    "kexec_disabled": "pass",
+                    "bpf_lsm_active": "pass",
+                    "systemd_available": "pass",
+                    "vendor_service_installed": "pass"
+                },
+                "publisher": {
+                    "confirmed": {
+                        "title_id": "fixture-game-001",
+                        "game_build": "test-build-2026.12",
+                        "evidence_ref": "https://publisher.example/linux-support"
+                    }
+                }
+            }
+        });
+        let response = handle(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(
+            response["plan"]["status"],
+            "needs_eac_linux_v2_verification"
+        );
+        assert_eq!(response["plan"]["launch_permitted"], false);
+    }
+
 }

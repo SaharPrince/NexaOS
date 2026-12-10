@@ -49,7 +49,7 @@ RuntimeInventory::plan_eac_linux_v2 authorizes an attempt only when:
 - the official vendor service is installed; and
 - the common planner selects UMU/Proton or Steam Proton with the requested graphics capability.
 
-It returns explicit blocked, verification-needed, publisher-enablement-needed, and vendor-service-setup-needed outcomes. Calling the ordinary planner with an EAC Linux v2 request does not authorize launch; the readiness-aware method is required.
+The bounded JSON planner accepts an optional eac_linux_v2 object containing the host snapshot and the title-specific publisher evidence. It returns explicit blocked, verification-needed, publisher-enablement-needed, and vendor-service-setup-needed outcomes. Calling the ordinary planner with an EAC Linux v2 request does not authorize launch; the readiness-aware input is required.
 
 No step changes firmware settings, enrolls keys, modifies the bootloader/kernel, changes IOMMU policy, disables protections, starts a game, or bypasses anti-cheat validation.
 

@@ -81,9 +81,15 @@ impl EacLinuxV2HostReadiness {
     pub fn assess(self) -> EacLinuxV2Assessment {
         let observations = [
             (EacLinuxV2Gate::SecureBootEnabled, self.secure_boot_enabled),
-            (EacLinuxV2Gate::RecognizedSigningKey, self.recognized_signing_key),
+            (
+                EacLinuxV2Gate::RecognizedSigningKey,
+                self.recognized_signing_key,
+            ),
             (EacLinuxV2Gate::Tpm2Enabled, self.tpm2_enabled),
-            (EacLinuxV2Gate::MeasuredBootPresent, self.measured_boot_present),
+            (
+                EacLinuxV2Gate::MeasuredBootPresent,
+                self.measured_boot_present,
+            ),
             (EacLinuxV2Gate::IommuEnabled, self.iommu_enabled),
             (
                 EacLinuxV2Gate::IommuPassthroughDisabled,
@@ -339,11 +345,8 @@ mod tests {
     #[test]
     fn publisher_enablement_is_never_inferred_from_a_community_status() {
         let inventory = RuntimeInventory::new(vec![backend(BackendKind::UmuProton)]);
-        let plan = inventory.plan_eac_linux_v2(
-            request(),
-            ready_host(),
-            &PublisherEnablement::Unknown,
-        );
+        let plan =
+            inventory.plan_eac_linux_v2(request(), ready_host(), &PublisherEnablement::Unknown);
         assert_eq!(plan.status, PlanStatus::NeedsAntiCheatVerification);
         assert!(!plan.launch_permitted);
     }
@@ -351,11 +354,8 @@ mod tests {
     #[test]
     fn explicit_publisher_denial_blocks_even_when_host_is_ready() {
         let inventory = RuntimeInventory::new(vec![backend(BackendKind::UmuProton)]);
-        let plan = inventory.plan_eac_linux_v2(
-            request(),
-            ready_host(),
-            &PublisherEnablement::NotEnabled,
-        );
+        let plan =
+            inventory.plan_eac_linux_v2(request(), ready_host(), &PublisherEnablement::NotEnabled);
         assert_eq!(plan.status, PlanStatus::NeedsPublisherEnablement);
         assert!(!plan.launch_permitted);
     }
@@ -383,10 +383,7 @@ mod tests {
             assessment.status,
             EacLinuxV2ReadinessStatus::BlockedByHostRequirement
         );
-        assert_eq!(
-            assessment.failed,
-            vec![EacLinuxV2Gate::SystemdAvailable]
-        );
+        assert_eq!(assessment.failed, vec![EacLinuxV2Gate::SystemdAvailable]);
         let plan = inventory.plan_eac_linux_v2(request(), host, &publisher_enabled());
         assert_eq!(plan.status, PlanStatus::BlockedEacLinuxV2Host);
     }

@@ -133,9 +133,7 @@ impl RuntimeInventory {
                 PlanStatus::NeedsPublisherEnablement
             }
             AntiCheatRequirement::Unknown => PlanStatus::NeedsAntiCheatVerification,
-            AntiCheatRequirement::EasyAntiCheatLinuxV2 => {
-                PlanStatus::NeedsEacLinuxV2Verification
-            }
+            AntiCheatRequirement::EasyAntiCheatLinuxV2 => PlanStatus::NeedsEacLinuxV2Verification,
             AntiCheatRequirement::NotRequired => {
                 if self.backends.is_empty() {
                     PlanStatus::BackendUnavailable
