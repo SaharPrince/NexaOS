@@ -435,7 +435,8 @@ mod tests {
         let value = HEADER + ENTRY + HASH;
         write_u32(&mut bytes, value + 12, host.0);
         write_u32(&mut bytes, value + 16, host.1);
-        write_u32(&mut bytes, 4, u32::try_from(bytes.len()).unwrap());
+        let size = u32::try_from(bytes.len()).unwrap();
+        write_u32(&mut bytes, 4, size);
         ApiSetSchemaV6::parse(&bytes).unwrap()
     }
 
