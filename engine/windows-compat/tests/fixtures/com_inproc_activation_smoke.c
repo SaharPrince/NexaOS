@@ -58,6 +58,7 @@ static int create_class_registration(
     HKEY root, const WCHAR dll_path[MAX_PATH],
     HKEY *class_key, HKEY *server_key, BOOL *registration_created
 ) {
+    static const WCHAR threading_model[] = L"Both";
     DWORD disposition = 0;
     LSTATUS status = RegCreateKeyExW(
         root, CLSID_REGISTRY_PATH, 0, NULL, REG_OPTION_NON_VOLATILE,
