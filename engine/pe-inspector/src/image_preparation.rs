@@ -2,10 +2,10 @@ use crate::{
     allocate_image_buffer, apply_base_relocations, bind_image_imports, inspect,
     plan_base_relocations, plan_image_layout, populate_image_buffer, resolve_imports,
     resolve_imports_with_api_sets, validate_iat_patch_plan, ApiSetSchemaV6, ExportCatalogue,
-    IatBindingError, IatBindingLimits, IatPatchPlan,
-    IatPatchPlanError, IatPatchPlanLimits, ImageAllocationError, ImageAllocator, ImageBuffer,
-    ImageLayoutError, ImageLayoutLimits, ImportResolutionError, ImportResolutionLimits,
-    LoadedModule, PeError, RelocationApplyError, RelocationPlanError, RelocationPlanLimits,
+    IatBindingError, IatBindingLimits, IatPatchPlan, IatPatchPlanError, IatPatchPlanLimits,
+    ImageAllocationError, ImageAllocator, ImageBuffer, ImageLayoutError, ImageLayoutLimits,
+    ImportResolutionError, ImportResolutionLimits, LoadedModule, PeError, RelocationApplyError,
+    RelocationPlanError, RelocationPlanLimits,
 };
 use std::fmt;
 
@@ -407,7 +407,6 @@ mod tests {
         bytes[0x26d] = 0;
         bytes
     }
-
 
     fn pe64_with_api_set_import() -> Vec<u8> {
         let mut bytes = pe64_with_one_import();

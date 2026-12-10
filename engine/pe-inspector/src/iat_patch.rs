@@ -92,10 +92,11 @@ fn fail(patch_index: Option<usize>, failure: IatPatchPlanFailure) -> IatPatchPla
 /// Validate every IAT destination against the importing image's mapped size.
 ///
 /// This function independently checks a public/forged resolution plan rather
-/// than trusting the resolver. It accepts only AMD64 eight-byte slots, checks
-/// complete destination ranges, and rejects duplicate or partially overlapping
-/// slots. It does not compute target virtual addresses: the target module's
-/// loaded base is not available at this stage.
+/// than trusting the resolver. It accepts consistent four-byte PE32 or
+/// eight-byte PE32+ slots, checks complete destination ranges, and rejects
+/// mixed-width, duplicate, or partially overlapping slots. It does not compute
+/// target virtual addresses: the target module's loaded base is not available
+/// at this stage.
 pub fn validate_iat_patch_plan(
     resolution: &ImportResolutionPlan,
     image_size: u64,
@@ -187,7 +188,8 @@ pub fn validate_iat_patch_plan(
 }
 
 /// A caller-verified loaded module used to turn a symbolic export RVA into
-/// the address expected in an AMD64 import-address-table slot.
+/// an address that fits the importing image's four-byte PE32 or eight-byte
+/// PE32+ import-address-table slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedModule {
     pub name: String,

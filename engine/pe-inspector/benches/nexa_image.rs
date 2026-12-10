@@ -204,6 +204,8 @@ fn main() {
 
     let request = || ImagePreparationRequest {
         input: &input,
+        importing_module: None,
+        api_set_schema: None,
         requested_image_base: IMAGE_BASE,
         layout_limits: limits,
         max_image_size: IMAGE_SIZE,
@@ -343,6 +345,8 @@ fn main() {
     let import_catalogue = import_catalogue();
     let import_request = || ImagePreparationRequest {
         input: &import_input,
+        importing_module: None,
+        api_set_schema: None,
         requested_image_base: IMAGE_BASE,
         layout_limits: limits,
         max_image_size: IMAGE_SIZE,
@@ -380,6 +384,8 @@ fn main() {
         .expect("empty export catalogue must be valid");
     let relocation_request = || ImagePreparationRequest {
         input: &relocation_input,
+        importing_module: None,
+        api_set_schema: None,
         requested_image_base: IMAGE_BASE + 0x0100_0000,
         layout_limits: limits,
         max_image_size: IMAGE_SIZE,
