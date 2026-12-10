@@ -423,6 +423,99 @@ class WindowsAppRunnerTests(unittest.TestCase):
         # install an unverified redistributable or block a potentially app-local load.
         self.assertEqual(len(self.calls), 1)
 
+    def test_maps_missing_visual_cpp_runtimes_to_fixed_winetricks_verbs(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(
+                    runtime_id="vc_redist_v14",
+                    missing_libraries=("msvcp140.dll",),
+                ),
+                SimpleNamespace(
+                    runtime_id="vc_redist_2013",
+                    missing_libraries=("msvcr120.dll",),
+                ),
+            ),
+        )
+
+        verbs = self.runner.native_runtime_repair_verbs(
+            self.app.executable, self.prefix
+        )
+
+        self.assertEqual(verbs, ("vcrun2022", "vcrun2013"))
+        self.assertEqual(
+            self.app_inspector.native_assessment_calls[-1],
+            (self.app_path, self.prefix_path, "win64"),
+        )
+
+    def test_starts_native_runtime_repair_without_shell_or_quiet_license_bypass(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(
+                    runtime_id="vc_redist_v14",
+                    missing_libraries=("msvcp140.dll",),
+                ),
+            ),
+        )
+
+        process = self.runner.start_native_runtime_repair(
+            self.app.executable, self.prefix
+        )
+
+        self.assertEqual(process.pid, 1234)
+        command, options = self.calls[-1]
+        self.assertEqual(command, [str(self.winetricks.resolve()), "vcrun2022"])
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["WINEARCH"], "win64")
+        self.assertEqual(options["stdin"], subprocess.DEVNULL)
+        self.assertEqual(options["stdout"], subprocess.DEVNULL)
+        self.assertEqual(options["stderr"], subprocess.DEVNULL)
+        self.assertTrue(options["close_fds"])
+        self.assertTrue(options["start_new_session"])
+        self.assertNotIn("-q", command)
+        self.assertNotIn("--force", command)
+
+    def test_does_not_apply_winetricks_repair_to_umu_proton_prefixes(self) -> None:
+        self.runner.compatibility_client = FakeCompatibilityClient(
+            status="ready",
+            backend="umu_proton",
+            launch_permitted=True,
+        )
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(
+                    runtime_id="vc_redist_v14",
+                    missing_libraries=("msvcp140.dll",),
+                ),
+            ),
+        )
+
+        verbs = self.runner.native_runtime_repair_verbs(
+            self.app.executable, self.prefix
+        )
+
+        self.assertEqual(verbs, ())
+        self.assertEqual(self.calls, [])
+
+    def test_unknown_missing_native_runtime_is_not_converted_to_an_untrusted_command(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(
+                    runtime_id="unknown_runtime_family",
+                    missing_libraries=("unknown.dll",),
+                ),
+            ),
+        )
+
+        with self.assertRaisesRegex(WindowsAppError, "no reviewed automatic repair mapping"):
+            self.runner.native_runtime_repair_verbs(
+                self.app.executable, self.prefix
+            )
+        self.assertEqual(self.calls, [])
+
     def test_blocked_nexa_compat_plan_prevents_application_launch(self) -> None:
         blocked_client = FakeCompatibilityClient(
             status="needs_anti_cheat_verification",
