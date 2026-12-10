@@ -1217,8 +1217,7 @@ mod tests {
 
     #[test]
     fn resolves_pe32_imports_with_four_byte_pointer_slots() {
-        let mut pe32_import =
-            import_library(crate::ParsedImportSymbol::Ordinal { ordinal: 10 });
+        let mut pe32_import = import_library(crate::ParsedImportSymbol::Ordinal { ordinal: 10 });
         pe32_import.symbols[0].pointer_width = 4;
 
         let plan = resolve_imports(

@@ -228,6 +228,8 @@ pub enum IatBindingFailure {
     MissingModule,
     FunctionRvaOutOfBounds,
     TargetAddressOverflow,
+    ModuleAddressWidthMismatch,
+    MixedPointerWidths,
     UnsupportedPointerWidth { pointer_width: u8 },
     DestinationOverflow,
     DestinationOutOfBounds,
@@ -349,12 +351,9 @@ mod tests {
     fn accepts_pe32_four_byte_iat_slots() {
         let mut pe32 = patch(0x100);
         pe32.pointer_width = 4;
-        let validated = validate_iat_patch_plan(
-            &plan(vec![pe32]),
-            0x200,
-            IatPatchPlanLimits::default(),
-        )
-        .unwrap();
+        let validated =
+            validate_iat_patch_plan(&plan(vec![pe32]), 0x200, IatPatchPlanLimits::default())
+                .unwrap();
 
         assert_eq!(validated.patches[0].pointer_width, 4);
     }

@@ -1067,9 +1067,8 @@ mod tests {
         };
         let modules = [iat_test_module("kernelbase.dll", 0xffff_f000, 0x2000)];
 
-        let error =
-            bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
-                .unwrap_err();
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
 
         assert_eq!(error.patch_index, Some(0));
         assert_eq!(error.failure, IatBindingFailure::TargetAddressOverflow);
@@ -1087,15 +1086,10 @@ mod tests {
         let plan = IatPatchPlan {
             patches: vec![iat_test_patch(0x100, "KERNELBASE.dll", 0x1234), pe32],
         };
-        let modules = [iat_test_module(
-            "kernelbase.dll",
-            0x7ffb_0000_0000,
-            0x20000,
-        )];
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
 
-        let error =
-            bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
-                .unwrap_err();
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
 
         assert_eq!(error.patch_index, Some(1));
         assert_eq!(error.failure, IatBindingFailure::MixedPointerWidths);
