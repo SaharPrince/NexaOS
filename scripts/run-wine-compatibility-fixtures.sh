@@ -83,6 +83,7 @@ for fixture in \
     cng-rsa-signature-x64.exe cng-rsa-signature-x86.exe \
     named-pipe-ipc-x64.exe named-pipe-ipc-x86.exe \
     com-class-activation-x64.exe com-class-activation-x86.exe \
+    com-inproc-activation-x64.exe com-inproc-activation-x86.exe \
     dpapi-x64.exe dpapi-x86.exe \
     winhttp-loopback-x64.exe winhttp-loopback-x86.exe \
     wininet-loopback-x64.exe wininet-loopback-x86.exe \
@@ -112,7 +113,8 @@ for fixture in \
     fi
 done
 
-for module in nexaos-dynamic-probe-x64.dll nexaos-dynamic-probe-x86.dll; do
+for module in nexaos-dynamic-probe-x64.dll nexaos-dynamic-probe-x86.dll \
+    com-inproc-server-probe-x64.dll com-inproc-server-probe-x86.dll; do
     path="$FIXTURE_DIR/$module"
     if [[ ! -f "$path" || -L "$path" || ! -s "$path" ]]; then
         printf 'A required NexaOS-owned dynamic-load DLL fixture is missing or invalid: %s\n' "$module" >&2
@@ -1118,6 +1120,9 @@ run_architecture() {
         "NEXAOS_NAMED_PIPE_IPC_OK" "$prefix" "$architecture" || true
     run_program "$label COM class-object registration and activation" "$FIXTURE_DIR/com-class-activation-$suffix.exe" \
         "NEXAOS_COM_CLASS_ACTIVATION_OK" "$prefix" "$architecture" || true
+    run_program "$label per-user COM InprocServer32 DLL registration/CoCreateInstance activation" \
+        "$FIXTURE_DIR/com-inproc-activation-$suffix.exe" \
+        "NEXAOS_COM_INPROC_REGISTRY_ACTIVATION_OK" "$prefix" "$architecture" || true
     run_program "$label DPAPI protect/unprotect round-trip" "$FIXTURE_DIR/dpapi-$suffix.exe" \
         "NEXAOS_DPAPI_ROUNDTRIP_OK" "$prefix" "$architecture" || true
     run_program "$label WinHTTP local loopback request/response" "$FIXTURE_DIR/winhttp-loopback-$suffix.exe" \
@@ -1196,7 +1201,7 @@ printf 'NexaOS Compatibility Test Lab\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Scope: 50 project-owned PE test programs, 2 dynamic-load probe DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 52 project-owned PE test programs, 4 owned test DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"

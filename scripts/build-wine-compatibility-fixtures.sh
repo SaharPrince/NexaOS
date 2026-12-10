@@ -26,6 +26,8 @@ CNG_RSA_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/cng_rsa_signature
 JOB_OBJECT_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/job_object_smoke.c"
 NAMED_PIPE_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/named_pipe_ipc_smoke.c"
 COM_CLASS_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_class_activation_smoke.c"
+COM_INPROC_DLL_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_inproc_server_smoke.c"
+COM_INPROC_ACTIVATION_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/com_inproc_activation_smoke.c"
 DPAPI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/dpapi_smoke.c"
 WINHTTP_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/winhttp_loopback_smoke.c"
 WININET_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/wininet_loopback_smoke.c"
@@ -51,7 +53,7 @@ PDF_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/compatibility-smoke.p
 MSI_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs"
 MSI_MARKER_SOURCE="$ROOT_DIR/engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt"
 
-for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$KERNEL_RUNTIME_SOURCE" "$CNG_SOURCE" "$CNG_RSA_SOURCE" "$JOB_OBJECT_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$SCM_SOURCE" "$SCHANNEL_SOURCE" "$SCHANNEL_FULL_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$DOTNET_REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
+for source in "$HELLO_SOURCE" "$DYNAMIC_LOAD_SOURCE" "$DYNAMIC_DLL_SOURCE" "$API_SOURCE" "$KERNEL_RUNTIME_SOURCE" "$CNG_SOURCE" "$CNG_RSA_SOURCE" "$JOB_OBJECT_SOURCE" "$NAMED_PIPE_SOURCE" "$COM_CLASS_SOURCE" "$COM_INPROC_DLL_SOURCE" "$COM_INPROC_ACTIVATION_SOURCE" "$DPAPI_SOURCE" "$WINHTTP_SOURCE" "$WININET_SOURCE" "$CRYPTOAPI_SOURCE" "$CERT_TLS_SOURCE" "$SCM_SOURCE" "$SCHANNEL_SOURCE" "$SCHANNEL_FULL_SOURCE" "$GUI_SOURCE" "$GDI_SOURCE" "$SHELL_SOURCE" "$WINSOCK_SOURCE" "$D3D9_SOURCE" "$D3D10_SOURCE" "$D3D11_SOURCE" "$D3D12_SOURCE" "$AUDIO_SOURCE" "$AUTOMATION_SOURCE" "$DOTNET_SOURCE" "$REAL_APP_WINDOW_SOURCE" "$DOTNET_REAL_APP_WINDOW_SOURCE" "$PDF_SOURCE" "$MSI_SOURCE" "$MSI_MARKER_SOURCE"; do
     if [[ ! -s "$source" ]]; then
         printf 'Wine compatibility fixture source is missing: %s\n' "$source" >&2
         exit 2
@@ -79,6 +81,10 @@ x86_64-w64-mingw32-gcc -static -O2 "$NAMED_PIPE_SOURCE" -o "$OUTPUT_DIR/named-pi
 i686-w64-mingw32-gcc -static -O2 "$NAMED_PIPE_SOURCE" -o "$OUTPUT_DIR/named-pipe-ipc-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$COM_CLASS_SOURCE" -lole32 -luuid -o "$OUTPUT_DIR/com-class-activation-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$COM_CLASS_SOURCE" -lole32 -luuid -o "$OUTPUT_DIR/com-class-activation-x86.exe"
+x86_64-w64-mingw32-gcc -shared -O2 "$COM_INPROC_DLL_SOURCE" -lole32 -luuid -Wl,--add-stdcall-alias -o "$OUTPUT_DIR/com-inproc-server-probe-x64.dll"
+i686-w64-mingw32-gcc -shared -O2 "$COM_INPROC_DLL_SOURCE" -lole32 -luuid -Wl,--add-stdcall-alias -o "$OUTPUT_DIR/com-inproc-server-probe-x86.dll"
+x86_64-w64-mingw32-gcc -static -O2 "$COM_INPROC_ACTIVATION_SOURCE" -ladvapi32 -lole32 -luuid -o "$OUTPUT_DIR/com-inproc-activation-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$COM_INPROC_ACTIVATION_SOURCE" -ladvapi32 -lole32 -luuid -o "$OUTPUT_DIR/com-inproc-activation-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$DPAPI_SOURCE" -lcrypt32 -o "$OUTPUT_DIR/dpapi-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$DPAPI_SOURCE" -lcrypt32 -o "$OUTPUT_DIR/dpapi-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$WINHTTP_SOURCE" -lwinhttp -lws2_32 -o "$OUTPUT_DIR/winhttp-loopback-x64.exe"
@@ -144,6 +150,7 @@ for fixture in \
     job-object-x64.exe job-object-x86.exe \
     named-pipe-ipc-x64.exe named-pipe-ipc-x86.exe \
     com-class-activation-x64.exe com-class-activation-x86.exe \
+    com-inproc-activation-x64.exe com-inproc-activation-x86.exe \
     dpapi-x64.exe dpapi-x86.exe \
     winhttp-loopback-x64.exe winhttp-loopback-x86.exe \
     wininet-loopback-x64.exe wininet-loopback-x86.exe \
@@ -171,7 +178,8 @@ for fixture in \
     FIXTURE_COUNT=$((FIXTURE_COUNT + 1))
 done
 
-for module in nexaos-dynamic-probe-x64.dll nexaos-dynamic-probe-x86.dll; do
+for module in nexaos-dynamic-probe-x64.dll nexaos-dynamic-probe-x86.dll \
+    com-inproc-server-probe-x64.dll com-inproc-server-probe-x86.dll; do
     if [[ ! -s "$OUTPUT_DIR/$module" ]]; then
         printf 'Dynamic module fixture compilation produced no DLL: %s\n' "$module" >&2
         exit 1
