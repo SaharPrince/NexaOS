@@ -418,10 +418,11 @@ fn same_forwarder_target(
 /// A forwarder module token may match a catalogue key directly or by adding
 /// the conventional `.dll` suffix. No filesystem discovery, DLL loading,
 /// address rebasing, or IAT modification occurs.
-pub fn resolve_imports(
+fn resolve_imports_internal(
     imports: &[crate::ParsedImportLibrary],
     catalogue: &ExportCatalogue,
     limits: ImportResolutionLimits,
+    api_set_context: Option<(&str, &ApiSetSchemaV6)>,
 ) -> Result<ImportResolutionPlan, ImportResolutionError> {
     if imports.len() > limits.max_libraries {
         return Err(resolution_error(
@@ -506,7 +507,39 @@ pub fn resolve_imports(
             let mut forwarder_hops = 0usize;
 
             let (target_module, export_ordinal, function_rva) = loop {
-                let Some(canonical_module) = catalogue.canonical_module_name(&current_module)
+                let lookup_module = if is_api_set_contract_name(&current_module) {
+                    if let Some((importer, schema)) = api_set_context {
+                        let host = schema
+                            .resolve_contract(&current_module, Some(importer))
+                            .map_err(|failure| {
+                                let failure = match failure {
+                                    ApiSetResolveError::NotApiSetContract => {
+                                        ImportResolutionFailure::InvalidApiSetContract
+                                    }
+                                    ApiSetResolveError::ContractNotFound => {
+                                        ImportResolutionFailure::ApiSetContractMissing
+                                    }
+                                    ApiSetResolveError::HostMappingNotFound => {
+                                        ImportResolutionFailure::ApiSetHostMappingMissing
+                                    }
+                                };
+                                resolution_error(library_index, symbol_index, failure)
+                            })?;
+                        if host.len() > limits.max_module_name_bytes {
+                            return Err(resolution_error(
+                                library_index,
+                                symbol_index,
+                                ImportResolutionFailure::ModuleNameTooLong,
+                            ));
+                        }
+                        host.to_owned()
+                    } else {
+                        current_module.clone()
+                    }
+                } else {
+                    current_module.clone()
+                };
+                let Some(canonical_module) = catalogue.canonical_module_name(&lookup_module)
                 else {
                     return Err(resolution_error(
                         library_index,
@@ -579,13 +612,29 @@ pub fn resolve_imports(
     Ok(ImportResolutionPlan { imports: resolved })
 }
 
+/// Resolve all imports using only the caller-supplied export catalogue.
+///
+/// Module names are matched case-insensitively, export names exactly, and
+/// forwarders are followed only through entries already in the catalogue.
+/// A forwarder module token may match a catalogue key directly or by adding
+/// the conventional `.dll` suffix. No filesystem discovery, DLL loading,
+/// address rebasing, or IAT modification occurs.
+pub fn resolve_imports(
+    imports: &[crate::ParsedImportLibrary],
+    catalogue: &ExportCatalogue,
+    limits: ImportResolutionLimits,
+) -> Result<ImportResolutionPlan, ImportResolutionError> {
+    resolve_imports_internal(imports, catalogue, limits, None)
+}
+
 /// Resolve imports after applying the caller-supplied Windows API Set namespace.
 ///
-/// API-set contracts are redirected to the schema-selected host DLL before
-/// export lookup. Importer-specific host mappings take precedence over the
-/// default mapping. Missing contracts or host mappings fail explicitly; the
-/// resolver never guesses a DLL from a contract's spelling. Returned import
-/// records retain the original contract name for diagnostics.
+/// API-set contracts are redirected to the schema-selected host DLL both for
+/// direct imports and at every export-forwarder hop. Importer-specific host
+/// mappings take precedence over the default mapping. Missing contracts or
+/// host mappings fail explicitly; the resolver never guesses a DLL from a
+/// contract's spelling. Returned import records retain the original import
+/// library name for diagnostics.
 pub fn resolve_imports_with_api_sets(
     importing_module: &str,
     imports: &[crate::ParsedImportLibrary],
@@ -607,63 +656,7 @@ pub fn resolve_imports_with_api_sets(
             ImportResolutionFailure::ModuleNameTooLong,
         ));
     }
-    if imports.len() > limits.max_libraries {
-        return Err(resolution_error(
-            0,
-            0,
-            ImportResolutionFailure::TooManyLibraries,
-        ));
-    }
-
-    let mut mapped_imports = Vec::new();
-    mapped_imports
-        .try_reserve_exact(imports.len())
-        .map_err(|_| resolution_error(0, 0, ImportResolutionFailure::TooManyLibraries))?;
-
-    for (library_index, library) in imports.iter().enumerate() {
-        let mut mapped = library.clone();
-        if is_api_set_contract_name(&library.name) {
-            let host = api_sets
-                .resolve_contract(&library.name, Some(importing_module))
-                .map_err(|failure| {
-                    let failure = match failure {
-                        ApiSetResolveError::NotApiSetContract => {
-                            ImportResolutionFailure::InvalidApiSetContract
-                        }
-                        ApiSetResolveError::ContractNotFound => {
-                            ImportResolutionFailure::ApiSetContractMissing
-                        }
-                        ApiSetResolveError::HostMappingNotFound => {
-                            ImportResolutionFailure::ApiSetHostMappingMissing
-                        }
-                    };
-                    resolution_error(library_index, 0, failure)
-                })?;
-            if host.len() > limits.max_module_name_bytes {
-                return Err(resolution_error(
-                    library_index,
-                    0,
-                    ImportResolutionFailure::ModuleNameTooLong,
-                ));
-            }
-            mapped.name = host.to_owned();
-        }
-        mapped_imports.push(mapped);
-    }
-
-    let mut plan = resolve_imports(&mapped_imports, catalogue, limits)?;
-    let mut resolved_index = 0usize;
-    for original_library in imports {
-        for _ in &original_library.symbols {
-            let resolved = plan
-                .imports
-                .get_mut(resolved_index)
-                .ok_or_else(|| resolution_error(0, 0, ImportResolutionFailure::TooManySymbols))?;
-            resolved.import_library = original_library.name.clone();
-            resolved_index += 1;
-        }
-    }
-    Ok(plan)
+    resolve_imports_internal(imports, catalogue, limits, Some((importing_module, api_sets)))
 }
 
 #[cfg(test)]
@@ -980,6 +973,62 @@ mod tests {
             override_plan.imports[0].import_library,
             "API-MS-WIN-CORE-FILE-L1-2-0.DLL"
         );
+    }
+
+    #[test]
+    fn resolves_api_set_contracts_inside_export_forwarder_chains() {
+        let mut source = module();
+        source.directory.functions[2].forwarder =
+            Some("api-ms-win-core-file-l1-2-0.ExitProcess".into());
+        let catalogue = ExportCatalogue::new(
+            vec![source, host_module("kernelbase.dll")],
+            ExportCatalogueLimits::default(),
+        )
+        .unwrap();
+
+        let plan = resolve_imports_with_api_sets(
+            "application.exe",
+            &[import_library(crate::ParsedImportSymbol::Name {
+                name: "Forwarded".into(),
+                hint: 0,
+            })],
+            &catalogue,
+            &api_set_fixture(),
+            ImportResolutionLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(plan.imports.len(), 1);
+        assert_eq!(plan.imports[0].import_library, "KERNEL32.dll");
+        assert_eq!(plan.imports[0].target_module, "kernelbase.dll");
+        assert_eq!(plan.imports[0].export_ordinal, 10);
+        assert_eq!(plan.imports[0].function_rva, 0x1000);
+        assert_eq!(plan.imports[0].forwarder_hops, 1);
+    }
+
+    #[test]
+    fn missing_api_set_contract_in_a_forwarder_fails_closed() {
+        let mut source = module();
+        source.directory.functions[2].forwarder =
+            Some("api-ms-win-not-present-l1-1-0.ExitProcess".into());
+        let catalogue =
+            ExportCatalogue::new(vec![source], ExportCatalogueLimits::default()).unwrap();
+
+        let error = resolve_imports_with_api_sets(
+            "application.exe",
+            &[import_library(crate::ParsedImportSymbol::Name {
+                name: "Forwarded".into(),
+                hint: 0,
+            })],
+            &catalogue,
+            &api_set_fixture(),
+            ImportResolutionLimits::default(),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.library_index, 0);
+        assert_eq!(error.symbol_index, 0);
+        assert_eq!(error.failure, ImportResolutionFailure::ApiSetContractMissing);
     }
 
     #[test]
