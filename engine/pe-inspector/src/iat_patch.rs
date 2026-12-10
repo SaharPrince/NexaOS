@@ -57,6 +57,7 @@ pub enum IatPatchPlanFailure {
     EmptySymbolName,
     SymbolNameTooLong,
     UnsupportedPointerWidth { pointer_width: u8 },
+    MixedPointerWidths,
     DestinationOverflow,
     DestinationOutOfBounds,
     OverlappingDestinations,
@@ -107,6 +108,7 @@ pub fn validate_iat_patch_plan(
         return Err(fail(None, IatPatchPlanFailure::TooManyPatches));
     }
 
+    let mut expected_pointer_width = None;
     let mut ranges: Vec<(u64, u64, usize)> = Vec::new();
     ranges
         .try_reserve_exact(resolution.imports.len())
@@ -129,7 +131,7 @@ pub fn validate_iat_patch_plan(
                 return Err(fail(Some(index), IatPatchPlanFailure::SymbolNameTooLong));
             }
         }
-        if import.pointer_width != 8 {
+        if !matches!(import.pointer_width, 4 | 8) {
             return Err(fail(
                 Some(index),
                 IatPatchPlanFailure::UnsupportedPointerWidth {
@@ -137,6 +139,11 @@ pub fn validate_iat_patch_plan(
                 },
             ));
         }
+
+        if expected_pointer_width.is_some_and(|width| width != import.pointer_width) {
+            return Err(fail(Some(index), IatPatchPlanFailure::MixedPointerWidths));
+        }
+        expected_pointer_width = Some(import.pointer_width);
 
         let start = u64::from(import.iat_rva);
         let end = start
@@ -325,17 +332,46 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_amd64_pointer_width() {
+    fn rejects_unsupported_pointer_widths() {
         let mut invalid = patch(0x100);
-        invalid.pointer_width = 4;
+        invalid.pointer_width = 3;
         let error =
             validate_iat_patch_plan(&plan(vec![invalid]), 0x200, IatPatchPlanLimits::default())
                 .unwrap_err();
 
         assert_eq!(
             error.failure,
-            IatPatchPlanFailure::UnsupportedPointerWidth { pointer_width: 4 }
+            IatPatchPlanFailure::UnsupportedPointerWidth { pointer_width: 3 }
         );
+    }
+
+    #[test]
+    fn accepts_pe32_four_byte_iat_slots() {
+        let mut pe32 = patch(0x100);
+        pe32.pointer_width = 4;
+        let validated = validate_iat_patch_plan(
+            &plan(vec![pe32]),
+            0x200,
+            IatPatchPlanLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(validated.patches[0].pointer_width, 4);
+    }
+
+    #[test]
+    fn rejects_mixed_pe32_and_pe32_plus_pointer_widths() {
+        let mut pe32 = patch(0x110);
+        pe32.pointer_width = 4;
+        let error = validate_iat_patch_plan(
+            &plan(vec![patch(0x100), pe32]),
+            0x200,
+            IatPatchPlanLimits::default(),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.patch_index, Some(1));
+        assert_eq!(error.failure, IatPatchPlanFailure::MixedPointerWidths);
     }
 
     #[test]

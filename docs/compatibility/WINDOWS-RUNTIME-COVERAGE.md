@@ -402,10 +402,13 @@ or execute the image.
 
 This is a schema-v6 parser and offline resolution stage, not yet live API-set
 namespace acquisition from a running process, support for every historical
-schema version, or a complete Windows loader. The existing import resolver
-also retains its AMD64-only pointer-width gate. Runtime integration must supply
-the correct schema for the selected compatibility environment and validate
-the actual host module before launch.
+schema version, or a complete Windows loader. The import resolver and symbolic IAT binder accept consistent 4-byte
+PE32 and 8-byte PE32+ pointer slots, reject mixed-width plans, and check
+32-bit module address ranges before writing pointers. The higher-level
+`prepare_image` orchestration pipeline remains PE32+ AMD64-only until
+32-bit image preparation and relocation support is implemented. Runtime
+integration must supply the correct schema for the selected compatibility
+environment and validate the actual host module before launch.
 
 ## Native Visual C++ dependency assessment
 

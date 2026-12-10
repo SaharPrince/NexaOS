@@ -464,7 +464,7 @@ fn resolve_imports_internal(
         }
 
         for (symbol_index, import) in library.symbols.iter().enumerate() {
-            if import.pointer_width != 8 {
+            if !matches!(import.pointer_width, 4 | 8) {
                 return Err(resolution_error(
                     library_index,
                     symbol_index,
@@ -1175,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_imports_invalid_forwarders_and_non_amd64_widths() {
+    fn rejects_missing_imports_invalid_forwarders_and_unsupported_widths() {
         let missing = resolve_imports(
             &[import_library(crate::ParsedImportSymbol::Name {
                 name: "NotThere".into(),
@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(invalid.failure, ImportResolutionFailure::InvalidForwarder);
 
         let mut pe32_import = import_library(crate::ParsedImportSymbol::Ordinal { ordinal: 10 });
-        pe32_import.symbols[0].pointer_width = 4;
+        pe32_import.symbols[0].pointer_width = 3;
         let width = resolve_imports(
             &[pe32_import],
             &catalogue(),
@@ -1211,8 +1211,26 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             width.failure,
-            ImportResolutionFailure::UnsupportedPointerWidth { pointer_width: 4 }
+            ImportResolutionFailure::UnsupportedPointerWidth { pointer_width: 3 }
         );
+    }
+
+    #[test]
+    fn resolves_pe32_imports_with_four_byte_pointer_slots() {
+        let mut pe32_import =
+            import_library(crate::ParsedImportSymbol::Ordinal { ordinal: 10 });
+        pe32_import.symbols[0].pointer_width = 4;
+
+        let plan = resolve_imports(
+            &[pe32_import],
+            &catalogue(),
+            ImportResolutionLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(plan.imports.len(), 1);
+        assert_eq!(plan.imports[0].pointer_width, 4);
+        assert_eq!(plan.imports[0].function_rva, 0x1000);
     }
 
     #[test]
