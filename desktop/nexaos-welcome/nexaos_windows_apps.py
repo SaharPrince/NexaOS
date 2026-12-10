@@ -54,6 +54,18 @@ _INSTALLER_EXTENSIONS = {".exe", ".msi"}
 _MAX_REGISTRY_BYTES = 256 * 1024
 _SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 
+# Fixed, reviewed Winetricks verbs for the Visual C++ import families
+# recognized by nexaos_app_inspector. No profile or executable can supply
+# a verb, URL, package name, or shell fragment.
+NATIVE_RUNTIME_WINETRICKS_VERBS = {
+    "vc_redist_2005": "vcrun2005",
+    "vc_redist_2008": "vcrun2008",
+    "vc_redist_2010": "vcrun2010",
+    "vc_redist_2012": "vcrun2012",
+    "vc_redist_2013": "vcrun2013",
+    "vc_redist_v14": "vcrun2022",
+}
+
 
 class WindowsAppError(RuntimeError):
     """A user-displayable Windows application manager error."""
@@ -338,6 +350,103 @@ class WindowsAppRunner:
             self.runtime_manager.ensure_all_components_ready()
         except RuntimeProvisionError as error:
             raise WindowsAppError(f"NexaOS could not prepare the Windows runtime: {error}") from error
+
+    def native_runtime_repair_verbs(
+        self, executable: Path | str, prefix: WinePrefix
+    ) -> tuple[str, ...]:
+        """Return fixed Winetricks verbs for detected, missing VC++ imports.
+
+        This is a read-only preflight. It never trusts installer metadata to
+        provide commands, and it offers automatic repair only for the Wine
+        adapter; UMU/Proton prefixes are not modified through Winetricks.
+        """
+        prefix_path = self._validate_prefix(prefix)
+        selected = Path(executable)
+        assessor = getattr(self.app_inspector, "assess_native_runtime_requirements", None)
+        if not callable(assessor):
+            return ()
+        try:
+            hints = self.app_inspector.inspect(selected)
+        except PeInspectionError as error:
+            raise WindowsAppError(
+                f"NexaOS could not safely inspect this Windows executable: {error}"
+            ) from error
+        assessment = assessor(
+            selected,
+            prefix_path,
+            hints,
+            prefix.architecture,
+        )
+        self.last_native_runtime_assessment = assessment
+        if getattr(assessment, "status", None) != "missing_imports":
+            return ()
+
+        plan = self._ensure_compatibility_plan(hints.graphics_requirement)
+        if plan.backend != "wine":
+            return ()
+
+        verbs: list[str] = []
+        for requirement in getattr(assessment, "runtimes", ()):
+            if not getattr(requirement, "missing_libraries", ()):
+                continue
+            runtime_id = getattr(requirement, "runtime_id", None)
+            verb = NATIVE_RUNTIME_WINETRICKS_VERBS.get(runtime_id)
+            if verb is None:
+                raise WindowsAppError(
+                    "A missing native runtime has no reviewed automatic repair mapping. "
+                    "The application was not modified."
+                )
+            if verb not in verbs:
+                verbs.append(verb)
+        return tuple(verbs)
+
+    def start_native_runtime_repair(
+        self, executable: Path | str, prefix: WinePrefix
+    ):
+        """Start an explicitly approved, fixed-verb Winetricks repair.
+
+        Winetricks is not run in quiet mode: publisher license and setup
+        prompts remain visible. The process is started without a shell and
+        uses only the selected private prefix and a bounded desktop environment.
+        """
+        verbs = self.native_runtime_repair_verbs(executable, prefix)
+        if not verbs:
+            raise WindowsAppError(
+                "No supported missing Visual C++ runtime dependency needs repair."
+            )
+
+        try:
+            candidate = self.winetricks_path.resolve(strict=True)
+            info = candidate.lstat()
+        except OSError as error:
+            raise WindowsAppError(f"Winetricks is unavailable: {error}") from error
+        if (
+            not candidate.is_absolute()
+            or not stat.S_ISREG(info.st_mode)
+            or info.st_uid not in {0, os.getuid()}
+            or info.st_mode & 0o022
+            or not os.access(candidate, os.X_OK)
+        ):
+            raise WindowsAppError(
+                "The installed Winetricks executable is missing or has unsafe permissions."
+            )
+
+        command = [str(candidate), *verbs]
+        try:
+            return self._launcher(
+                command,
+                cwd=str(Path.home()),
+                env=self.build_environment(prefix),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except OSError as error:
+            raise WindowsAppError(
+                f"Could not start the approved Windows runtime repair: {error}"
+            ) from error
 
     def _resolve_wine(self) -> Path:
         candidate = self.wine_path
@@ -1420,6 +1529,42 @@ class WindowsAppManagerDialog(QDialog):
         if prefix is None:
             QMessageBox.warning(self, "Wine prefix unavailable", "Repair or recreate the prefix for this application.")
             return
+        try:
+            repair_verbs = self.runner.native_runtime_repair_verbs(
+                app.executable, prefix
+            )
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Application compatibility check failed", str(error))
+            return
+        if repair_verbs:
+            answer = QMessageBox.question(
+                self,
+                "Missing Windows runtime components",
+                "NexaOS detected missing Visual C++ runtime libraries required by "
+                f"'{app.name}'. It can install the matching publisher redistributables "
+                f"into the selected Wine prefix using these reviewed Winetricks components: "
+                f"{', '.join(repair_verbs)}. This changes the prefix and may download "
+                "publisher packages. Setup and license prompts will remain visible. "
+                "The application will not launch until you finish the repair and select Run again. "
+                "Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                try:
+                    process = self.runner.start_native_runtime_repair(
+                        app.executable, prefix
+                    )
+                    self._record_process(process)
+                except WindowsAppError as error:
+                    QMessageBox.warning(self, "Runtime repair could not start", str(error))
+                    return
+                self.status_label.setText(
+                    f"Visual C++ dependency repair started for '{app.name}'. "
+                    "Complete any publisher setup prompts, then select Run again; "
+                    "NexaOS will reassess the prefix before launch."
+                )
+                return
         try:
             process = self.runner.launch_application(app, prefix)
             self._record_process(process)
