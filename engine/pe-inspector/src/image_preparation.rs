@@ -1,7 +1,8 @@
 use crate::{
     allocate_image_buffer, apply_base_relocations, bind_image_imports, inspect,
     plan_base_relocations, plan_image_layout, populate_image_buffer, resolve_imports,
-    validate_iat_patch_plan, ExportCatalogue, IatBindingError, IatBindingLimits, IatPatchPlan,
+    resolve_imports_with_api_sets, validate_iat_patch_plan, ApiSetSchemaV6, ExportCatalogue,
+    IatBindingError, IatBindingLimits, IatPatchPlan,
     IatPatchPlanError, IatPatchPlanLimits, ImageAllocationError, ImageAllocator, ImageBuffer,
     ImageLayoutError, ImageLayoutLimits, ImportResolutionError, ImportResolutionLimits,
     LoadedModule, PeError, RelocationApplyError, RelocationPlanError, RelocationPlanLimits,
@@ -101,6 +102,10 @@ fn stage_error(
 /// populated by host DLL discovery.
 pub struct ImagePreparationRequest<'a> {
     pub input: &'a [u8],
+    /// Importing executable/module name used for importer-specific API-set host selection.
+    pub importing_module: Option<&'a str>,
+    /// Caller-supplied API Set namespace schema. None uses ordinary DLL import names.
+    pub api_set_schema: Option<&'a ApiSetSchemaV6>,
     pub requested_image_base: u64,
     pub layout_limits: ImageLayoutLimits,
     pub max_image_size: u64,
@@ -200,11 +205,21 @@ pub fn prepare_image(
     // Resolve and validate imports before allocating the image. These stages
     // depend only on parsed metadata, the caller-owned catalogue, and the
     // planned image size, so invalid imports must not consume image memory.
-    let imports = resolve_imports(
-        &report.import_metadata,
-        request.export_catalogue,
-        request.import_limits,
-    )
+    let imports = if let Some(api_sets) = request.api_set_schema {
+        resolve_imports_with_api_sets(
+            request.importing_module.unwrap_or(""),
+            &report.import_metadata,
+            request.export_catalogue,
+            api_sets,
+            request.import_limits,
+        )
+    } else {
+        resolve_imports(
+            &report.import_metadata,
+            request.export_catalogue,
+            request.import_limits,
+        )
+    }
     .map_err(|error| {
         stage_error(
             ImagePreparationStage::ResolveImports,
@@ -375,6 +390,55 @@ mod tests {
         bytes
     }
 
+
+    fn pe64_with_api_set_import() -> Vec<u8> {
+        let mut bytes = pe64_with_one_import();
+        bytes[0x20c..0x210].copy_from_slice(&0x1070u32.to_le_bytes());
+        let contract_name = b"api-ms-win-core-file-l1-2-0.dll\0";
+        bytes[0x270..0x270 + contract_name.len()].copy_from_slice(contract_name);
+        bytes
+    }
+
+    fn api_set_schema_v6() -> ApiSetSchemaV6 {
+        const HEADER: usize = 28;
+        const ENTRY: usize = 24;
+        const HASH: usize = 8;
+        const VALUE: usize = 20;
+
+        fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+
+        fn append_utf16(bytes: &mut Vec<u8>, value: &str) -> (u32, u32) {
+            let offset = u32::try_from(bytes.len()).unwrap();
+            for word in value.encode_utf16() {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            (offset, u32::try_from(bytes.len()).unwrap() - offset)
+        }
+
+        let mut bytes = vec![0u8; HEADER + ENTRY + HASH + VALUE];
+        let contract = append_utf16(&mut bytes, "api-ms-win-core-file-l1-2-0");
+        let host = append_utf16(&mut bytes, "kernelbase.dll");
+        write_u32(&mut bytes, 0, 6);
+        write_u32(&mut bytes, 12, 1);
+        write_u32(&mut bytes, 16, HEADER as u32);
+        write_u32(&mut bytes, 20, (HEADER + ENTRY) as u32);
+        write_u32(&mut bytes, 24, 31);
+        let entry = HEADER;
+        write_u32(&mut bytes, entry + 4, contract.0);
+        write_u32(&mut bytes, entry + 8, contract.1);
+        write_u32(&mut bytes, entry + 12, contract.1);
+        write_u32(&mut bytes, entry + 16, (HEADER + ENTRY + HASH) as u32);
+        write_u32(&mut bytes, entry + 20, 1);
+        write_u32(&mut bytes, HEADER + ENTRY + 4, 0);
+        let value = HEADER + ENTRY + HASH;
+        write_u32(&mut bytes, value + 12, host.0);
+        write_u32(&mut bytes, value + 16, host.1);
+        write_u32(&mut bytes, 4, u32::try_from(bytes.len()).unwrap());
+        ApiSetSchemaV6::parse(&bytes).unwrap()
+    }
+
     fn pe64_with_one_dir64_relocation() -> Vec<u8> {
         let mut bytes = pe64();
         bytes[0x190..0x194].copy_from_slice(&0x200u32.to_le_bytes());
@@ -391,12 +455,12 @@ mod tests {
         bytes
     }
 
-    fn catalogue_with_exit_process() -> ExportCatalogue {
+    fn catalogue_with_host_module(name: &str) -> ExportCatalogue {
         ExportCatalogue::new(
             vec![ExportModule {
-                name: "KERNEL32.dll".into(),
+                name: name.into(),
                 directory: ParsedExportDirectory {
-                    module_name: Some("KERNEL32.dll".into()),
+                    module_name: Some(name.into()),
                     ordinal_base: 1,
                     functions: vec![ExportFunctionSlot {
                         ordinal: 1,
@@ -415,6 +479,10 @@ mod tests {
         .unwrap()
     }
 
+    fn catalogue_with_exit_process() -> ExportCatalogue {
+        catalogue_with_host_module("KERNEL32.dll")
+    }
+
     fn request<'a>(
         input: &'a [u8],
         catalogue: &'a ExportCatalogue,
@@ -422,6 +490,8 @@ mod tests {
     ) -> ImagePreparationRequest<'a> {
         ImagePreparationRequest {
             input,
+            importing_module: None,
+            api_set_schema: None,
             requested_image_base,
             layout_limits: ImageLayoutLimits {
                 max_image_size: 1024 * 1024,
@@ -567,6 +637,43 @@ mod tests {
         assert_eq!(
             &prepared.image_bytes()[0x1050..0x1058],
             &input[0x250..0x258]
+        );
+    }
+
+    #[test]
+    fn image_preparation_resolves_api_set_imports_before_iat_binding() {
+        let input = pe64_with_api_set_import();
+        let catalogue = catalogue_with_host_module("kernelbase.dll");
+        let api_sets = api_set_schema_v6();
+        let mut allocator = CountingAllocator::default();
+        let mut preparation = request(&input, &catalogue, 0x140000000);
+        preparation.importing_module = Some("application.exe");
+        preparation.api_set_schema = Some(&api_sets);
+
+        let mut prepared = prepare_image(preparation, &mut allocator).unwrap();
+
+        assert_eq!(allocator.calls, 1);
+        assert_eq!(prepared.iat_patch_plan.patches.len(), 1);
+        assert_eq!(
+            prepared.iat_patch_plan.patches[0].import_library,
+            "api-ms-win-core-file-l1-2-0.dll"
+        );
+        assert_eq!(
+            prepared.iat_patch_plan.patches[0].target_module,
+            "kernelbase.dll"
+        );
+
+        let modules = [LoadedModule {
+            name: "KERNELBASE.dll".into(),
+            base_address: 0x7ffb_0000_0000,
+            image_size: 0x20000,
+        }];
+        prepared
+            .bind_imports(&modules, IatBindingLimits::default())
+            .unwrap();
+        assert_eq!(
+            u64::from_le_bytes(prepared.image_bytes()[0x1050..0x1058].try_into().unwrap()),
+            0x7ffb_0000_1234
         );
     }
 

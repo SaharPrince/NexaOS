@@ -394,9 +394,12 @@ diagnostics. The result is a symbolic, module-relative resolution plan. A separa
 caller-controlled binding stage can receive loaded-module names, base
 addresses, and image sizes, validate every export RVA and IAT destination,
 then write the corresponding 64-bit target pointers as one failure-atomic
-operation. The PE preparation API exposes this as
-`PreparedImage::bind_imports`; its caller must load and verify the dependency
-modules and supply their actual mapped ranges. The stage does not discover or
+operation. The PE preparation request can optionally supply the API Set schema and
+importing module name, so ordinary API-set imports are mapped before the
+symbolic IAT plan is built. The API resolver also handles API-set contracts
+inside forwarded exports. The PE preparation API exposes IAT binding as
+`PreparedImage::bind_imports`; its caller must load and verify dependency
+modules and supply their actual mapped ranges. This path does not discover or
 load DLLs, map the importing image into a process, assign memory protections,
 or execute the image.
 
