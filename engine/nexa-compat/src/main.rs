@@ -2,8 +2,8 @@
 use std::io::{self, Read};
 
 use nexa_compat::{
-    capabilities::{ApiCapabilityEvidence, ApiCompatibilityProfile},
     anti_cheat::{EacLinuxV2HostReadiness, PublisherEnablement},
+    capabilities::{ApiCapabilityEvidence, ApiCompatibilityProfile},
     CompatibilityRequest, RuntimeInventory,
 };
 use serde::Deserialize;
@@ -309,5 +309,4 @@ mod tests {
         );
         assert_eq!(response["plan"]["launch_permitted"], false);
     }
-
 }
