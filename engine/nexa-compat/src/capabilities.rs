@@ -25,6 +25,7 @@ pub enum WindowsApiFamily {
     Direct3d11,
     Direct3d12,
     Dxgi,
+    Crt,
     Winsock,
     WinHttp,
     WinInet,

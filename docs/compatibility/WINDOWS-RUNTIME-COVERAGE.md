@@ -350,10 +350,13 @@ verify every API, or prove that Wine can run the specific application.
 ## API-family dependency profiles and evidence assessment
 
 The read-only PE inspector now groups recognized ordinary and delay-load DLL
-imports into broad API-family hints. It currently recognizes NT/Win32 base
-libraries, User32/GDI, shell and COM, Direct3D 9/10/11/12 and DXGI, Winsock,
-WinHTTP/WinINet, CryptoAPI/CNG/DPAPI, Schannel, MSI, CLR, audio, registry and
-service-control libraries, printing, and accessibility. Every family retains
+imports into broad API-family hints. It recognizes classic NT/Win32 libraries
+and known Windows API-set contract prefixes for core file/synchronization,
+User32/GDI, shell/COM, networking, and UCRT families. It also recognizes
+Direct3D 9/10/11/12 and DXGI, Winsock, WinHTTP/WinINet, CryptoAPI/CNG/DPAPI,
+Schannel, MSI, CLR, audio, registry and service-control libraries, printing,
+and accessibility. API-set classification identifies a dependency family; it
+does not resolve the OS API-set namespace to its forwarded host DLL. Every family retains
 the DLL names that caused the classification. Unknown DLL names are not
 guessed into a family.
 

@@ -383,11 +383,56 @@ class NexaAppInspector:
             "winspool.drv": {"printing"},
             "oleacc.dll": {"accessibility"},
             "uiautomationcore.dll": {"accessibility"},
+            "ucrtbase.dll": {"crt"},
+        }
+        # API-set DLLs are import contracts rather than ordinary implementation
+        # modules. Classify only known contract namespaces; do not pretend this
+        # table resolves the OS API-set schema or identifies the forwarded host.
+        api_set_contract_families = {
+            "api-ms-win-core-file-": {"file_system"},
+            "api-ms-win-core-io-": {"file_system"},
+            "api-ms-win-core-namedpipe-": {"kernel32"},
+            "api-ms-win-core-synch-": {"kernel32"},
+            "api-ms-win-core-memory-": {"kernel32"},
+            "api-ms-win-core-heap-": {"kernel32"},
+            "api-ms-win-core-processthreads-": {"kernel32"},
+            "api-ms-win-core-libraryloader-": {"kernel32"},
+            "api-ms-win-core-errorhandling-": {"kernel32"},
+            "api-ms-win-core-sysinfo-": {"kernel32"},
+            "api-ms-win-core-string-": {"kernel32"},
+            "api-ms-win-core-localization-": {"kernel32"},
+            "api-ms-win-core-timezone-": {"kernel32"},
+            "api-ms-win-core-debug-": {"kernel32"},
+            "api-ms-win-core-fibers-": {"kernel32"},
+            "api-ms-win-core-console-": {"kernel32"},
+            "api-ms-win-core-registry-": {"registry"},
+            "api-ms-win-core-com-": {"com"},
+            "api-ms-win-core-winrt-": {"com"},
+            "api-ms-win-ntuser-": {"user32"},
+            "ext-ms-win-ntuser-": {"user32"},
+            "api-ms-win-gdi-": {"gdi32"},
+            "ext-ms-win-gdi-": {"gdi32"},
+            "api-ms-win-shell-": {"shell"},
+            "ext-ms-win-shell-": {"shell"},
+            "api-ms-win-winsock-": {"winsock"},
+            "ext-ms-win-winsock-": {"winsock"},
+            "api-ms-win-http-": {"win_http"},
+            "ext-ms-win-http-": {"win_http"},
+            "api-ms-win-internet-": {"win_inet"},
+            "ext-ms-win-internet-": {"win_inet"},
+            "api-ms-win-crt-": {"crt"},
         }
         grouped: dict[str, set[str]] = {}
         for library in imported_libraries:
             normalized = library.casefold()
-            for family in library_families.get(normalized, ()):
+            families = library_families.get(normalized)
+            if families is None:
+                families = next((
+                    candidate
+                    for prefix, candidate in api_set_contract_families.items()
+                    if normalized.startswith(prefix)
+                ), ())
+            for family in families:
                 grouped.setdefault(family, set()).add(normalized)
 
         return tuple(

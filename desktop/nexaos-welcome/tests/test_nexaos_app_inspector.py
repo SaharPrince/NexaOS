@@ -115,6 +115,30 @@ class NexaAppInspectorTests(unittest.TestCase):
         # any API family is implemented or that dynamic imports are absent.
         self.assertEqual(hints.graphics_requirement, "direct3d12")
 
+    def test_classifies_known_api_set_contracts_without_guessing_unknown_contracts(self) -> None:
+        output = self.report(imports=[
+            {"name": "API-MS-WIN-CORE-FILE-L1-2-0.DLL", "symbols": []},
+            {"name": "api-ms-win-core-synch-l1-2-0.dll", "symbols": []},
+            {"name": "ext-ms-win-ntuser-window-l1-1-0.dll", "symbols": []},
+            {"name": "ext-ms-win-gdi-dc-create-l1-1-0.dll", "symbols": []},
+            {"name": "api-ms-win-crt-heap-l1-1-0.dll", "symbols": []},
+            {"name": "api-ms-win-vendor-private-l1-1-0.dll", "symbols": []},
+        ])
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        profile = {item.family: item.imported_libraries for item in hints.api_family_requirements}
+        self.assertEqual(profile["file_system"], ("api-ms-win-core-file-l1-2-0.dll",))
+        self.assertEqual(profile["kernel32"], ("api-ms-win-core-synch-l1-2-0.dll",))
+        self.assertEqual(profile["user32"], ("ext-ms-win-ntuser-window-l1-1-0.dll",))
+        self.assertEqual(profile["gdi32"], ("ext-ms-win-gdi-dc-create-l1-1-0.dll",))
+        self.assertEqual(profile["crt"], ("api-ms-win-crt-heap-l1-1-0.dll",))
+        self.assertNotIn("api-ms-win-vendor-private-l1-1-0.dll", {
+            library for item in hints.api_family_requirements for library in item.imported_libraries
+        })
+
     def test_detects_known_visual_cpp_runtime_families_from_static_and_delay_imports(self) -> None:
         output = self.report(
             imports=[
