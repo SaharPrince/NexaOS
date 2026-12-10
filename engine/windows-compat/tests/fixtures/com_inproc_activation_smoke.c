@@ -7,7 +7,11 @@
 #define COM_INPROC_SUCCESS "NEXAOS_COM_INPROC_REGISTRY_ACTIVATION_OK"
 #define CLSID_TEXT L"{F2D74A63-4A12-4F76-8B1C-3F86A2E93110}"
 #define CLSID_REGISTRY_PATH L"Software\\Classes\\CLSID\\" CLSID_TEXT
-#define INPROC_DLL_NAME L"com-inproc-server-probe.dll"
+#ifdef _WIN64
+#define INPROC_DLL_NAME L"com-inproc-server-probe-x64.dll"
+#else
+#define INPROC_DLL_NAME L"com-inproc-server-probe-x86.dll"
+#endif
 
 static const CLSID CLSID_NexaInprocProbe = {
     0xf2d74a63, 0x4a12, 0x4f76,
