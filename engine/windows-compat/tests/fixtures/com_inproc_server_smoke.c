@@ -25,7 +25,7 @@ static HRESULT STDMETHODCALLTYPE object_query_interface(
 static ULONG STDMETHODCALLTYPE object_add_ref(IUnknown *self);
 static ULONG STDMETHODCALLTYPE object_release(IUnknown *self);
 
-static const IUnknownVtbl object_vtable = {
+static IUnknownVtbl object_vtable = {
     object_query_interface,
     object_add_ref,
     object_release
@@ -41,7 +41,7 @@ static HRESULT STDMETHODCALLTYPE factory_create_instance(
 );
 static HRESULT STDMETHODCALLTYPE factory_lock_server(IClassFactory *self, BOOL lock);
 
-static const IClassFactoryVtbl factory_vtable = {
+static IClassFactoryVtbl factory_vtable = {
     factory_query_interface,
     factory_add_ref,
     factory_release,
@@ -152,7 +152,7 @@ __declspec(dllexport) HRESULT WINAPI DllGetClassObject(
         return CLASS_E_CLASSNOTAVAILABLE;
     }
     return class_factory.iface.lpVtbl->QueryInterface(
-        (IUnknown *)&class_factory.iface, interface_id, object
+        &class_factory.iface, interface_id, object
     );
 }
 
