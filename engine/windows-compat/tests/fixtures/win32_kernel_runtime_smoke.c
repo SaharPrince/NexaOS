@@ -6,6 +6,127 @@
 #define SUCCESS_MARKER "NEXAOS_WIN32_KERNEL_RUNTIME_OK"
 
 static SRWLOCK g_srw_lock = SRWLOCK_INIT;
+
+#define THREADPOOL_WORK_SUBMISSIONS 8
+
+typedef struct {
+    HANDLE event;
+    volatile LONG callback_count;
+} THREADPOOL_WORK_CONTEXT;
+
+static VOID CALLBACK threadpool_work_callback(
+    PTP_CALLBACK_INSTANCE instance,
+    PVOID parameter,
+    PTP_WORK work
+) {
+    (void)instance;
+    (void)work;
+    THREADPOOL_WORK_CONTEXT *context = (THREADPOOL_WORK_CONTEXT *)parameter;
+    LONG completed = InterlockedIncrement(&context->callback_count);
+    if (completed == THREADPOOL_WORK_SUBMISSIONS) {
+        SetEvent(context->event);
+    }
+}
+
+static VOID CALLBACK threadpool_timer_callback(
+    PTP_CALLBACK_INSTANCE instance,
+    PVOID parameter,
+    PTP_TIMER timer
+) {
+    (void)instance;
+    (void)timer;
+    HANDLE event = (HANDLE)parameter;
+    SetEvent(event);
+}
+
+static int test_threadpool_work_callbacks(void) {
+    THREADPOOL_WORK_CONTEXT context;
+    context.event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    context.callback_count = 0;
+    if (context.event == NULL) {
+        fprintf(stderr, "CreateEventW(threadpool work) failed (%lu)\n",
+                (unsigned long)GetLastError());
+        return 0;
+    }
+
+    PTP_WORK work = CreateThreadpoolWork(
+        threadpool_work_callback, &context, NULL
+    );
+    if (work == NULL) {
+        DWORD error = GetLastError();
+        CloseHandle(context.event);
+        fprintf(stderr, "CreateThreadpoolWork failed (%lu)\n",
+                (unsigned long)error);
+        return 0;
+    }
+
+    for (LONG index = 0; index < THREADPOOL_WORK_SUBMISSIONS; ++index) {
+        SubmitThreadpoolWork(work);
+    }
+
+    DWORD wait_result = WaitForSingleObject(context.event, 10000);
+    WaitForThreadpoolWorkCallbacks(work, FALSE);
+    LONG completed = InterlockedCompareExchange(
+        &context.callback_count, 0, 0
+    );
+    CloseThreadpoolWork(work);
+    CloseHandle(context.event);
+
+    if (wait_result != WAIT_OBJECT_0
+        || completed != THREADPOOL_WORK_SUBMISSIONS) {
+        fprintf(stderr,
+                "threadpool work callback count mismatch (wait=%lu, completed=%ld, expected=%d)\n",
+                (unsigned long)wait_result,
+                (long)completed,
+                THREADPOOL_WORK_SUBMISSIONS);
+        return 0;
+    }
+    return 1;
+}
+
+static int test_threadpool_timer_callback(void) {
+    HANDLE event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (event == NULL) {
+        fprintf(stderr, "CreateEventW(threadpool timer) failed (%lu)\n",
+                (unsigned long)GetLastError());
+        return 0;
+    }
+
+    PTP_TIMER timer = CreateThreadpoolTimer(
+        threadpool_timer_callback, event, NULL
+    );
+    if (timer == NULL) {
+        DWORD error = GetLastError();
+        CloseHandle(event);
+        fprintf(stderr, "CreateThreadpoolTimer failed (%lu)\n",
+                (unsigned long)error);
+        return 0;
+    }
+
+    ULARGE_INTEGER due_time;
+    due_time.QuadPart = (ULONGLONG)(-1500000LL);
+    FILETIME due_filetime;
+    due_filetime.dwLowDateTime = due_time.LowPart;
+    due_filetime.dwHighDateTime = due_time.HighPart;
+    SetThreadpoolTimer(timer, &due_filetime, 0, 0);
+
+    DWORD wait_result = WaitForSingleObject(event, 10000);
+    SetThreadpoolTimer(timer, NULL, 0, 0);
+    WaitForThreadpoolTimerCallbacks(timer, TRUE);
+    CloseThreadpoolTimer(timer);
+    CloseHandle(event);
+
+    if (wait_result != WAIT_OBJECT_0) {
+        fprintf(stderr,
+                "threadpool timer callback did not signal its event (wait=%lu, error=%lu)\n",
+                (unsigned long)wait_result,
+                (unsigned long)GetLastError());
+        return 0;
+    }
+    return 1;
+}
+
+
 static CONDITION_VARIABLE g_condition = CONDITION_VARIABLE_INIT;
 static volatile LONG g_condition_ready = 0;
 
@@ -408,6 +529,8 @@ int main(void) {
         || !test_private_heap()
         || !test_srw_condition_variable()
         || !test_io_completion_port_overlapped_file_io()
+        || !test_threadpool_work_callbacks()
+        || !test_threadpool_timer_callback()
         || !test_init_once_and_interlocked()) {
         return 1;
     }

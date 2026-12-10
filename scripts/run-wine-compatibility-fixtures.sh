@@ -1099,7 +1099,7 @@ run_architecture() {
         "$suffix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
-    run_program "$label Win32 virtual memory/private heap/SRW lock/condition variable/I/O completion port/InitOnce/interlocked suite" \
+    run_program "$label Win32 virtual memory/private heap/SRW lock/condition variable/I/O completion port/thread-pool work/timer/InitOnce/interlocked suite" \
         "$FIXTURE_DIR/win32-kernel-runtime-$suffix.exe" "NEXAOS_WIN32_KERNEL_RUNTIME_OK" \
         "$prefix" "$architecture" || true
     run_program "$label CNG HMAC-SHA256/PBKDF2-HMAC-SHA1/AES-CBC/AES-GCM known-answer suite" \
