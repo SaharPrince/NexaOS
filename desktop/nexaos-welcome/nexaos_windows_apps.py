@@ -66,6 +66,33 @@ NATIVE_RUNTIME_WINETRICKS_VERBS = {
     "vc_redist_v14": "vcrun2022",
 }
 
+# Exact runtime verbs present in the upstream Winetricks catalogue. We choose
+# only by a parsed, bounded runtime profile; unknown versions are never guessed.
+LEGACY_DOTNET_FRAMEWORK_VERBS = {
+    "2.0": "dotnet35",
+    "3.0": "dotnet35",
+    "3.5": "dotnet35",
+    "4.0": "dotnet48",
+    "4.5": "dotnet48",
+    "4.5.1": "dotnet48",
+    "4.5.2": "dotnet48",
+    "4.6": "dotnet48",
+    "4.6.1": "dotnet48",
+    "4.6.2": "dotnet48",
+    "4.7": "dotnet48",
+    "4.7.1": "dotnet48",
+    "4.7.2": "dotnet48",
+    "4.8": "dotnet48",
+}
+MODERN_DOTNET_WINETRICKS_VERBS = {
+    ("Microsoft.NETCore.App", "6"): "dotnet6",
+    ("Microsoft.NETCore.App", "7"): "dotnet7",
+    ("Microsoft.NETCore.App", "8"): "dotnet8",
+    ("Microsoft.WindowsDesktop.App", "8"): "dotnetdesktop8",
+    ("Microsoft.WindowsDesktop.App", "9"): "dotnetdesktop9",
+    ("Microsoft.WindowsDesktop.App", "10"): "dotnetdesktop10",
+}
+
 
 class WindowsAppError(RuntimeError):
     """A user-displayable Windows application manager error."""
@@ -410,11 +437,107 @@ class WindowsAppRunner:
         uses only the selected private prefix and a bounded desktop environment.
         """
         verbs = self.native_runtime_repair_verbs(executable, prefix)
-        if not verbs:
-            raise WindowsAppError(
-                "No supported missing Visual C++ runtime dependency needs repair."
-            )
+        return self._start_winetricks_verbs(verbs, prefix)
 
+    def managed_runtime_repair_verbs(
+        self, executable: Path | str, prefix: WinePrefix
+    ) -> tuple[str, ...]:
+        """Map missing, declared .NET prerequisites to fixed upstream verbs.
+
+        Exact-version or unsupported requirements are deliberately left
+        unresolved rather than silently selecting a different runtime. The
+        selected backend must be Wine; Proton prefixes are managed by UMU.
+        """
+        prefix_path = self._validate_prefix(prefix)
+        selected = Path(executable)
+        try:
+            hints = self.app_inspector.inspect(selected)
+        except PeInspectionError as error:
+            raise WindowsAppError(
+                f"NexaOS could not safely inspect this Windows executable: {error}"
+            ) from error
+
+        assessor = getattr(self.app_inspector, "assess_runtime_requirements", None)
+        if not callable(assessor):
+            return ()
+        assessment = assessor(
+            selected, prefix_path, hints, prefix.architecture
+        )
+        self.last_runtime_assessment = assessment
+        runtime_family = getattr(assessment, "runtime_family", None)
+        status = getattr(assessment, "status", None)
+        if status == "wine_mono_prefix_runtime_missing" and runtime_family == "dotnet_framework":
+            target = getattr(assessment, "target_framework", None) or ""
+            match = re.fullmatch(
+                r"\.NETFramework,Version=v(?P<version>\d+\.\d+(?:\.\d+){0,2})"
+                r"(?:,Profile=[A-Za-z][A-Za-z0-9._-]{0,31})?",
+                target,
+                re.IGNORECASE,
+            )
+            if match is None:
+                return ()
+            verb = LEGACY_DOTNET_FRAMEWORK_VERBS.get(match.group("version"))
+            if verb is None:
+                return ()
+        elif runtime_family == "dotnet" and status in {
+            "frameworks_not_found", "frameworks_partially_present"
+        }:
+            profile = getattr(hints, "runtime_requirements", None)
+            # Winetricks installs the current patch for a major runtime. It
+            # cannot satisfy an application that explicitly disables roll-forward.
+            if getattr(profile, "roll_forward", None) == "Disable":
+                return ()
+            missing = [
+                item for item in getattr(assessment, "frameworks", ())
+                if not getattr(item, "available_versions", ())
+            ]
+            if not missing:
+                return ()
+            selected_verbs: list[str] = []
+            for framework in missing:
+                version = getattr(framework, "required_version", "")
+                version_match = re.match(r"^(\d+)(?:\.|$)", version)
+                if version_match is None:
+                    return ()
+                key = (
+                    getattr(framework, "name", ""),
+                    version_match.group(1),
+                )
+                verb = MODERN_DOTNET_WINETRICKS_VERBS.get(key)
+                # A partially recognized framework set must not be installed
+                # incompletely; return no automatic action unless all are mapped.
+                if verb is None:
+                    return ()
+                if verb not in selected_verbs:
+                    selected_verbs.append(verb)
+            verb = tuple(selected_verbs)
+        else:
+            return ()
+
+        plan = self._ensure_compatibility_plan(hints.graphics_requirement)
+        if plan.backend != "wine":
+            return ()
+        return verb if isinstance(verb, tuple) else (verb,)
+
+    def compatibility_runtime_repair_verbs(
+        self, executable: Path | str, prefix: WinePrefix
+    ) -> tuple[str, ...]:
+        """Combine reviewed native and managed runtime repair actions."""
+        native = self.native_runtime_repair_verbs(executable, prefix)
+        managed = self.managed_runtime_repair_verbs(executable, prefix)
+        return tuple(dict.fromkeys((*native, *managed)))
+
+    def _start_winetricks_verbs(self, verbs: tuple[str, ...], prefix: WinePrefix):
+        allowed_verbs = (
+            set(NATIVE_RUNTIME_WINETRICKS_VERBS.values())
+            | set(LEGACY_DOTNET_FRAMEWORK_VERBS.values())
+            | set(MODERN_DOTNET_WINETRICKS_VERBS.values())
+        )
+        if not verbs or len(set(verbs)) != len(verbs) or any(
+            not isinstance(verb, str) or verb not in allowed_verbs for verb in verbs
+        ):
+            raise WindowsAppError("The requested Windows runtime repair is not in the reviewed allowlist.")
+        self.ensure_runtime_ready()
         try:
             candidate = self.winetricks_path.resolve(strict=True)
             info = candidate.lstat()
@@ -431,10 +554,9 @@ class WindowsAppRunner:
                 "The installed Winetricks executable is missing or has unsafe permissions."
             )
 
-        command = [str(candidate), *verbs]
         try:
             return self._launcher(
-                command,
+                [str(candidate), *verbs],
                 cwd=str(Path.home()),
                 env=self.build_environment(prefix),
                 stdin=subprocess.DEVNULL,
@@ -447,6 +569,13 @@ class WindowsAppRunner:
             raise WindowsAppError(
                 f"Could not start the approved Windows runtime repair: {error}"
             ) from error
+
+    def start_compatibility_runtime_repair(
+        self, executable: Path | str, prefix: WinePrefix
+    ):
+        """Run the combined reviewed .NET and Visual C++ prerequisite repair."""
+        verbs = self.compatibility_runtime_repair_verbs(executable, prefix)
+        return self._start_winetricks_verbs(verbs, prefix)
 
     def _resolve_wine(self) -> Path:
         candidate = self.wine_path
@@ -1530,7 +1659,7 @@ class WindowsAppManagerDialog(QDialog):
             QMessageBox.warning(self, "Wine prefix unavailable", "Repair or recreate the prefix for this application.")
             return
         try:
-            repair_verbs = self.runner.native_runtime_repair_verbs(
+            repair_verbs = self.runner.compatibility_runtime_repair_verbs(
                 app.executable, prefix
             )
         except WindowsAppError as error:
@@ -1540,9 +1669,9 @@ class WindowsAppManagerDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Missing Windows runtime components",
-                "NexaOS detected missing Visual C++ runtime libraries required by "
-                f"'{app.name}'. It can install the matching publisher redistributables "
-                f"into the selected Wine prefix using these reviewed Winetricks components: "
+                "NexaOS detected missing Windows runtime prerequisites for "
+                f"'{app.name}'. It can install the matching Visual C++ or .NET "
+                f"components into the selected Wine prefix using these reviewed Winetricks verbs: "
                 f"{', '.join(repair_verbs)}. This changes the prefix and may download "
                 "publisher packages. Setup and license prompts will remain visible. "
                 "The application will not launch until you finish the repair and select Run again. "
@@ -1552,7 +1681,7 @@ class WindowsAppManagerDialog(QDialog):
             )
             if answer == QMessageBox.StandardButton.Yes:
                 try:
-                    process = self.runner.start_native_runtime_repair(
+                    process = self.runner.start_compatibility_runtime_repair(
                         app.executable, prefix
                     )
                     self._record_process(process)
@@ -1560,7 +1689,7 @@ class WindowsAppManagerDialog(QDialog):
                     QMessageBox.warning(self, "Runtime repair could not start", str(error))
                     return
                 self.status_label.setText(
-                    f"Visual C++ dependency repair started for '{app.name}'. "
+                    f"Windows runtime dependency repair started for '{app.name}'. "
                     "Complete any publisher setup prompts, then select Run again; "
                     "NexaOS will reassess the prefix before launch."
                 )
