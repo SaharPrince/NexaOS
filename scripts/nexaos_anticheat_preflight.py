@@ -140,6 +140,34 @@ def _bpf_lsm(root: Path) -> Check:
                  "BPF is not listed among the active Linux Security Modules.")
 
 
+def _measured_boot(root: Path) -> Check:
+    """Observe a firmware TPM event log, without treating it as attestation."""
+    candidates = (
+        root / "sys/kernel/security/tpm0/binary_bios_measurements",
+        root / "sys/kernel/security/tpm0/ascii_bios_measurements",
+    )
+    for path in candidates:
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size <= 0:
+                continue
+        except OSError:
+            continue
+        return Check(
+            "measured_boot",
+            "Measured boot event log",
+            "unknown",
+            "A non-empty TPM firmware event log is exposed. Its PCR values, completeness, "
+            "running-kernel measurements, and Epic acceptance still require vendor attestation.",
+        )
+    return Check(
+        "measured_boot",
+        "Measured boot event log",
+        "unknown",
+        "No readable non-empty TPM firmware event log was found at the standard securityfs paths; "
+        "firmware/boot-manager measurement support and vendor attestation remain unverified.",
+    )
+
+
 def collect_checks(root: Path = Path("/")) -> tuple[Check, ...]:
     """Inspect a Linux root tree without writing to it or invoking commands."""
     return (
@@ -149,8 +177,7 @@ def collect_checks(root: Path = Path("/")) -> tuple[Check, ...]:
         _lockdown(root),
         _kexec(root),
         _bpf_lsm(root),
-        Check("measured_boot", "Measured boot attestation", "unknown",
-              "Local files alone cannot prove that Epic accepts this boot's TPM measurements."),
+        _measured_boot(root),
         Check("recognized_signing_key", "Recognized kernel signing key", "unknown",
               "The active kernel and module signing chain must be checked against Epic's current well-known key list."),
     )
