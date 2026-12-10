@@ -7,11 +7,14 @@ Commands are passed as argument arrays; no shell is involved.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
 import stat
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -30,6 +33,8 @@ _WIN32_FORBIDDEN_PATH_CHARS = frozenset('<>:"|?*\\')
 _WIN32_RESERVED_PATH_NAMES = {
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CONERR$",
 }
+_MAX_PROTON_ENTRYPOINT_BYTES = 8 * 1024 * 1024
+_MAX_PROTON_MANIFEST_BYTES = 1024 * 1024
 
 
 def wine_z_path_for_host_executable(path: Path | str) -> str:
@@ -72,6 +77,32 @@ _SESSION_ENV_KEYS = {
     "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "GDK_BACKEND", "QT_QPA_PLATFORM",
     "PULSE_SERVER", "PIPEWIRE_REMOTE", "SDL_VIDEODRIVER",
 }
+
+
+@dataclass(frozen=True)
+class ProtonRuntimeIdentity:
+    """Stable evidence for the selected Proton launcher and tool manifest.
+
+    The fingerprint identifies these two control files only. It is not a
+    cryptographic digest of every Proton payload file and must not be treated
+    as a complete runtime integrity attestation.
+    """
+
+    name: str
+    manifest_name: str
+    manifest_sha256: str
+    proton_entrypoint_sha256: str
+    fingerprint_sha256: str
+
+    def as_evidence(self) -> dict[str, str]:
+        return {
+            "name": self.name,
+            "manifest_name": self.manifest_name,
+            "manifest_sha256": self.manifest_sha256,
+            "proton_entrypoint_sha256": self.proton_entrypoint_sha256,
+            "fingerprint_sha256": self.fingerprint_sha256,
+            "fingerprint_scope": "proton_entrypoint_and_tool_manifest_only",
+        }
 
 
 @dataclass(frozen=True)
@@ -134,6 +165,175 @@ class UmuProtonAdapter:
     @staticmethod
     def _umu_windows_path(path: Path) -> str:
         return wine_z_path_for_host_executable(path)
+
+    @staticmethod
+    def _hash_runtime_file(path: Path, *, maximum_bytes: int, label: str) -> str:
+        """Hash one bounded, regular, non-writable-by-others runtime file."""
+        descriptor = -1
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(path, flags)
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid not in {0, os.getuid()}
+                or info.st_mode & 0o022
+                or info.st_size <= 0
+                or info.st_size > maximum_bytes
+            ):
+                raise NexaCompatError(f"The selected Proton {label} is not a safe bounded regular file.")
+            digest = hashlib.sha256()
+            total = 0
+            with os.fdopen(descriptor, "rb") as stream:
+                descriptor = -1
+                while True:
+                    chunk = stream.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > maximum_bytes:
+                        raise NexaCompatError(f"The selected Proton {label} exceeded its size limit.")
+                    digest.update(chunk)
+            if total != info.st_size:
+                raise NexaCompatError(f"The selected Proton {label} changed while it was being inspected.")
+            return digest.hexdigest()
+        except NexaCompatError:
+            raise
+        except OSError as error:
+            raise NexaCompatError(f"The selected Proton {label} could not be safely inspected.") from error
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+    @classmethod
+    def _inspect_proton_runtime(cls, path: Path) -> tuple[Path, ProtonRuntimeIdentity]:
+        """Validate a complete explicit Proton tool and fingerprint its identity files."""
+        try:
+            original_info = path.lstat()
+            resolved = path.resolve(strict=True)
+            directory_info = resolved.lstat()
+        except OSError as error:
+            raise NexaCompatError("The selected Proton runtime directory is unavailable.") from error
+        if (
+            stat.S_ISLNK(original_info.st_mode)
+            or not stat.S_ISDIR(directory_info.st_mode)
+            or directory_info.st_uid not in {0, os.getuid()}
+            or directory_info.st_mode & 0o022
+        ):
+            raise NexaCompatError("The selected Proton runtime directory has an unsafe type, owner, or mode.")
+
+        entrypoint = resolved / "proton"
+        try:
+            entry_info = entrypoint.lstat()
+        except OSError as error:
+            raise NexaCompatError("The selected Proton runtime has no readable proton entry point.") from error
+        if (
+            stat.S_ISLNK(entry_info.st_mode)
+            or not stat.S_ISREG(entry_info.st_mode)
+            or not os.access(entrypoint, os.X_OK)
+        ):
+            raise NexaCompatError("The selected Proton runtime entry point is not a safe executable file.")
+
+        manifest = None
+        for candidate_name in ("toolmanifest.vdf", "compatibilitytool.vdf"):
+            candidate = resolved / candidate_name
+            try:
+                candidate_info = candidate.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                raise NexaCompatError("The selected Proton runtime manifest could not be inspected.") from error
+            if stat.S_ISLNK(candidate_info.st_mode) or not stat.S_ISREG(candidate_info.st_mode):
+                raise NexaCompatError("The selected Proton runtime manifest is not a regular file.")
+            manifest = candidate
+            break
+        if manifest is None:
+            raise NexaCompatError("The selected Proton runtime has no supported tool manifest.")
+
+        entrypoint_hash = cls._hash_runtime_file(
+            entrypoint,
+            maximum_bytes=_MAX_PROTON_ENTRYPOINT_BYTES,
+            label="proton entry point",
+        )
+        manifest_hash = cls._hash_runtime_file(
+            manifest,
+            maximum_bytes=_MAX_PROTON_MANIFEST_BYTES,
+            label="tool manifest",
+        )
+        name = resolved.name
+        fingerprint_input = (
+            "nexa-proton-runtime-v1\n"
+            f"{name}\n{manifest.name}\n{manifest_hash}\n{entrypoint_hash}"
+        ).encode("utf-8")
+        identity = ProtonRuntimeIdentity(
+            name=name,
+            manifest_name=manifest.name,
+            manifest_sha256=manifest_hash,
+            proton_entrypoint_sha256=entrypoint_hash,
+            fingerprint_sha256=hashlib.sha256(fingerprint_input).hexdigest(),
+        )
+        return resolved, identity
+
+    @staticmethod
+    def _write_runtime_selection(
+        prefix: Path,
+        profile: UmuWorkloadProfile,
+        identity: ProtonRuntimeIdentity | None,
+    ) -> Path:
+        """Atomically persist private, versioned runtime-selection evidence."""
+        root = prefix.parent
+        destination = root / f"{profile.profile_id}.runtime-selection.json"
+        runtime_record: dict[str, object]
+        if identity is None:
+            runtime_record = {
+                "selection": "umu_managed_default",
+                "identity_status": "not_captured_by_adapter",
+                "note": "UMU chooses or updates its managed Proton build; no pinned build is claimed.",
+            }
+        else:
+            runtime_record = {
+                "selection": "explicit_proton_path",
+                "identity_status": "control_file_fingerprint_recorded",
+                **identity.as_evidence(),
+            }
+        payload = {
+            "schema_version": 1,
+            "event": "runtime_selection_before_process_start",
+            "backend": "umu_proton",
+            "profile_id": profile.profile_id,
+            "workload_id": profile.workload_id,
+            "runtime": runtime_record,
+        }
+        encoded = (json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+        descriptor = -1
+        temporary_path: Path | None = None
+        try:
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=f".{profile.profile_id}.runtime-selection.",
+                suffix=".tmp",
+                dir=root,
+            )
+            temporary_path = Path(temporary_name)
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                descriptor = -1
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_path, destination)
+            return destination
+        except OSError as error:
+            raise NexaCompatError("NexaCompat could not persist the selected Proton runtime identity.") from error
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
 
     @staticmethod
     def _validate_profile(profile: UmuWorkloadProfile) -> None:
@@ -220,15 +420,12 @@ class UmuProtonAdapter:
         if profile.store_id is not None:
             environment["STORE"] = profile.store_id
 
+        proton_identity = None
         if profile.proton_path is not None:
-            try:
-                proton_path = Path(profile.proton_path).resolve(strict=True)
-            except OSError as error:
-                raise NexaCompatError("The selected Proton runtime directory is unavailable.") from error
-            if not proton_path.is_dir():
-                raise NexaCompatError("The selected Proton runtime is not a directory.")
+            proton_path, proton_identity = self._inspect_proton_runtime(Path(profile.proton_path))
             environment["PROTONPATH"] = str(proton_path)
 
+        self._write_runtime_selection(prefix, profile, proton_identity)
         command = [str(self.umu_executable), executable_argument, *profile.arguments]
         try:
             return self._process_runner(

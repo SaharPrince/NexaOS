@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import tempfile
 import unittest
@@ -73,6 +75,13 @@ class UmuProtonAdapterTests(unittest.TestCase):
         self.assertEqual(environment["PATH"], "/usr/bin:/usr/games:/bin")
         self.assertEqual(prefix.parent.name, "prefixes")
         self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
+        selection_path = prefix.parent / "sample-workload.runtime-selection.json"
+        selection = json.loads(selection_path.read_text(encoding="utf-8"))
+        self.assertEqual(selection["schema_version"], 1)
+        self.assertEqual(selection["event"], "runtime_selection_before_process_start")
+        self.assertEqual(selection["runtime"]["selection"], "umu_managed_default")
+        self.assertEqual(selection["runtime"]["identity_status"], "not_captured_by_adapter")
+        self.assertEqual(selection_path.stat().st_mode & 0o777, 0o600)
 
     def test_rejects_paths_that_cannot_be_addressed_through_wines_z_drive(self) -> None:
         invalid_directory = Path(self.temporary.name) / "invalid:name"
@@ -88,7 +97,12 @@ class UmuProtonAdapterTests(unittest.TestCase):
 
     def test_custom_proton_path_is_resolved_and_passed_without_shell_parsing(self) -> None:
         proton = Path(self.temporary.name) / "UMU-Proton"
-        proton.mkdir()
+        proton.mkdir(mode=0o700)
+        entrypoint = proton / "proton"
+        entrypoint.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        entrypoint.chmod(0o700)
+        manifest = proton / "toolmanifest.vdf"
+        manifest.write_text('"manifest" { "version" "test-1" }', encoding="utf-8")
         profile = UmuWorkloadProfile(
             "sample-workload", "umu-sample-workload", self.executable,
             arguments=("argument with spaces",), proton_path=proton,
@@ -97,6 +111,44 @@ class UmuProtonAdapterTests(unittest.TestCase):
         command, options = self.calls[0]
         self.assertEqual(command[-1], "argument with spaces")
         self.assertEqual(options["env"]["PROTONPATH"], str(proton.resolve()))
+        selection_path = self.home / ".local/share/nexaos/compat/prefixes/sample-workload.runtime-selection.json"
+        selection = json.loads(selection_path.read_text(encoding="utf-8"))
+        runtime = selection["runtime"]
+        self.assertEqual(runtime["selection"], "explicit_proton_path")
+        self.assertEqual(runtime["identity_status"], "control_file_fingerprint_recorded")
+        self.assertEqual(runtime["name"], "UMU-Proton")
+        self.assertEqual(runtime["manifest_name"], "toolmanifest.vdf")
+        self.assertEqual(runtime["manifest_sha256"], hashlib.sha256(manifest.read_bytes()).hexdigest())
+        self.assertEqual(runtime["proton_entrypoint_sha256"], hashlib.sha256(entrypoint.read_bytes()).hexdigest())
+        self.assertEqual(len(runtime["fingerprint_sha256"]), 64)
+        self.assertEqual(runtime["fingerprint_scope"], "proton_entrypoint_and_tool_manifest_only")
+
+    def test_incomplete_explicit_proton_runtime_is_rejected_before_process_start(self) -> None:
+        proton = Path(self.temporary.name) / "Incomplete-Proton"
+        proton.mkdir(mode=0o700)
+        profile = UmuWorkloadProfile(
+            "sample-workload", "umu-sample-workload", self.executable,
+            proton_path=proton,
+        )
+        with self.assertRaises(NexaCompatError):
+            self.adapter.launch(profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
+
+    def test_symlinked_explicit_proton_entrypoint_is_rejected(self) -> None:
+        proton = Path(self.temporary.name) / "Symlinked-Proton"
+        proton.mkdir(mode=0o700)
+        target = Path(self.temporary.name) / "external-proton"
+        target.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        target.chmod(0o700)
+        (proton / "proton").symlink_to(target)
+        (proton / "toolmanifest.vdf").write_text('"manifest" {}', encoding="utf-8")
+        profile = UmuWorkloadProfile(
+            "sample-workload", "umu-sample-workload", self.executable,
+            proton_path=proton,
+        )
+        with self.assertRaises(NexaCompatError):
+            self.adapter.launch(profile, self.ready_plan)
+        self.assertEqual(self.calls, [])
 
     def test_blocked_or_wrong_backend_plan_never_starts_a_process(self) -> None:
         blocked = CompatibilityPlan(

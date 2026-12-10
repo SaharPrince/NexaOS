@@ -20,6 +20,16 @@ structure.
 - Profile/workload identifiers are validated and passed to UMU's documented
   `GAMEID` environment key. `STORE` and `PROTONPATH` are optional internal
   profile metadata, not user-facing runtime selectors.
+- An explicitly selected `PROTONPATH` must be a non-symlink runtime directory
+  with an executable regular `proton` entry point and a regular
+  `toolmanifest.vdf` or `compatibilitytool.vdf`. Both control files are
+  bounded, checked for safe ownership/mode, and SHA-256 fingerprinted before
+  launch. Incomplete or unsafe explicit runtimes are rejected before UMU starts.
+- A private, atomic, mode-0600 JSON sidecar is written beside each workload
+  prefix before process start. It records whether a pinned explicit runtime was
+  selected and its control-file fingerprints. When `PROTONPATH` is omitted,
+  the evidence explicitly says UMU's managed default was used and that this
+  adapter did not capture/pin its exact build; it does not invent a version.
 - Each workload gets a private prefix under
   `~/.local/share/nexaos/compat/prefixes/<profile-id>` when this standalone
   adapter is used. The primary Windows Applications runner instead uses its
@@ -46,9 +56,12 @@ actual runtime paths and successful Windows process execution. Those pinned
 CI fixtures are evidence for that test run; they are not a claim that the
 product runtime is pinned to the same builds.
 
-Before release, NexaOS still needs to record the actual managed runtime
-identity used for each compatibility result, define an update/rollback and
-recovery policy, and test first-run provisioning and runtime updates. A
+Before release, NexaOS still needs to resolve and capture the exact managed
+default Proton and Steam Linux Runtime builds selected internally by UMU,
+define an update/rollback and recovery policy, and test first-run provisioning
+and runtime updates. Explicitly pinned Proton paths now carry a reproducible
+fingerprint of the Proton entry point and tool manifest; that fingerprint is
+not a full-tree payload integrity attestation. A
 successful UMU launch alone does not establish compatibility on other
 hardware or with other Proton/Steam Runtime builds.
 
