@@ -254,7 +254,7 @@ class WindowsAppRunnerTests(unittest.TestCase):
         def runtime_initializer(command, **kwargs):
             self.runtime_initializations.append((list(command), kwargs))
             if command and command[-1] == "list-all":
-                output = "\\n".join(
+                output = "\n".join(
                     f"{verb} test fixture" for verb in sorted(self.available_winetricks_verbs)
                 )
                 return SimpleNamespace(
