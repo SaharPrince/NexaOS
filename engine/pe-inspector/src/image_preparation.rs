@@ -94,7 +94,7 @@ fn stage_error(
     ImagePreparationError { stage, cause }
 }
 
-/// Explicit inputs and resource budgets for preparing one PE32+ AMD64 image.
+/// Explicit inputs and resource budgets for preparing one PE32 x86 or PE32+ AMD64 image.
 ///
 /// The input bytes are borrowed and are parsed and populated from this same
 /// immutable slice. The export catalogue is caller-owned and is never
@@ -172,8 +172,8 @@ impl PreparedImage {
     }
 }
 
-/// Construct a bounded, non-executable PE32+ AMD64 image as one failure-atomic
-/// operation. No partially populated image escapes if any stage fails.
+/// Construct a bounded, non-executable PE32 x86 or PE32+ AMD64 image as one
+/// failure-atomic operation. No partially populated image escapes if any stage fails.
 pub fn prepare_image(
     request: ImagePreparationRequest<'_>,
     allocator: &mut impl ImageAllocator,
@@ -280,6 +280,47 @@ mod tests {
         ExportCatalogueLimits, ExportFunctionSlot, ExportModule, ExportNameAssociation,
         ParsedExportDirectory, SystemImageAllocator,
     };
+
+    fn pe32() -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x400];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\\0\\0");
+        let coff = 0x84;
+        bytes[coff..coff + 2].copy_from_slice(&0x014cu16.to_le_bytes());
+        bytes[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes());
+        bytes[coff + 16..coff + 18].copy_from_slice(&0xe0u16.to_le_bytes());
+        let optional = coff + 20;
+        bytes[optional..optional + 2].copy_from_slice(&0x10bu16.to_le_bytes());
+        bytes[optional + 16..optional + 20].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[optional + 28..optional + 32].copy_from_slice(&0x0040_0000u32.to_le_bytes());
+        bytes[optional + 32..optional + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[optional + 36..optional + 40].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[optional + 56..optional + 60].copy_from_slice(&0x2000u32.to_le_bytes());
+        bytes[optional + 60..optional + 64].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[optional + 68..optional + 70].copy_from_slice(&3u16.to_le_bytes());
+        bytes[optional + 92..optional + 96].copy_from_slice(&16u32.to_le_bytes());
+        let section = optional + 0xe0;
+        bytes[section..section + 5].copy_from_slice(b".text");
+        bytes[section + 8..section + 12].copy_from_slice(&0x100u32.to_le_bytes());
+        bytes[section + 12..section + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[section + 16..section + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[section + 20..section + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[0x300..0x400].fill(0xA5);
+        bytes
+    }
+
+    fn pe32_with_one_highlow_relocation() -> Vec<u8> {
+        let mut bytes = pe32();
+        let relocation_dir = 0x98 + 96 + 5 * 8;
+        bytes[relocation_dir..relocation_dir + 4].copy_from_slice(&0x1100u32.to_le_bytes());
+        bytes[relocation_dir + 4..relocation_dir + 8].copy_from_slice(&10u32.to_le_bytes());
+        bytes[0x280..0x284].copy_from_slice(&0x0040_1234u32.to_le_bytes());
+        bytes[0x300..0x304].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[0x304..0x308].copy_from_slice(&10u32.to_le_bytes());
+        bytes[0x308..0x30a].copy_from_slice(&0x3080u16.to_le_bytes());
+        bytes
+    }
 
     fn pe64() -> Vec<u8> {
         let mut bytes = vec![0u8; 0x400];
@@ -585,6 +626,28 @@ mod tests {
             ImagePreparationCause::IatValidation(_)
         ));
         assert_eq!(allocator.calls, 0);
+    }
+
+    #[test]
+    fn prepares_and_rebases_pe32_x86_with_highlow_relocations() {
+        let input = pe32_with_one_highlow_relocation();
+        let catalogue = ExportCatalogue::new(Vec::new(), ExportCatalogueLimits::default()).unwrap();
+        let mut allocator = CountingAllocator::default();
+
+        let prepared = prepare_image(request(&input, &catalogue, 0x0050_0000), &mut allocator)
+            .unwrap();
+
+        assert_eq!(allocator.calls, 1);
+        assert_eq!(prepared.preferred_image_base, 0x0040_0000);
+        assert_eq!(prepared.requested_image_base, 0x0050_0000);
+        assert_eq!(
+            u32::from_le_bytes(prepared.image_bytes()[0x1080..0x1084].try_into().unwrap()),
+            0x0050_1234
+        );
+        assert_eq!(
+            &prepared.image_bytes()[0x1084..0x1090],
+            &input[0x284..0x290]
+        );
     }
 
     #[test]

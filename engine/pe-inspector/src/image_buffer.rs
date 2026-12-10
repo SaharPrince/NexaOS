@@ -259,6 +259,7 @@ pub enum RelocationApplyError {
     ImageSizeMismatch,
     TooManyPatches,
     EmptyPlanForRebase,
+    UnsupportedPointerWidth { pointer_width: u8 },
     TargetOutOfBounds { patch_index: usize },
     StalePlan { patch_index: usize },
     InvalidRelocatedValue { patch_index: usize },
@@ -274,6 +275,9 @@ impl fmt::Display for RelocationApplyError {
             }
             Self::TooManyPatches => write!(f, "relocation patch count exceeds application limit"),
             Self::EmptyPlanForRebase => write!(f, "rebasing plan contains no relocation patches"),
+            Self::UnsupportedPointerWidth { pointer_width } => {
+                write!(f, "relocation plan uses unsupported pointer width {pointer_width}")
+            }
             Self::TargetOutOfBounds { patch_index } => {
                 write!(f, "relocation patch {patch_index} is outside the image")
             }
@@ -312,6 +316,12 @@ pub fn apply_base_relocations(
     if plan.preferred_image_base != plan.requested_image_base && plan.patches.is_empty() {
         return Err(RelocationApplyError::EmptyPlanForRebase);
     }
+    if !matches!(plan.pointer_width, 4 | 8) {
+        return Err(RelocationApplyError::UnsupportedPointerWidth {
+            pointer_width: plan.pointer_width,
+        });
+    }
+    let pointer_width = usize::from(plan.pointer_width);
 
     let delta = plan
         .requested_image_base
@@ -326,13 +336,17 @@ pub fn apply_base_relocations(
         let start = usize::try_from(patch.target_rva)
             .map_err(|_| RelocationApplyError::TargetOutOfBounds { patch_index })?;
         let end = start
-            .checked_add(8)
+            .checked_add(pointer_width)
             .ok_or(RelocationApplyError::TargetOutOfBounds { patch_index })?;
         let current = image
             .bytes
             .get(start..end)
             .ok_or(RelocationApplyError::TargetOutOfBounds { patch_index })?;
-        let current_value = u64::from_le_bytes(current.try_into().unwrap());
+        let current_value = match pointer_width {
+            4 => u64::from(u32::from_le_bytes(current.try_into().unwrap())),
+            8 => u64::from_le_bytes(current.try_into().unwrap()),
+            _ => unreachable!("pointer width was validated above"),
+        };
         if current_value != patch.original_value {
             return Err(RelocationApplyError::StalePlan { patch_index });
         }
@@ -342,6 +356,7 @@ pub fn apply_base_relocations(
         } else {
             patch.original_value.checked_sub(delta)
         }
+        .filter(|value| pointer_width == 8 || *value <= u64::from(u32::MAX))
         .ok_or(RelocationApplyError::InvalidRelocatedValue { patch_index })?;
         if expected_value != patch.relocated_value {
             return Err(RelocationApplyError::InvalidRelocatedValue { patch_index });
@@ -351,7 +366,7 @@ pub fn apply_base_relocations(
 
     ranges.sort_unstable_by_key(|range| range.0);
     for pair in ranges.windows(2) {
-        if pair[1].0 < pair[0].0 + 8 {
+        if pair[1].0 < pair[0].0 + pointer_width {
             return Err(RelocationApplyError::OverlappingTargets {
                 patch_index: pair[1].1,
             });
@@ -362,7 +377,8 @@ pub fn apply_base_relocations(
     // This loop performs no allocation or fallible operation.
     for patch in &plan.patches {
         let start = patch.target_rva as usize;
-        image.bytes[start..start + 8].copy_from_slice(&patch.relocated_value.to_le_bytes());
+        let bytes = patch.relocated_value.to_le_bytes();
+        image.bytes[start..start + pointer_width].copy_from_slice(&bytes[..pointer_width]);
     }
     Ok(())
 }
@@ -878,6 +894,7 @@ mod tests {
 
     fn relocation_test_plan() -> RelocationPlan {
         RelocationPlan {
+            pointer_width: 8,
             preferred_image_base: 0x1400_0000,
             requested_image_base: 0x1500_0000,
             image_size: 0x2000,
@@ -894,6 +911,36 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn applies_highlow_relocation_patch_as_a_four_byte_value() {
+        let mut image = ImageBuffer {
+            bytes: vec![0; 0x2000],
+        };
+        image.bytes[0x1100..0x1104].copy_from_slice(&0x0040_1100u32.to_le_bytes());
+        let plan = RelocationPlan {
+            pointer_width: 4,
+            preferred_image_base: 0x0040_0000,
+            requested_image_base: 0x0050_0000,
+            image_size: 0x2000,
+            patches: vec![crate::RelocationPatch {
+                target_rva: 0x1100,
+                original_value: 0x0040_1100,
+                relocated_value: 0x0050_1100,
+            }],
+        };
+
+        apply_base_relocations(&mut image, &plan).unwrap();
+
+        assert_eq!(
+            u32::from_le_bytes(image.as_slice()[0x1100..0x1104].try_into().unwrap()),
+            0x0050_1100
+        );
+        assert_eq!(
+            &image.as_slice()[0x1104..0x1108],
+            &[0, 0, 0, 0]
+        );
     }
 
     #[test]

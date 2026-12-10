@@ -1,4 +1,4 @@
-//! Pure, bounded planning for PE32+ AMD64 DIR64 base relocations.
+//! Pure, bounded planning for PE32 x86 HIGHLOW and PE32+ AMD64 DIR64 relocations.
 //!
 //! Planning reads an already-populated, non-executable image and returns
 //! image-relative patches. It never mutates image bytes or executes code.
@@ -7,6 +7,7 @@ use crate::ParsedRelocationDirectory;
 use std::fmt;
 
 const IMAGE_REL_BASED_ABSOLUTE: u8 = 0;
+const IMAGE_REL_BASED_HIGHLOW: u8 = 3;
 const IMAGE_REL_BASED_DIR64: u8 = 10;
 
 /// Caller-configured limits for relocation planning.
@@ -27,7 +28,7 @@ impl Default for RelocationPlanLimits {
     }
 }
 
-/// One precomputed eight-byte image-relative relocation.
+/// One precomputed pointer-width image-relative relocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelocationPatch {
     pub target_rva: u32,
@@ -38,6 +39,8 @@ pub struct RelocationPatch {
 /// Complete deterministic relocation plan. It contains no process addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelocationPlan {
+    /// Width of each relocated absolute pointer: 4 for PE32, 8 for PE32+.
+    pub pointer_width: u8,
     pub preferred_image_base: u64,
     pub requested_image_base: u64,
     pub image_size: u64,
@@ -60,6 +63,7 @@ pub enum RelocationPlanFailure {
     TargetRvaOverflow,
     TargetOutOfBounds,
     BaseDeltaOverflow,
+    ImageBaseOutsideAddressSpace,
     OverlappingTargets,
     AllocationFailed,
 }
@@ -95,11 +99,11 @@ fn fail(
     }
 }
 
-/// Build a pure PE32+ AMD64 relocation plan for an already-populated image.
+/// Build a pure relocation plan for a populated PE32 x86 or PE32+ AMD64 image.
 ///
-/// The caller supplies the format, machine, preferred/requested bases, mapped
-/// image size, parsed relocation metadata, and image bytes explicitly. Only
-/// ABSOLUTE and DIR64 entries are accepted. No bytes are changed.
+/// PE32 x86 accepts ABSOLUTE and HIGHLOW entries; PE32+ AMD64 accepts
+/// ABSOLUTE and DIR64 entries. The caller supplies all metadata and image
+/// bytes explicitly. No image bytes are changed by planning.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_base_relocations(
     format: &str,
@@ -111,11 +115,23 @@ pub fn plan_base_relocations(
     image: &[u8],
     limits: RelocationPlanLimits,
 ) -> Result<RelocationPlan, RelocationPlanError> {
-    if format != "PE32+" {
-        return Err(fail(None, None, RelocationPlanFailure::UnsupportedFormat));
-    }
-    if machine != 0x8664 {
-        return Err(fail(None, None, RelocationPlanFailure::UnsupportedMachine));
+    let (pointer_width, supported_relocation_type) = match (format, machine) {
+        ("PE32", 0x014c) => (4u8, IMAGE_REL_BASED_HIGHLOW),
+        ("PE32+", 0x8664) => (8u8, IMAGE_REL_BASED_DIR64),
+        ("PE32" | "PE32+", _) => {
+            return Err(fail(None, None, RelocationPlanFailure::UnsupportedMachine));
+        }
+        _ => return Err(fail(None, None, RelocationPlanFailure::UnsupportedFormat)),
+    };
+    if pointer_width == 4
+        && (preferred_image_base > u64::from(u32::MAX)
+            || requested_image_base > u64::from(u32::MAX))
+    {
+        return Err(fail(
+            None,
+            None,
+            RelocationPlanFailure::ImageBaseOutsideAddressSpace,
+        ));
     }
     if image_size == 0 {
         return Err(fail(None, None, RelocationPlanFailure::EmptyImage));
@@ -126,6 +142,7 @@ pub fn plan_base_relocations(
 
     if preferred_image_base == requested_image_base {
         return Ok(RelocationPlan {
+            pointer_width,
             preferred_image_base,
             requested_image_base,
             image_size,
@@ -216,7 +233,7 @@ pub fn plan_base_relocations(
         for (entry_index, entry) in block.entries.iter().enumerate() {
             match entry.relocation_type {
                 IMAGE_REL_BASED_ABSOLUTE => continue,
-                IMAGE_REL_BASED_DIR64 => {}
+                relocation_type if relocation_type == supported_relocation_type => {}
                 relocation_type => {
                     return Err(fail(
                         Some(block_index),
@@ -238,7 +255,9 @@ pub fn plan_base_relocations(
                         RelocationPlanFailure::TargetRvaOverflow,
                     )
                 })?;
-            let target_end = u64::from(target_rva).checked_add(8).ok_or_else(|| {
+            let target_end = u64::from(target_rva)
+                .checked_add(u64::from(pointer_width))
+                .ok_or_else(|| {
                 fail(
                     Some(block_index),
                     Some(entry_index),
@@ -259,7 +278,9 @@ pub fn plan_base_relocations(
                     RelocationPlanFailure::TargetOutOfBounds,
                 )
             })?;
-            let end = start.checked_add(8).ok_or_else(|| {
+            let end = start
+                .checked_add(usize::from(pointer_width))
+                .ok_or_else(|| {
                 fail(
                     Some(block_index),
                     Some(entry_index),
@@ -273,12 +294,17 @@ pub fn plan_base_relocations(
                     RelocationPlanFailure::TargetOutOfBounds,
                 )
             })?;
-            let original_value = u64::from_le_bytes(bytes.try_into().unwrap());
+            let original_value = match pointer_width {
+                4 => u64::from(u32::from_le_bytes(bytes.try_into().unwrap())),
+                8 => u64::from_le_bytes(bytes.try_into().unwrap()),
+                _ => unreachable!("pointer width is selected from the validated image identity"),
+            };
             let relocated_value = if add_delta {
                 original_value.checked_add(delta)
             } else {
                 original_value.checked_sub(delta)
             }
+            .filter(|value| pointer_width == 8 || *value <= u64::from(u32::MAX))
             .ok_or_else(|| {
                 fail(
                     Some(block_index),
@@ -303,7 +329,7 @@ pub fn plan_base_relocations(
     for pair in target_ranges.windows(2) {
         let previous_end = pair[0]
             .0
-            .checked_add(8)
+            .checked_add(u64::from(pointer_width))
             .ok_or_else(|| fail(None, None, RelocationPlanFailure::TargetRvaOverflow))?;
         if pair[1].0 < previous_end {
             return Err(fail(
@@ -315,6 +341,7 @@ pub fn plan_base_relocations(
     }
 
     Ok(RelocationPlan {
+        pointer_width,
         preferred_image_base,
         requested_image_base,
         image_size,
@@ -350,6 +377,30 @@ mod tests {
         let mut image = vec![0; 0x2000];
         image[rva..rva + 8].copy_from_slice(&value.to_le_bytes());
         image
+    }
+
+    fn image_with_u32(rva: usize, value: u32) -> Vec<u8> {
+        let mut image = vec![0; 0x2000];
+        image[rva..rva + 4].copy_from_slice(&value.to_le_bytes());
+        image
+    }
+
+    fn plan_pe32(
+        metadata: Option<&ParsedRelocationDirectory>,
+        image: &[u8],
+        preferred: u64,
+        requested: u64,
+    ) -> Result<RelocationPlan, RelocationPlanError> {
+        plan_base_relocations(
+            "PE32",
+            0x014c,
+            preferred,
+            requested,
+            image.len() as u64,
+            metadata,
+            image,
+            RelocationPlanLimits::default(),
+        )
     }
 
     fn plan(
@@ -407,6 +458,60 @@ mod tests {
         let result = plan(Some(&metadata), &image, 0x1400_0000, 0x1500_0000).unwrap();
         assert_eq!(result.patches.len(), 1);
         assert_eq!(result.patches[0].target_rva, 0x1123);
+    }
+
+    #[test]
+    fn plans_pe32_highlow_relocations_with_four_byte_values() {
+        let image = image_with_u32(0x1123, 0x0040_1234);
+        let metadata = metadata(vec![entry(0x3123)]);
+        let result = plan_pe32(Some(&metadata), &image, 0x0040_0000, 0x0050_0000).unwrap();
+
+        assert_eq!(result.pointer_width, 4);
+        assert_eq!(
+            result.patches,
+            vec![RelocationPatch {
+                target_rva: 0x1123,
+                original_value: 0x0040_1234,
+                relocated_value: 0x0050_1234,
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_pe32_relocation_values_that_overflow_32_bits() {
+        let image = image_with_u32(0x1123, u32::MAX - 0x10);
+        let metadata = metadata(vec![entry(0x3123)]);
+        assert_eq!(
+            plan_pe32(Some(&metadata), &image, 0x0040_0000, 0x0050_0000)
+                .unwrap_err()
+                .failure,
+            RelocationPlanFailure::BaseDeltaOverflow
+        );
+    }
+
+    #[test]
+    fn rejects_pe32_bases_outside_the_32_bit_address_space() {
+        let image = vec![0; 0x2000];
+        assert_eq!(
+            plan_pe32(None, &image, 0x1_0000_0000, 0x0040_0000)
+                .unwrap_err()
+                .failure,
+            RelocationPlanFailure::ImageBaseOutsideAddressSpace
+        );
+    }
+
+    #[test]
+    fn rejects_pe32_plus_relocation_type_for_pe32_x86() {
+        let image = image_with_u32(0x1123, 0x0040_1234);
+        let metadata = metadata(vec![entry(0xa123)]);
+        assert_eq!(
+            plan_pe32(Some(&metadata), &image, 0x0040_0000, 0x0050_0000)
+                .unwrap_err()
+                .failure,
+            RelocationPlanFailure::UnsupportedRelocationType {
+                relocation_type: IMAGE_REL_BASED_DIR64
+            }
+        );
     }
 
     #[test]
@@ -592,7 +697,7 @@ mod tests {
             )
             .unwrap_err()
             .failure,
-            RelocationPlanFailure::UnsupportedFormat
+            RelocationPlanFailure::UnsupportedMachine
         );
         assert_eq!(
             plan_base_relocations(

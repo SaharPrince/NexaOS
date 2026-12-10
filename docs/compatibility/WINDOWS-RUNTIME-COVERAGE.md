@@ -404,11 +404,13 @@ This is a schema-v6 parser and offline resolution stage, not yet live API-set
 namespace acquisition from a running process, support for every historical
 schema version, or a complete Windows loader. The import resolver and symbolic IAT binder accept consistent 4-byte
 PE32 and 8-byte PE32+ pointer slots, reject mixed-width plans, and check
-32-bit module address ranges before writing pointers. The higher-level
-`prepare_image` orchestration pipeline remains PE32+ AMD64-only until
-32-bit image preparation and relocation support is implemented. Runtime
-integration must supply the correct schema for the selected compatibility
-environment and validate the actual host module before launch.
+32-bit module address ranges before writing pointers. The bounded
+`prepare_image` pipeline now prepares PE32 x86 images with HIGHLOW
+relocations and PE32+ AMD64 images with DIR64 relocations. It still produces
+non-executable image data and does not discover or load dependencies, map the
+image into a live process, assign executable page protections, or start the
+program. Runtime integration must supply the correct schema for the selected
+compatibility environment and validate the actual host module before launch.
 
 ## Native Visual C++ dependency assessment
 
