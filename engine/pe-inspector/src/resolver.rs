@@ -4,9 +4,7 @@
 //! caller-supplied catalogue. It does not load modules, discover files, or
 //! convert RVAs into process addresses.
 
-use crate::{
-    is_api_set_contract_name, ApiSetResolveError, ApiSetSchemaV6, ParsedExportDirectory,
-};
+use crate::{is_api_set_contract_name, ApiSetResolveError, ApiSetSchemaV6, ParsedExportDirectory};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -581,7 +579,6 @@ pub fn resolve_imports(
     Ok(ImportResolutionPlan { imports: resolved })
 }
 
-
 /// Resolve imports after applying the caller-supplied Windows API Set namespace.
 ///
 /// API-set contracts are redirected to the schema-selected host DLL before
@@ -597,13 +594,25 @@ pub fn resolve_imports_with_api_sets(
     limits: ImportResolutionLimits,
 ) -> Result<ImportResolutionPlan, ImportResolutionError> {
     if importing_module.is_empty() {
-        return Err(resolution_error(0, 0, ImportResolutionFailure::EmptyModuleName));
+        return Err(resolution_error(
+            0,
+            0,
+            ImportResolutionFailure::EmptyModuleName,
+        ));
     }
     if importing_module.len() > limits.max_module_name_bytes {
-        return Err(resolution_error(0, 0, ImportResolutionFailure::ModuleNameTooLong));
+        return Err(resolution_error(
+            0,
+            0,
+            ImportResolutionFailure::ModuleNameTooLong,
+        ));
     }
     if imports.len() > limits.max_libraries {
-        return Err(resolution_error(0, 0, ImportResolutionFailure::TooManyLibraries));
+        return Err(resolution_error(
+            0,
+            0,
+            ImportResolutionFailure::TooManyLibraries,
+        ));
     }
 
     let mut mapped_imports = Vec::new();
@@ -646,9 +655,10 @@ pub fn resolve_imports_with_api_sets(
     let mut resolved_index = 0usize;
     for original_library in imports {
         for _ in &original_library.symbols {
-            let resolved = plan.imports.get_mut(resolved_index).ok_or_else(|| {
-                resolution_error(0, 0, ImportResolutionFailure::TooManySymbols)
-            })?;
+            let resolved = plan
+                .imports
+                .get_mut(resolved_index)
+                .ok_or_else(|| resolution_error(0, 0, ImportResolutionFailure::TooManySymbols))?;
             resolved.import_library = original_library.name.clone();
             resolved_index += 1;
         }
@@ -921,7 +931,10 @@ mod tests {
     fn resolves_api_set_contracts_to_schema_selected_host_exports() {
         let schema = api_set_fixture();
         let catalogue = ExportCatalogue::new(
-            vec![host_module("kernelbase.dll"), host_module("special-file-host.dll")],
+            vec![
+                host_module("kernelbase.dll"),
+                host_module("special-file-host.dll"),
+            ],
             ExportCatalogueLimits::default(),
         )
         .unwrap();
@@ -939,7 +952,10 @@ mod tests {
             ImportResolutionLimits::default(),
         )
         .unwrap();
-        assert_eq!(default_plan.imports[0].import_library, "api-ms-win-core-file-l1-2-0.dll");
+        assert_eq!(
+            default_plan.imports[0].import_library,
+            "api-ms-win-core-file-l1-2-0.dll"
+        );
         assert_eq!(default_plan.imports[0].target_module, "kernelbase.dll");
         assert_eq!(default_plan.imports[0].function_rva, 0x1000);
 
@@ -956,8 +972,14 @@ mod tests {
             ImportResolutionLimits::default(),
         )
         .unwrap();
-        assert_eq!(override_plan.imports[0].target_module, "special-file-host.dll");
-        assert_eq!(override_plan.imports[0].import_library, "API-MS-WIN-CORE-FILE-L1-2-0.DLL");
+        assert_eq!(
+            override_plan.imports[0].target_module,
+            "special-file-host.dll"
+        );
+        assert_eq!(
+            override_plan.imports[0].import_library,
+            "API-MS-WIN-CORE-FILE-L1-2-0.DLL"
+        );
     }
 
     #[test]
@@ -976,7 +998,10 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.library_index, 0);
-        assert_eq!(error.failure, ImportResolutionFailure::ApiSetContractMissing);
+        assert_eq!(
+            error.failure,
+            ImportResolutionFailure::ApiSetContractMissing
+        );
     }
 
     #[test]

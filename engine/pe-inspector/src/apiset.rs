@@ -103,8 +103,12 @@ impl fmt::Display for ApiSetResolveError {
 impl std::error::Error for ApiSetResolveError {}
 
 fn read_u32(bytes: &[u8], offset: usize, field: &'static str) -> Result<u32, ApiSetSchemaError> {
-    let end = offset.checked_add(4).ok_or(ApiSetSchemaError::InvalidRange(field))?;
-    let value = bytes.get(offset..end).ok_or(ApiSetSchemaError::InvalidRange(field))?;
+    let end = offset
+        .checked_add(4)
+        .ok_or(ApiSetSchemaError::InvalidRange(field))?;
+    let value = bytes
+        .get(offset..end)
+        .ok_or(ApiSetSchemaError::InvalidRange(field))?;
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
@@ -115,7 +119,9 @@ fn checked_range(
     field: &'static str,
 ) -> Result<std::ops::Range<usize>, ApiSetSchemaError> {
     let start = usize::try_from(offset).map_err(|_| ApiSetSchemaError::InvalidRange(field))?;
-    let end = start.checked_add(length).ok_or(ApiSetSchemaError::InvalidRange(field))?;
+    let end = start
+        .checked_add(length)
+        .ok_or(ApiSetSchemaError::InvalidRange(field))?;
     if end > bytes.len() {
         return Err(ApiSetSchemaError::InvalidRange(field));
     }
@@ -130,13 +136,19 @@ fn read_utf16(
 ) -> Result<String, ApiSetSchemaError> {
     let length =
         usize::try_from(length).map_err(|_| ApiSetSchemaError::InvalidStringLength(field))?;
-    if length == 0 || length > MAX_STRING_BYTES || length % 2 != 0 || offset % 2 != 0 {
+    if length == 0
+        || length > MAX_STRING_BYTES
+        || !length.is_multiple_of(2)
+        || !offset.is_multiple_of(2)
+    {
         return Err(ApiSetSchemaError::InvalidStringLength(field));
     }
     let range = checked_range(bytes, offset, length, field)?;
     let words = bytes[range]
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect::<Vec<_>>();
     let value = String::from_utf16(&words).map_err(|_| ApiSetSchemaError::InvalidUtf16(field))?;
     if value.is_empty() || value.chars().any(|character| character == '\0') {
@@ -146,15 +158,14 @@ fn read_utf16(
 }
 
 fn normalized_module_name(value: &str) -> Result<String, ApiSetResolveError> {
-    let leaf = value
-        .rsplit(|character| character == '/' || character == '\\')
-        .next()
-        .unwrap_or(value);
+    let leaf = value.rsplit(['/', '\\']).next().unwrap_or(value);
     let lowercase = leaf.to_ascii_lowercase();
     let without_extension = lowercase.strip_suffix(".dll").unwrap_or(&lowercase);
     if without_extension.is_empty()
         || without_extension.len() > MAX_MODULE_BYTES
-        || without_extension.bytes().any(|byte| byte == 0 || byte.is_ascii_control())
+        || without_extension
+            .bytes()
+            .any(|byte| byte == 0 || byte.is_ascii_control())
     {
         return Err(ApiSetResolveError::NotApiSetContract);
     }
@@ -162,9 +173,8 @@ fn normalized_module_name(value: &str) -> Result<String, ApiSetResolveError> {
 }
 
 pub fn is_api_set_contract_name(value: &str) -> bool {
-    normalized_module_name(value).is_ok_and(|name| {
-        name.starts_with("api-") || name.starts_with("ext-")
-    })
+    normalized_module_name(value)
+        .is_ok_and(|name| name.starts_with("api-") || name.starts_with("ext-"))
 }
 
 impl ApiSetSchemaV6 {
@@ -195,16 +205,18 @@ impl ApiSetSchemaV6 {
         }
         let entry_offset = read_u32(bytes, 16, "entry offset")?;
         let hash_offset = read_u32(bytes, 20, "hash offset")?;
-        if entry_offset % 4 != 0 || hash_offset % 4 != 0 {
+        if !entry_offset.is_multiple_of(4) || !hash_offset.is_multiple_of(4) {
             return Err(ApiSetSchemaError::InvalidRange("table alignment"));
         }
-        let entries_size = count.checked_mul(ENTRY_SIZE)
+        let entries_size = count
+            .checked_mul(ENTRY_SIZE)
             .ok_or(ApiSetSchemaError::InvalidRange("namespace entries"))?;
         checked_range(bytes, entry_offset, entries_size, "namespace entries")?;
 
         // Lookup uses a bounded linear scan, but the on-disk hash table is still
         // validated so malformed indexes cannot be accepted as trusted schema.
-        let hashes_size = count.checked_mul(HASH_SIZE)
+        let hashes_size = count
+            .checked_mul(HASH_SIZE)
             .ok_or(ApiSetSchemaError::InvalidRange("hash entries"))?;
         let hashes = checked_range(bytes, hash_offset, hashes_size, "hash entries")?;
         let mut seen_indices = vec![false; count];
@@ -219,7 +231,9 @@ impl ApiSetSchemaV6 {
         }
 
         let mut contracts: Vec<ApiSetContractV6> = Vec::new();
-        contracts.try_reserve_exact(count).map_err(|_| ApiSetSchemaError::TooManyContracts)?;
+        contracts
+            .try_reserve_exact(count)
+            .map_err(|_| ApiSetSchemaError::TooManyContracts)?;
         let mut total_values = 0usize;
 
         for index in 0..count {
@@ -234,38 +248,50 @@ impl ApiSetSchemaV6 {
             let value_count = usize::try_from(read_u32(bytes, entry + 20, "value count")?)
                 .map_err(|_| ApiSetSchemaError::TooManyValues)?;
 
-            if hashed_length == 0 || hashed_length > name_length || hashed_length % 2 != 0 {
+            if hashed_length == 0
+                || hashed_length > name_length
+                || !hashed_length.is_multiple_of(2)
+            {
                 return Err(ApiSetSchemaError::InvalidHashedLength);
             }
             let name = read_utf16(bytes, name_offset, name_length, "contract name")?;
-            if name.chars().any(|character| character == '/' || character == '\\')
+            if name
+                .chars()
+                .any(|character| character == '/' || character == '\\')
                 || !is_api_set_contract_name(&name)
             {
                 return Err(ApiSetSchemaError::InvalidContractName);
             }
-            if contracts.iter().any(|previous| previous.name.eq_ignore_ascii_case(&name)) {
+            if contracts
+                .iter()
+                .any(|previous| previous.name.eq_ignore_ascii_case(&name))
+            {
                 return Err(ApiSetSchemaError::DuplicateContract);
             }
 
             if value_count > MAX_VALUES_PER_CONTRACT {
                 return Err(ApiSetSchemaError::TooManyValues);
             }
-            total_values = total_values.checked_add(value_count)
+            total_values = total_values
+                .checked_add(value_count)
                 .ok_or(ApiSetSchemaError::TooManyValues)?;
             if total_values > MAX_VALUES {
                 return Err(ApiSetSchemaError::TooManyValues);
             }
-            let value_bytes = value_count.checked_mul(VALUE_SIZE)
+            let value_bytes = value_count
+                .checked_mul(VALUE_SIZE)
                 .ok_or(ApiSetSchemaError::InvalidRange("value entries"))?;
             if value_count > 0 {
-                if value_offset % 4 != 0 {
+                if !value_offset.is_multiple_of(4) {
                     return Err(ApiSetSchemaError::InvalidRange("value alignment"));
                 }
                 checked_range(bytes, value_offset, value_bytes, "value entries")?;
             }
 
             let mut hosts = Vec::new();
-            hosts.try_reserve_exact(value_count).map_err(|_| ApiSetSchemaError::TooManyValues)?;
+            hosts
+                .try_reserve_exact(value_count)
+                .map_err(|_| ApiSetSchemaError::TooManyValues)?;
             let mut seen_importers: Vec<String> = Vec::new();
             let mut has_default = false;
 
@@ -286,12 +312,8 @@ impl ApiSetSchemaV6 {
                     has_default = true;
                     None
                 } else {
-                    let value = read_utf16(
-                        bytes,
-                        importer_offset,
-                        importer_length,
-                        "importer name",
-                    )?;
+                    let value =
+                        read_utf16(bytes, importer_offset, importer_length, "importer name")?;
                     let normalized = normalized_module_name(&value)
                         .map_err(|_| ApiSetSchemaError::InvalidModuleName("importer"))?;
                     if seen_importers.contains(&normalized) {
@@ -304,7 +326,9 @@ impl ApiSetSchemaV6 {
                 let host = read_utf16(bytes, host_offset, host_length, "host name")?;
                 let normalized_host = normalized_module_name(&host)
                     .map_err(|_| ApiSetSchemaError::InvalidModuleName("host"))?;
-                if host.chars().any(|character| character == '/' || character == '\\')
+                if host
+                    .chars()
+                    .any(|character| character == '/' || character == '\\')
                     || normalized_host.starts_with("api-")
                     || normalized_host.starts_with("ext-")
                 {
@@ -342,14 +366,20 @@ impl ApiSetSchemaV6 {
         if !contract.starts_with("api-") && !contract.starts_with("ext-") {
             return Err(ApiSetResolveError::NotApiSetContract);
         }
-        let entry = self.contracts.iter().find(|candidate| {
-            normalized_module_name(&candidate.name).is_ok_and(|name| name == contract)
-        }).ok_or(ApiSetResolveError::ContractNotFound)?;
+        let entry = self
+            .contracts
+            .iter()
+            .find(|candidate| {
+                normalized_module_name(&candidate.name).is_ok_and(|name| name == contract)
+            })
+            .ok_or(ApiSetResolveError::ContractNotFound)?;
 
         if let Some(importer_name) = importing_module {
             let importer = normalized_module_name(importer_name)?;
             if let Some(host) = entry.hosts.iter().find(|candidate| {
-                candidate.importer.as_deref()
+                candidate
+                    .importer
+                    .as_deref()
                     .and_then(|name| normalized_module_name(name).ok())
                     .is_some_and(|name| name == importer)
             }) {
@@ -357,7 +387,10 @@ impl ApiSetSchemaV6 {
             }
         }
 
-        entry.hosts.iter().find(|candidate| candidate.importer.is_none())
+        entry
+            .hosts
+            .iter()
+            .find(|candidate| candidate.importer.is_none())
             .map(ApiSetHostV6::host)
             .ok_or(ApiSetResolveError::HostMappingNotFound)
     }
@@ -396,7 +429,11 @@ mod tests {
         write_u32(&mut bytes, entry + 4, contract.0);
         write_u32(&mut bytes, entry + 8, contract.1);
         write_u32(&mut bytes, entry + 12, contract.1);
-        write_u32(&mut bytes, entry + 16, (HEADER_SIZE + ENTRY_SIZE + HASH_SIZE) as u32);
+        write_u32(
+            &mut bytes,
+            entry + 16,
+            (HEADER_SIZE + ENTRY_SIZE + HASH_SIZE) as u32,
+        );
         write_u32(&mut bytes, entry + 20, 2);
 
         let hash = HEADER_SIZE + ENTRY_SIZE;
@@ -535,7 +572,8 @@ mod tests {
         );
 
         let mut bytes = sample_schema();
-        let bad_host = "C:\\evil.dll".encode_utf16()
+        let bad_host = "C:\\evil.dll"
+            .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>();
         let offset = u32::try_from(bytes.len()).unwrap();

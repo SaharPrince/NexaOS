@@ -39,9 +39,8 @@ pub use relocation_plan::{
 };
 pub use resolver::{
     resolve_imports, resolve_imports_with_api_sets, ExportCatalogue, ExportCatalogueError,
-    ExportCatalogueLimits, ExportLookup,
-    ExportLookupResult, ExportModule, ImportResolutionError, ImportResolutionFailure,
-    ImportResolutionLimits, ImportResolutionPlan, ResolvedImport,
+    ExportCatalogueLimits, ExportLookup, ExportLookupResult, ExportModule, ImportResolutionError,
+    ImportResolutionFailure, ImportResolutionLimits, ImportResolutionPlan, ResolvedImport,
 };
 pub use typed_metadata::{
     typed_exports, typed_imports, ExportSymbol, ImportLibraryMetadata, ImportSymbol, MetadataError,
