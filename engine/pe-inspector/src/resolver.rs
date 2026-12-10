@@ -539,8 +539,7 @@ fn resolve_imports_internal(
                 } else {
                     current_module.clone()
                 };
-                let Some(canonical_module) = catalogue.canonical_module_name(&lookup_module)
-                else {
+                let Some(canonical_module) = catalogue.canonical_module_name(&lookup_module) else {
                     return Err(resolution_error(
                         library_index,
                         symbol_index,
@@ -656,7 +655,12 @@ pub fn resolve_imports_with_api_sets(
             ImportResolutionFailure::ModuleNameTooLong,
         ));
     }
-    resolve_imports_internal(imports, catalogue, limits, Some((importing_module, api_sets)))
+    resolve_imports_internal(
+        imports,
+        catalogue,
+        limits,
+        Some((importing_module, api_sets)),
+    )
 }
 
 #[cfg(test)]
@@ -1028,7 +1032,10 @@ mod tests {
 
         assert_eq!(error.library_index, 0);
         assert_eq!(error.symbol_index, 0);
-        assert_eq!(error.failure, ImportResolutionFailure::ApiSetContractMissing);
+        assert_eq!(
+            error.failure,
+            ImportResolutionFailure::ApiSetContractMissing
+        );
     }
 
     #[test]
