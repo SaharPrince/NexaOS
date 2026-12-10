@@ -16,7 +16,8 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Compatibility area | Covered behavior |
 |---|---|
 | Win32 file and process APIs | Temporary file I/O, registry create/query/delete, threads, events, and `CreateProcessA` child creation/exit-status verification |
-| Win32 memory and synchronization | New x86/x64 fixture for `VirtualAlloc`/`VirtualProtect`/`VirtualQuery` protection transitions, private heap allocate/reallocate/free, SRW lock and condition-variable thread handoff, `InitOnceExecuteOnce`, and interlocked operations (CI validation pending) |
+| Win32 memory and synchronization | x86/x64 fixture verifies `VirtualAlloc`/`VirtualProtect`/`VirtualQuery`, private heap allocate/reallocate/free, SRW lock and condition-variable thread handoff, `InitOnceExecuteOnce`, and interlocked operations |
+| I/O completion ports | x86/x64 fixture associates an overlapped temporary file with an I/O completion port; verifies asynchronous write/read completion bytes, completion key and `OVERLAPPED` identity, `PostQueuedCompletionStatus`, data round-trip, and empty-queue timeout semantics |
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
 | Thread and timer APIs | TLS allocation/set/get/free, waitable timer signaling, and x86/x64 SRW/condition-variable synchronization |

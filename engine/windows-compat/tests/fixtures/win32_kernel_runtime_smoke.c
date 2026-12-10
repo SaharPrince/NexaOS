@@ -209,6 +209,167 @@ static int test_srw_condition_variable(void) {
     return 1;
 }
 
+static int test_io_completion_port_overlapped_file_io(void) {
+    static const char payload[] =
+        "NexaOS overlapped file I/O completion-port round-trip";
+    static const DWORD completion_key = (DWORD)0x4e5841u;
+    static const ULONG_PTR posted_key = (ULONG_PTR)0x4e5842u;
+    char directory[MAX_PATH] = {0};
+    char path[MAX_PATH] = {0};
+    char readback[sizeof(payload)] = {0};
+    DWORD directory_length = GetTempPathA((DWORD)sizeof(directory), directory);
+    if (directory_length == 0 || directory_length >= sizeof(directory)) {
+        fprintf(stderr, "GetTempPathA failed for completion-port fixture\n");
+        return 0;
+    }
+    if (GetTempFileNameA(directory, "nxa", 0, path) == 0) {
+        fprintf(stderr, "GetTempFileNameA failed for completion-port fixture\n");
+        return 0;
+    }
+
+    HANDLE file = CreateFileA(
+        path,
+        GENERIC_READ | GENERIC_WRITE,
+        0,
+        NULL,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_OVERLAPPED,
+        NULL
+    );
+    if (file == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        DeleteFileA(path);
+        fprintf(stderr, "CreateFileA(FILE_FLAG_OVERLAPPED) failed (%lu)\n",
+                (unsigned long)error);
+        return 0;
+    }
+
+    HANDLE port = CreateIoCompletionPort(file, NULL, completion_key, 1);
+    int ok = 0;
+    if (port == NULL) {
+        fprintf(stderr, "CreateIoCompletionPort(file) failed (%lu)\n",
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+
+    OVERLAPPED write_operation;
+    ZeroMemory(&write_operation, sizeof(write_operation));
+    BOOL write_started = WriteFile(
+        file, payload, (DWORD)sizeof(payload), NULL, &write_operation
+    );
+    if (!write_started && GetLastError() != ERROR_IO_PENDING) {
+        fprintf(stderr, "overlapped WriteFile did not start (%lu)\n",
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+
+    DWORD transferred = 0;
+    ULONG_PTR returned_key = 0;
+    LPOVERLAPPED completed_operation = NULL;
+    if (!GetQueuedCompletionStatus(
+            port, &transferred, &returned_key, &completed_operation, 5000
+        )
+        || transferred != (DWORD)sizeof(payload)
+        || returned_key != (ULONG_PTR)completion_key
+        || completed_operation != &write_operation) {
+        fprintf(stderr,
+                "write completion packet mismatch (bytes=%lu, key=%llu, operation=%p, error=%lu)\n",
+                (unsigned long)transferred,
+                (unsigned long long)returned_key,
+                (void *)completed_operation,
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+
+    OVERLAPPED read_operation;
+    ZeroMemory(&read_operation, sizeof(read_operation));
+    BOOL read_started = ReadFile(
+        file, readback, (DWORD)sizeof(readback), NULL, &read_operation
+    );
+    if (!read_started && GetLastError() != ERROR_IO_PENDING) {
+        fprintf(stderr, "overlapped ReadFile did not start (%lu)\n",
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+    transferred = 0;
+    returned_key = 0;
+    completed_operation = NULL;
+    if (!GetQueuedCompletionStatus(
+            port, &transferred, &returned_key, &completed_operation, 5000
+        )
+        || transferred != (DWORD)sizeof(payload)
+        || returned_key != (ULONG_PTR)completion_key
+        || completed_operation != &read_operation
+        || memcmp(readback, payload, sizeof(payload)) != 0) {
+        fprintf(stderr,
+                "read completion/data verification failed (bytes=%lu, key=%llu, operation=%p, error=%lu)\n",
+                (unsigned long)transferred,
+                (unsigned long long)returned_key,
+                (void *)completed_operation,
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+
+    OVERLAPPED posted_operation;
+    ZeroMemory(&posted_operation, sizeof(posted_operation));
+    if (!PostQueuedCompletionStatus(
+            port, 17, posted_key, &posted_operation
+        )) {
+        fprintf(stderr, "PostQueuedCompletionStatus failed (%lu)\n",
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+    transferred = 0;
+    returned_key = 0;
+    completed_operation = NULL;
+    if (!GetQueuedCompletionStatus(
+            port, &transferred, &returned_key, &completed_operation, 5000
+        )
+        || transferred != 17
+        || returned_key != posted_key
+        || completed_operation != &posted_operation) {
+        fprintf(stderr, "manually posted completion packet mismatch (%lu)\n",
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+
+    transferred = 1;
+    returned_key = 1;
+    completed_operation = (LPOVERLAPPED)(ULONG_PTR)1;
+    SetLastError(ERROR_SUCCESS);
+    BOOL unexpected_packet = GetQueuedCompletionStatus(
+        port, &transferred, &returned_key, &completed_operation, 0
+    );
+    DWORD timeout_error = GetLastError();
+    if (unexpected_packet
+        || completed_operation != NULL
+        || timeout_error != WAIT_TIMEOUT) {
+        fprintf(stderr,
+                "empty completion port did not report WAIT_TIMEOUT (error=%lu, operation=%p)\n",
+                (unsigned long)timeout_error,
+                (void *)completed_operation);
+        goto cleanup;
+    }
+
+    ok = 1;
+
+cleanup:
+    if (port != NULL && !CloseHandle(port)) {
+        fprintf(stderr, "CloseHandle(completion port) failed\n");
+        ok = 0;
+    }
+    if (!CloseHandle(file)) {
+        fprintf(stderr, "CloseHandle(overlapped file) failed\n");
+        ok = 0;
+    }
+    if (!DeleteFileA(path)) {
+        fprintf(stderr, "DeleteFileA(completion-port fixture) failed (%lu)\n",
+                (unsigned long)GetLastError());
+        ok = 0;
+    }
+    return ok;
+}
+
 static int test_init_once_and_interlocked(void) {
     INIT_ONCE once = INIT_ONCE_STATIC_INIT;
     volatile LONG callback_count = 0;
@@ -246,6 +407,7 @@ int main(void) {
     if (!test_virtual_memory_protection()
         || !test_private_heap()
         || !test_srw_condition_variable()
+        || !test_io_completion_port_overlapped_file_io()
         || !test_init_once_and_interlocked()) {
         return 1;
     }
