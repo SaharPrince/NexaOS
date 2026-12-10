@@ -337,6 +337,24 @@ mod tests {
         bytes
     }
 
+    fn pe32_with_one_import_and_highlow_relocation() -> Vec<u8> {
+        let mut bytes = pe32_with_one_highlow_relocation();
+        let import_dir = 0x98 + 96 + 8;
+        bytes[import_dir..import_dir + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[import_dir + 4..import_dir + 8].copy_from_slice(&40u32.to_le_bytes());
+        bytes[0x200..0x204].copy_from_slice(&0x1040u32.to_le_bytes());
+        bytes[0x20c..0x210].copy_from_slice(&0x1030u32.to_le_bytes());
+        bytes[0x210..0x214].copy_from_slice(&0x1050u32.to_le_bytes());
+        bytes[0x230..0x23d].copy_from_slice(b"KERNEL32.dll\\0");
+        bytes[0x240..0x244].copy_from_slice(&0x1060u32.to_le_bytes());
+        bytes[0x244..0x248].copy_from_slice(&0u32.to_le_bytes());
+        bytes[0x260..0x26d].copy_from_slice(&[
+            0, 0, b'E', b'x', b'i', b't', b'P', b'r', b'o', b'c', b'e', b's', b's',
+        ]);
+        bytes[0x26d] = 0;
+        bytes
+    }
+
     fn pe64() -> Vec<u8> {
         let mut bytes = vec![0u8; 0x400];
         bytes[0..2].copy_from_slice(b"MZ");
@@ -755,6 +773,36 @@ mod tests {
         assert_eq!(
             &prepared.image_bytes()[0x1084..0x1090],
             &input[0x284..0x290]
+        );
+    }
+
+    #[test]
+    fn pe32_preparation_resolves_imports_rebases_and_binds_four_byte_iat() {
+        let input = pe32_with_one_import_and_highlow_relocation();
+        let catalogue = catalogue_with_exit_process();
+        let mut allocator = CountingAllocator::default();
+        let mut prepared =
+            prepare_image(request(&input, &catalogue, 0x0050_0000), &mut allocator).unwrap();
+
+        assert_eq!(prepared.iat_patch_plan.patches.len(), 1);
+        assert_eq!(prepared.iat_patch_plan.patches[0].pointer_width, 4);
+        assert_eq!(prepared.iat_patch_plan.patches[0].iat_rva, 0x1050);
+        assert_eq!(
+            u32::from_le_bytes(prepared.image_bytes()[0x1080..0x1084].try_into().unwrap()),
+            0x0050_1234
+        );
+
+        let modules = [LoadedModule {
+            name: "KERNEL32.dll".into(),
+            base_address: 0x7000_0000,
+            image_size: 0x10000,
+        }];
+        prepared
+            .bind_imports(&modules, IatBindingLimits::default())
+            .unwrap();
+        assert_eq!(
+            u32::from_le_bytes(prepared.image_bytes()[0x1050..0x1054].try_into().unwrap()),
+            0x7000_1234
         );
     }
 
