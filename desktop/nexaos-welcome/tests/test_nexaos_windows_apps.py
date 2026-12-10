@@ -516,6 +516,194 @@ class WindowsAppRunnerTests(unittest.TestCase):
             )
         self.assertEqual(self.calls, [])
 
+    def test_maps_missing_legacy_dotnet_framework_to_reviewed_verb(self) -> None:
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=(),
+            runtime_requirements=SimpleNamespace(
+                runtime_family="dotnet_framework",
+                roll_forward=None,
+            ),
+        )
+        self.app_inspector.assessment = SimpleNamespace(
+            status="wine_mono_prefix_runtime_missing",
+            runtime_family="dotnet_framework",
+            target_framework=".NETFramework,Version=v4.8,Profile=Client",
+            frameworks=(),
+        )
+
+        verbs = self.runner.managed_runtime_repair_verbs(
+            self.app.executable, self.prefix
+        )
+
+        self.assertEqual(verbs, ("dotnet48",))
+        self.assertEqual(self.app_inspector.assessment_calls[-1],
+                         (self.app_path, self.prefix_path, "win64"))
+
+    def test_maps_modern_windows_desktop_framework_to_matching_major_runtime(self) -> None:
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=(),
+            runtime_requirements=SimpleNamespace(
+                runtime_family="dotnet",
+                roll_forward="LatestPatch",
+            ),
+        )
+        self.app_inspector.assessment = SimpleNamespace(
+            status="frameworks_not_found",
+            runtime_family="dotnet",
+            frameworks=(
+                SimpleNamespace(
+                    name="Microsoft.WindowsDesktop.App",
+                    required_version="10.0.1",
+                    available_versions=(),
+                ),
+            ),
+        )
+
+        verbs = self.runner.managed_runtime_repair_verbs(
+            self.app.executable, self.prefix
+        )
+
+        self.assertEqual(verbs, ("dotnetdesktop10",))
+
+    def test_maps_modern_core_runtime_and_deduplicates_shared_framework_verbs(self) -> None:
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=(),
+            runtime_requirements=SimpleNamespace(
+                runtime_family="dotnet",
+                roll_forward=None,
+            ),
+        )
+        self.app_inspector.assessment = SimpleNamespace(
+            status="frameworks_not_found",
+            runtime_family="dotnet",
+            frameworks=(
+                SimpleNamespace(
+                    name="Microsoft.NETCore.App",
+                    required_version="8.0.5",
+                    available_versions=(),
+                ),
+                SimpleNamespace(
+                    name="Microsoft.NETCore.App",
+                    required_version="8.0.7",
+                    available_versions=(),
+                ),
+            ),
+        )
+
+        verbs = self.runner.managed_runtime_repair_verbs(
+            self.app.executable, self.prefix
+        )
+
+        self.assertEqual(verbs, ("dotnet8",))
+
+    def test_does_not_guess_unsupported_or_exact_patch_dotnet_runtime(self) -> None:
+        for framework, version, roll_forward in (
+            ("Microsoft.AspNetCore.App", "8.0.5", None),
+            ("Microsoft.WindowsDesktop.App", "6.0.1", None),
+            ("Microsoft.NETCore.App", "8.0.5", "Disable"),
+        ):
+            with self.subTest(framework=framework, version=version,
+                              roll_forward=roll_forward):
+                self.app_inspector.hints = WindowsExecutableHints(
+                    architecture="x64",
+                    graphics_requirement="none",
+                    imported_libraries=(),
+                    runtime_requirements=SimpleNamespace(
+                        runtime_family="dotnet",
+                        roll_forward=roll_forward,
+                    ),
+                )
+                self.app_inspector.assessment = SimpleNamespace(
+                    status="frameworks_not_found",
+                    runtime_family="dotnet",
+                    frameworks=(
+                        SimpleNamespace(
+                            name=framework,
+                            required_version=version,
+                            available_versions=(),
+                        ),
+                    ),
+                )
+                self.assertEqual(
+                    self.runner.managed_runtime_repair_verbs(
+                        self.app.executable, self.prefix
+                    ),
+                    (),
+                )
+
+    def test_does_not_apply_managed_runtime_winetricks_to_umu_prefix(self) -> None:
+        self.runner.compatibility_client = FakeCompatibilityClient(
+            status="ready",
+            backend="umu_proton",
+            launch_permitted=True,
+        )
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=(),
+            runtime_requirements=SimpleNamespace(
+                runtime_family="dotnet_framework",
+                roll_forward=None,
+            ),
+        )
+        self.app_inspector.assessment = SimpleNamespace(
+            status="wine_mono_prefix_runtime_missing",
+            runtime_family="dotnet_framework",
+            target_framework=".NETFramework,Version=v4.8",
+            frameworks=(),
+        )
+
+        self.assertEqual(
+            self.runner.managed_runtime_repair_verbs(
+                self.app.executable, self.prefix
+            ),
+            (),
+        )
+
+    def test_combines_native_and_managed_runtime_repairs_without_duplicates(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(
+                    runtime_id="vc_redist_v14",
+                    missing_libraries=("msvcp140.dll",),
+                ),
+            ),
+        )
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=(),
+            runtime_requirements=SimpleNamespace(
+                runtime_family="dotnet",
+                roll_forward="LatestPatch",
+            ),
+        )
+        self.app_inspector.assessment = SimpleNamespace(
+            status="frameworks_not_found",
+            runtime_family="dotnet",
+            frameworks=(
+                SimpleNamespace(
+                    name="Microsoft.WindowsDesktop.App",
+                    required_version="10.0.1",
+                    available_versions=(),
+                ),
+            ),
+        )
+
+        self.assertEqual(
+            self.runner.compatibility_runtime_repair_verbs(
+                self.app.executable, self.prefix
+            ),
+            ("vcrun2022", "dotnetdesktop10"),
+        )
+
     def test_blocked_nexa_compat_plan_prevents_application_launch(self) -> None:
         blocked_client = FakeCompatibilityClient(
             status="needs_anti_cheat_verification",
