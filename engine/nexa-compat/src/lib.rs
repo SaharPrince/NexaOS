@@ -119,7 +119,7 @@ impl RuntimeInventory {
         // Select the first adapter that can satisfy this workload's declared
         // graphics requirements. A Wine installation that lacks VKD3D must not
         // prevent a capable UMU/Proton adapter from being selected.
-        let selected = self.select_backend(request.graphics);
+        let selected = self.select_backend(request.graphics, request.anti_cheat);
         let backend = selected.map(|(kind, _)| kind);
         let graphics = selected.map(|(_, path)| path);
 
@@ -131,12 +131,26 @@ impl RuntimeInventory {
                 PlanStatus::NeedsPublisherEnablement
             }
             AntiCheatRequirement::Unknown => PlanStatus::NeedsAntiCheatVerification,
-            AntiCheatRequirement::NotRequired
-            | AntiCheatRequirement::UserModeLinuxModuleEnabled => {
+            AntiCheatRequirement::NotRequired => {
                 if self.backends.is_empty() {
                     PlanStatus::BackendUnavailable
                 } else if backend.is_none() || graphics.is_none() {
                     PlanStatus::GraphicsRuntimeUnavailable
+                } else {
+                    PlanStatus::Ready
+                }
+            }
+            AntiCheatRequirement::UserModeLinuxModuleEnabled => {
+                if self.backends.is_empty() {
+                    PlanStatus::BackendUnavailable
+                } else if backend.is_none() || graphics.is_none() {
+                    PlanStatus::GraphicsRuntimeUnavailable
+                } else if backend != Some(BackendKind::UmuProton)
+                    && backend != Some(BackendKind::SteamProton)
+                {
+                    // A generic Wine installation is not proof that the
+                    // publisher-enabled Proton anti-cheat integration exists.
+                    PlanStatus::NeedsAntiCheatVerification
                 } else {
                     PlanStatus::Ready
                 }
@@ -154,16 +168,30 @@ impl RuntimeInventory {
     fn select_backend(
         &self,
         requirement: GraphicsRequirement,
+        anti_cheat: AntiCheatRequirement,
     ) -> Option<(BackendKind, GraphicsPath)> {
-        // Every adapter serves the same Windows workload. Prefer Wine when it
-        // satisfies the profile, then UMU/Proton, then the Steam handoff.
-        const PREFERRED: &[BackendKind] = &[
+        // Every adapter serves the same Windows workload. For ordinary apps,
+        // prefer the lighter direct Wine path. Publisher-enabled user-mode
+        // anti-cheat profiles prefer the maintained Proton integrations first.
+        // This is runtime selection only: title/vendor enablement is still
+        // required, and no anti-cheat component is modified or bypassed.
+        const GENERAL_PREFERRED: &[BackendKind] = &[
             BackendKind::Wine,
             BackendKind::UmuProton,
             BackendKind::SteamProton,
         ];
+        const ANTICHEAT_PREFERRED: &[BackendKind] = &[
+            BackendKind::UmuProton,
+            BackendKind::SteamProton,
+            BackendKind::Wine,
+        ];
+        let preferred = if anti_cheat == AntiCheatRequirement::UserModeLinuxModuleEnabled {
+            ANTICHEAT_PREFERRED
+        } else {
+            GENERAL_PREFERRED
+        };
 
-        PREFERRED.iter().find_map(|kind| {
+        preferred.iter().find_map(|kind| {
             self.backends
                 .iter()
                 .find(|candidate| candidate.kind == *kind)
@@ -392,6 +420,33 @@ mod tests {
             AntiCheatRequirement::NotRequired,
         ));
         assert_eq!(plan.status, PlanStatus::GraphicsRuntimeUnavailable);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn publisher_enabled_user_mode_anti_cheat_prefers_umu_over_plain_wine() {
+        let wine = ready_backend(BackendKind::Wine);
+        let umu = ready_backend(BackendKind::UmuProton);
+        let plan = RuntimeInventory::new(vec![wine, umu]).plan(request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::UserModeLinuxModuleEnabled,
+        ));
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.backend, Some(BackendKind::UmuProton));
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn publisher_enabled_user_mode_anti_cheat_does_not_claim_plain_wine_support() {
+        let wine = ready_backend(BackendKind::Wine);
+        let plan = RuntimeInventory::new(vec![wine]).plan(request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::UserModeLinuxModuleEnabled,
+        ));
+        assert_eq!(plan.backend, Some(BackendKind::Wine));
+        assert_eq!(plan.status, PlanStatus::NeedsAntiCheatVerification);
         assert!(!plan.launch_permitted);
     }
 
