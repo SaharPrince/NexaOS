@@ -50,8 +50,10 @@ compatibility would duplicate decades of work and delay real compatibility.
 The read-only `nexa-inspect` binary provides PE architecture, ordinary import,
 and delay-load import metadata through `nexaos_app_inspector.py`. Before a
 registered program launches, NexaOS checks the PE machine type and looks for
-Direct3D 9–12 libraries in both PE import tables. A detected Direct3D 9/10/11 import requests the
-Direct3D 9–11 policy path; a detected Direct3D 12 import requests VKD3D-Proton.
+Direct3D 8–12 libraries in both PE import tables. A detected Direct3D 8 import
+requests the legacy Direct3D 8–11 policy path; detected Direct3D 9/10/11 imports
+request the Direct3D 9–11 policy path; a detected Direct3D 12 import requests
+VKD3D-Proton.
 An x64 executable cannot be launched from a 32-bit prefix. The helper uses a
 fixed executable path, an absolute selected-file path, bounded input/output,
 and a timeout; its report must explicitly state `NOT_ATTEMPTED`.

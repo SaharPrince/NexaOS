@@ -205,7 +205,7 @@ class NexaCompatClient:
         legacy_workloads = {"desktop_application", "steam_game", "non_steam_game"}
         if workload in legacy_workloads:
             workload = "windows_application"
-        allowed_graphics = {"none", "direct3d9_to11", "direct3d12"}
+        allowed_graphics = {"none", "direct3d8_to11", "direct3d9_to11", "direct3d12"}
         allowed_anti_cheat = {
             "not_required",
             "user_mode_linux_module_enabled",

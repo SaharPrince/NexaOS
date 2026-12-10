@@ -358,6 +358,52 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(plan.backend, "umu_proton")
         self.assertTrue(plan.launch_permitted)
 
+    def test_direct3d8_legacy_graphics_requirement_reaches_policy_core(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        wine = system / "wine"
+        wine.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        wine.chmod(0o700)
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(
+                payload["request"]["graphics"],
+                "direct3d8_to11",
+            )
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "ready",
+                        "backend": "wine",
+                        "graphics": "wine_d3d",
+                        "launch_permitted": True,
+                    },
+                }),
+                stderr="",
+            )
+
+        class WineOnlyRuntimeManager:
+            @staticmethod
+            def host_supports_dxvk() -> bool:
+                return False
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_windows_workload(
+            home=self.root / "home",
+            anti_cheat="not_required",
+            graphics="direct3d8_to11",
+            system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, None),
+            runtime_manager=WineOnlyRuntimeManager(),
+        )
+        self.assertEqual(plan.status, "ready")
+        self.assertEqual(plan.backend, "wine")
+        self.assertEqual(plan.graphics, "wine_d3d")
+        self.assertTrue(plan.launch_permitted)
+
     def test_graphics_inventory_requires_verified_host_vulkan_capability(self) -> None:
         system = self.root / "system"
         system.mkdir()
