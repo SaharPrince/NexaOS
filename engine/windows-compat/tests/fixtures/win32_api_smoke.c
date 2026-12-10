@@ -75,7 +75,7 @@ static int test_registry(void) {
     DWORD actual_size = sizeof(actual_counter);
     LSTATUS status = RegCreateKeyExW(
         HKEY_CURRENT_USER, registry_path, 0, NULL, REG_OPTION_NON_VOLATILE,
-        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_ENUMERATE_SUB_KEYS,
+        KEY_ALL_ACCESS,
         NULL, &root, &disposition
     );
     if (status != ERROR_SUCCESS) {
@@ -85,7 +85,7 @@ static int test_registry(void) {
 
     status = RegCreateKeyExW(
         root, L"Values", 0, NULL, REG_OPTION_NON_VOLATILE,
-        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_ENUMERATE_SUB_KEYS,
+        KEY_ALL_ACCESS,
         NULL, &values, &disposition
     );
     if (status != ERROR_SUCCESS) {
