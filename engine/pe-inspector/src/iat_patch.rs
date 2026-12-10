@@ -179,7 +179,6 @@ pub fn validate_iat_patch_plan(
     Ok(IatPatchPlan { patches })
 }
 
-
 /// A caller-verified loaded module used to turn a symbolic export RVA into
 /// the address expected in an AMD64 import-address-table slot.
 #[derive(Debug, Clone, PartialEq, Eq)]

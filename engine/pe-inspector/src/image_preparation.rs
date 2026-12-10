@@ -1,12 +1,10 @@
 use crate::{
     allocate_image_buffer, apply_base_relocations, bind_image_imports, inspect,
-    plan_base_relocations,
-    plan_image_layout, populate_image_buffer, resolve_imports, validate_iat_patch_plan,
-    ExportCatalogue, IatPatchPlan, IatPatchPlanError, IatPatchPlanLimits, ImageAllocationError,
-    ImageAllocator, ImageBuffer, ImageLayoutError, ImageLayoutLimits, ImportResolutionError,
-    ImportResolutionLimits, IatBindingError, IatBindingLimits, LoadedModule, PeError,
-    RelocationApplyError, RelocationPlanError,
-    RelocationPlanLimits,
+    plan_base_relocations, plan_image_layout, populate_image_buffer, resolve_imports,
+    validate_iat_patch_plan, ExportCatalogue, IatBindingError, IatBindingLimits, IatPatchPlan,
+    IatPatchPlanError, IatPatchPlanLimits, ImageAllocationError, ImageAllocator, ImageBuffer,
+    ImageLayoutError, ImageLayoutLimits, ImportResolutionError, ImportResolutionLimits,
+    LoadedModule, PeError, RelocationApplyError, RelocationPlanError, RelocationPlanLimits,
 };
 use std::fmt;
 
@@ -149,7 +147,6 @@ impl PreparedImage {
         &self.iat_patch_plan
     }
 
-
     /// Bind the prepared image's imports using the actual module bases supplied
     /// by the caller after those dependencies have been loaded and validated.
     /// The write is failure-atomic and does not make the image executable.
@@ -158,7 +155,12 @@ impl PreparedImage {
         loaded_modules: &[LoadedModule],
         limits: IatBindingLimits,
     ) -> Result<(), IatBindingError> {
-        bind_image_imports(&mut self.image, &self.iat_patch_plan, loaded_modules, limits)
+        bind_image_imports(
+            &mut self.image,
+            &self.iat_patch_plan,
+            loaded_modules,
+            limits,
+        )
     }
 
     pub fn len(&self) -> usize {
@@ -526,7 +528,6 @@ mod tests {
             &input[0x250..0x258]
         );
     }
-
 
     #[test]
     fn prepared_image_binds_iat_only_after_verified_modules_are_supplied() {

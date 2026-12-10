@@ -78,9 +78,7 @@ impl ImageBuffer {
 
 fn is_safe_module_name(name: &str) -> bool {
     !name.chars().any(|character| {
-        character.is_control()
-            || character == char::from(92)
-            || matches!(character, '/' | ':')
+        character.is_control() || character == char::from(92) || matches!(character, '/' | ':')
     })
 }
 
@@ -143,10 +141,7 @@ pub fn bind_image_imports(
 
     for (patch_index, patch) in plan.patches.iter().enumerate() {
         if patch.import_library.is_empty() || patch.target_module.is_empty() {
-            return Err(fail(
-                Some(patch_index),
-                IatBindingFailure::EmptyModuleName,
-            ));
+            return Err(fail(Some(patch_index), IatBindingFailure::EmptyModuleName));
         }
         if patch.import_library.len() > limits.max_module_name_bytes
             || patch.target_module.len() > limits.max_module_name_bytes
@@ -958,11 +953,7 @@ mod tests {
         plan.sections[0].mapped_size = 0;
         assert_invalid_population_plan(&plan);
     }
-    fn iat_test_patch(
-        iat_rva: u32,
-        target_module: &str,
-        function_rva: u32,
-    ) -> crate::IatPatch {
+    fn iat_test_patch(iat_rva: u32, target_module: &str, function_rva: u32) -> crate::IatPatch {
         crate::IatPatch {
             import_library: "KERNEL32.dll".into(),
             import_symbol: crate::ParsedImportSymbol::Name {
@@ -1002,13 +993,7 @@ mod tests {
             iat_test_module("user32.dll", 0x7ffa_0000_0000, 0x30000),
         ];
 
-        bind_image_imports(
-            &mut image,
-            &plan,
-            &modules,
-            IatBindingLimits::default(),
-        )
-        .unwrap();
+        bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default()).unwrap();
 
         assert_eq!(
             u64::from_le_bytes(image.as_slice()[0x100..0x108].try_into().unwrap()),
@@ -1018,9 +1003,7 @@ mod tests {
             u64::from_le_bytes(image.as_slice()[0x180..0x188].try_into().unwrap()),
             0x7ffa_0000_2200
         );
-        assert!(image.as_slice()[0..0x100]
-            .iter()
-            .all(|byte| *byte == 0xA5));
+        assert!(image.as_slice()[0..0x100].iter().all(|byte| *byte == 0xA5));
     }
 
     #[test]
@@ -1035,19 +1018,10 @@ mod tests {
                 iat_test_patch(0x180, "MISSING.dll", 0x2200),
             ],
         };
-        let modules = [iat_test_module(
-            "kernelbase.dll",
-            0x7ffb_0000_0000,
-            0x20000,
-        )];
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
 
-        let error = bind_image_imports(
-            &mut image,
-            &plan,
-            &modules,
-            IatBindingLimits::default(),
-        )
-        .unwrap_err();
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
 
         assert_eq!(error.patch_index, Some(1));
         assert_eq!(error.failure, IatBindingFailure::MissingModule);
@@ -1116,7 +1090,9 @@ mod tests {
         ];
         let error = bind_image_imports(
             &mut image,
-            &IatPatchPlan { patches: Vec::new() },
+            &IatPatchPlan {
+                patches: Vec::new(),
+            },
             &duplicate_modules,
             IatBindingLimits::default(),
         )
