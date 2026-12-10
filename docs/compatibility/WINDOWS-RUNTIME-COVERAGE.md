@@ -288,6 +288,17 @@ Audio coverage currently checks WinMM device discovery and timers, not physical
 audio playback. Physical-hardware and publisher-confirmed results must be
 tracked separately.
 
+## Legacy Direct3D 8 path
+
+The PE profiler classifies direct or delay-loaded `d3d8.dll` imports as
+`direct3d8_to11`. NexaCompat routes that requirement through the shared
+DXVK/WineD3D policy. When DXVK is selected, the managed-prefix verifier
+requires both `d3d8.dll` and its D3D9 dependency `d3d9.dll` in each
+architecture-specific Windows system directory. A package that lacks the
+D3D8 component therefore cannot be marked ready for this workload. Rendering
+and application behavior still require compatibility-matrix validation on
+the relevant host driver and hardware.
+
 ## Next shared API gaps
 
 The read-only PE inspector reports ordinary imports, the PE Delay Import

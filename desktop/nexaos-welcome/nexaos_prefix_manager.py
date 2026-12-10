@@ -659,7 +659,7 @@ class WinePrefixManager:
         name = self.validate_name(name)
         if requirement == "none":
             return
-        if requirement not in ("direct3d9_to11", "direct3d12"):
+        if requirement not in ("direct3d8_to11", "direct3d9_to11", "direct3d12"):
             raise PrefixManagerError("The requested graphics requirement is not supported.")
 
         selected = next((item for item in self.list_prefixes() if item.name == name), None)
@@ -685,9 +685,9 @@ class WinePrefixManager:
                 )
 
             direct3d9 = graphics.get("direct3d9_to11")
-            if requirement == "direct3d9_to11" and direct3d9 == "wined3d":
+            if requirement in ("direct3d8_to11", "direct3d9_to11") and direct3d9 == "wined3d":
                 return
-            if requirement == "direct3d9_to11" and direct3d9 != "dxvk":
+            if requirement in ("direct3d8_to11", "direct3d9_to11") and direct3d9 != "dxvk":
                 raise PrefixManagerError(
                     "DXVK/WineD3D was not configured in this prefix. Use Repair before launching."
                 )
@@ -726,6 +726,10 @@ class WinePrefixManager:
                                 f"The prefix graphics file {dll_name} is missing or unsafe. Use Repair before launching."
                             )
 
+            if requirement == "direct3d8_to11":
+                # DXVK's D3D8 implementation depends on its D3D9 component.
+                verify_dlls(mappings, ("d3d8.dll", "d3d9.dll"))
+                return
             if requirement == "direct3d9_to11":
                 verify_dlls(mappings, ("d3d9.dll", "d3d11.dll", "dxgi.dll"))
                 return

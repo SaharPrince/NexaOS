@@ -41,6 +41,7 @@ pub enum BackendKind {
 #[serde(rename_all = "snake_case")]
 pub enum GraphicsRequirement {
     None,
+    Direct3d8To11,
     Direct3d9To11,
     Direct3d12,
 }
@@ -179,6 +180,11 @@ fn select_graphics(
 ) -> Option<GraphicsPath> {
     match requirement {
         GraphicsRequirement::None => Some(GraphicsPath::None),
+        GraphicsRequirement::Direct3d8To11 if backend.dxvk_available => Some(GraphicsPath::Dxvk),
+        GraphicsRequirement::Direct3d8To11 if backend.wine_d3d_available => {
+            Some(GraphicsPath::WineD3d)
+        }
+        GraphicsRequirement::Direct3d8To11 => None,
         GraphicsRequirement::Direct3d9To11 if backend.dxvk_available => Some(GraphicsPath::Dxvk),
         GraphicsRequirement::Direct3d9To11 if backend.wine_d3d_available => {
             Some(GraphicsPath::WineD3d)
@@ -322,6 +328,29 @@ mod tests {
             GraphicsRequirement::Direct3d9To11,
             AntiCheatRequirement::NotRequired,
         ));
+        assert_eq!(plan.graphics, Some(GraphicsPath::WineD3d));
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn direct3d8_uses_dxvk_or_wined3d_when_available() {
+        let dxvk = BackendAvailability::new(BackendKind::Wine).with_graphics(true, true, false);
+        let plan = RuntimeInventory::new(vec![dxvk]).plan(request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::Direct3d8To11,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.graphics, Some(GraphicsPath::Dxvk));
+        assert!(plan.launch_permitted);
+
+        let wined3d = BackendAvailability::new(BackendKind::Wine).with_graphics(true, false, false);
+        let plan = RuntimeInventory::new(vec![wined3d]).plan(request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::Direct3d8To11,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(plan.status, PlanStatus::Ready);
         assert_eq!(plan.graphics, Some(GraphicsPath::WineD3d));
         assert!(plan.launch_permitted);
     }

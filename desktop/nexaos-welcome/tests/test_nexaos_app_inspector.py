@@ -291,6 +291,23 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(hints.graphics_requirement, "direct3d9_to11")
         self.assertEqual(hints.detection_basis, "static_pe_imports")
 
+    def test_detects_direct3d8_from_static_and_delay_load_imports(self) -> None:
+        output = self.report(
+            imports=[{"name": "kernel32.dll", "symbols": []}],
+            delay_imports=[{"name": "D3D8.dll", "symbols": []}],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+        self.assertEqual(hints.graphics_requirement, "direct3d8_to11")
+        self.assertIn("d3d8.dll", {
+            library.casefold() for library in hints.delay_imported_libraries
+        })
+        profile = {item.family for item in hints.api_family_requirements}
+        self.assertIn("direct3d8", profile)
+
     def test_detects_direct3d12_from_delay_load_imports(self) -> None:
         output = self.report(
             imports=[{"name": "kernel32.dll", "symbols": []}],

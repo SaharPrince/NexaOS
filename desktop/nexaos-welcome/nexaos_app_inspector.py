@@ -357,6 +357,7 @@ class NexaAppInspector:
             "ole32.dll": {"com"},
             "oleaut32.dll": {"com"},
             "combase.dll": {"com"},
+            "d3d8.dll": {"direct3d8"},
             "d3d9.dll": {"direct3d9"},
             "d3d10.dll": {"direct3d10"},
             "d3d10_1.dll": {"direct3d10"},
@@ -449,6 +450,8 @@ class NexaAppInspector:
             "d3d12sdklayers.dll",
         }):
             return "direct3d12"
+        if "d3d8.dll" in imported:
+            return "direct3d8_to11"
         if imported.intersection({
             "d3d9.dll",
             "d3d10.dll",

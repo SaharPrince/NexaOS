@@ -139,6 +139,28 @@ class WinePrefixManagerTests(unittest.TestCase):
 
         self.manager.verify_graphics_runtime(prefix.name, "direct3d9_to11")
 
+    def test_d3d8_dxvk_requires_d3d8_and_its_d3d9_dependency_in_both_architectures(self) -> None:
+        prefix = self.manager.create("Graphics-D3D8")
+        marker_path = prefix.path / ".nexaos-prefix.json"
+        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        marker["graphics"]["direct3d9_to11"] = "dxvk"
+        marker_path.write_text(json.dumps(marker), encoding="utf-8")
+        marker_path.chmod(0o600)
+
+        windows = prefix.path / "drive_c" / "windows"
+        directories = [windows / "system32", windows / "syswow64"]
+        for directory in directories:
+            directory.mkdir(parents=True)
+        for directory in directories:
+            (directory / "d3d9.dll").write_bytes(b"verified DXVK D3D9 fixture")
+
+        with self.assertRaisesRegex(PrefixManagerError, "missing d3d8.dll"):
+            self.manager.verify_graphics_runtime(prefix.name, "direct3d8_to11")
+
+        for directory in directories:
+            (directory / "d3d8.dll").write_bytes(b"verified DXVK D3D8 fixture")
+        self.manager.verify_graphics_runtime(prefix.name, "direct3d8_to11")
+
     def test_vkd3d_runtime_requires_per_prefix_dlls_and_shared_dxgi(self) -> None:
         prefix = self.manager.create("Graphics-VKD3D")
         marker_path = prefix.path / ".nexaos-prefix.json"
