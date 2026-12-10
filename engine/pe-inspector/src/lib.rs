@@ -15,12 +15,12 @@ pub use apiset::{
     ApiSetSchemaError, ApiSetSchemaV6,
 };
 pub use iat_patch::{
-    validate_iat_patch_plan, IatPatch, IatPatchPlan, IatPatchPlanError, IatPatchPlanFailure,
-    IatPatchPlanLimits,
+    validate_iat_patch_plan, IatBindingError, IatBindingFailure, IatBindingLimits, IatPatch,
+    IatPatchPlan, IatPatchPlanError, IatPatchPlanFailure, IatPatchPlanLimits, LoadedModule,
 };
 pub use image_buffer::{
-    allocate_image_buffer, apply_base_relocations, populate_image_buffer, ImageAllocationError,
-    ImageAllocator, ImageBuffer, RelocationApplyError, SystemImageAllocator,
+    allocate_image_buffer, apply_base_relocations, bind_image_imports, populate_image_buffer,
+    ImageAllocationError, ImageAllocator, ImageBuffer, RelocationApplyError, SystemImageAllocator,
 };
 pub use image_layout::{
     plan_image_layout, ImageCopyRange, ImageLayoutError, ImageLayoutLimits, ImageLayoutPlan,

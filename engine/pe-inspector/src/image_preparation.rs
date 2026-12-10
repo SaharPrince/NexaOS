@@ -1,9 +1,11 @@
 use crate::{
-    allocate_image_buffer, apply_base_relocations, inspect, plan_base_relocations,
+    allocate_image_buffer, apply_base_relocations, bind_image_imports, inspect,
+    plan_base_relocations,
     plan_image_layout, populate_image_buffer, resolve_imports, validate_iat_patch_plan,
     ExportCatalogue, IatPatchPlan, IatPatchPlanError, IatPatchPlanLimits, ImageAllocationError,
     ImageAllocator, ImageBuffer, ImageLayoutError, ImageLayoutLimits, ImportResolutionError,
-    ImportResolutionLimits, PeError, RelocationApplyError, RelocationPlanError,
+    ImportResolutionLimits, IatBindingError, IatBindingLimits, LoadedModule, PeError,
+    RelocationApplyError, RelocationPlanError,
     RelocationPlanLimits,
 };
 use std::fmt;
@@ -112,9 +114,9 @@ pub struct ImagePreparationRequest<'a> {
 
 /// Fully prepared, still non-executable image data.
 ///
-/// The image buffer is private and can only be observed through a read-only
-/// slice. Import targets remain symbolic module/RVA pairs; no IAT values or
-/// process addresses are written or exposed.
+/// The image buffer is private and is exposed through a read-only slice.
+/// Import targets remain symbolic until bind_imports receives explicit
+/// caller-verified module bases; binding never marks this buffer executable.
 #[derive(Debug)]
 pub struct PreparedImage {
     image: ImageBuffer,
@@ -145,6 +147,18 @@ impl PreparedImage {
     /// mutate it after preparation.
     pub fn iat_patch_plan(&self) -> &IatPatchPlan {
         &self.iat_patch_plan
+    }
+
+
+    /// Bind the prepared image's imports using the actual module bases supplied
+    /// by the caller after those dependencies have been loaded and validated.
+    /// The write is failure-atomic and does not make the image executable.
+    pub fn bind_imports(
+        &mut self,
+        loaded_modules: &[LoadedModule],
+        limits: IatBindingLimits,
+    ) -> Result<(), IatBindingError> {
+        bind_image_imports(&mut self.image, &self.iat_patch_plan, loaded_modules, limits)
     }
 
     pub fn len(&self) -> usize {
@@ -510,6 +524,30 @@ mod tests {
         assert_eq!(
             &prepared.image_bytes()[0x1050..0x1058],
             &input[0x250..0x258]
+        );
+    }
+
+
+    #[test]
+    fn prepared_image_binds_iat_only_after_verified_modules_are_supplied() {
+        let input = pe64_with_one_import();
+        let catalogue = catalogue_with_exit_process();
+        let mut allocator = CountingAllocator::default();
+        let mut prepared =
+            prepare_image(request(&input, &catalogue, 0x140000000), &mut allocator).unwrap();
+        let modules = [crate::LoadedModule {
+            name: "KERNEL32.dll".into(),
+            base_address: 0x7ffb_0000_0000,
+            image_size: 0x20000,
+        }];
+
+        prepared
+            .bind_imports(&modules, crate::IatBindingLimits::default())
+            .unwrap();
+
+        assert_eq!(
+            u64::from_le_bytes(prepared.image_bytes()[0x1050..0x1058].try_into().unwrap()),
+            0x7ffb_0000_1234
         );
     }
 

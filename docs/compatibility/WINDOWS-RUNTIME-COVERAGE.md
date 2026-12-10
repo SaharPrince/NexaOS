@@ -390,9 +390,15 @@ The resolve_imports_with_api_sets function applies this redirection to
 direct imports and at every hop while following forwarded exports. It uses
 the same caller-supplied export catalogue, applies importer-specific mappings
 before default mappings, and preserves the original importing library in
-diagnostics. The result remains a symbolic, module-relative resolution plan:
-this path does not discover modules on disk, map them into a process, compute
-absolute addresses, or write the IAT.
+diagnostics. The result is a symbolic, module-relative resolution plan. A separate
+caller-controlled binding stage can receive loaded-module names, base
+addresses, and image sizes, validate every export RVA and IAT destination,
+then write the corresponding 64-bit target pointers as one failure-atomic
+operation. The PE preparation API exposes this as
+`PreparedImage::bind_imports`; its caller must load and verify the dependency
+modules and supply their actual mapped ranges. The stage does not discover or
+load DLLs, map the importing image into a process, assign memory protections,
+or execute the image.
 
 This is a schema-v6 parser and offline resolution stage, not yet live API-set
 namespace acquisition from a running process, support for every historical

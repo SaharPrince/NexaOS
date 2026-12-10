@@ -27,8 +27,8 @@ impl Default for IatPatchPlanLimits {
 
 /// One validated, symbolic IAT patch destination.
 ///
-/// The target is intentionally represented as a module name and RVA, not an
-/// absolute address. No image bytes are changed by this module.
+/// The target remains represented as a module name and RVA until a separate
+/// binding call receives an explicit, caller-verified loaded-module map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IatPatch {
     pub import_library: String,
@@ -178,6 +178,75 @@ pub fn validate_iat_patch_plan(
 
     Ok(IatPatchPlan { patches })
 }
+
+
+/// A caller-verified loaded module used to turn a symbolic export RVA into
+/// the address expected in an AMD64 import-address-table slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedModule {
+    pub name: String,
+    pub base_address: u64,
+    pub image_size: u64,
+}
+
+/// Resource limits for the final, caller-supplied module binding stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IatBindingLimits {
+    pub max_modules: usize,
+    pub max_patches: usize,
+    pub max_module_name_bytes: usize,
+}
+
+impl Default for IatBindingLimits {
+    fn default() -> Self {
+        Self {
+            max_modules: 256,
+            max_patches: 65_536,
+            max_module_name_bytes: 512,
+        }
+    }
+}
+
+/// Failure while binding symbolic imports to an explicit loaded-module map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IatBindingFailure {
+    EmptyImage,
+    TooManyModules,
+    TooManyPatches,
+    AllocationFailed,
+    EmptyModuleName,
+    ModuleNameTooLong,
+    InvalidModuleName,
+    DuplicateModule,
+    InvalidModuleRange,
+    MissingModule,
+    FunctionRvaOutOfBounds,
+    TargetAddressOverflow,
+    UnsupportedPointerWidth { pointer_width: u8 },
+    DestinationOverflow,
+    DestinationOutOfBounds,
+    OverlappingDestinations,
+}
+
+/// Structured failure from an atomic IAT binding attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IatBindingError {
+    /// None denotes a module-map or plan-wide failure.
+    pub patch_index: Option<usize>,
+    pub failure: IatBindingFailure,
+}
+
+impl fmt::Display for IatBindingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "IAT binding failed at {:?}: {:?}",
+            self.patch_index, self.failure
+        )
+    }
+}
+
+impl std::error::Error for IatBindingError {}
 
 #[cfg(test)]
 mod tests {
