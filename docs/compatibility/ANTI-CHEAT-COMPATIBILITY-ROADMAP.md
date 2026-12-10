@@ -22,6 +22,14 @@ Easy Anti-Cheat and BattlEye, but both require game-side configuration:
 - Valve says kernel-space anti-cheat solutions are not currently supported by
   Proton.
 
+For a title whose publisher has enabled a supported user-mode Linux module,
+NexaCompat now prefers the verified UMU/Proton adapter over plain Wine. If only
+plain Wine is available, the planner refuses to call the anti-cheat path ready.
+This is a conservative runtime choice, not a promise that the individual title
+will pass its vendor checks. The official Proton integration still requires
+the game's publisher to enable the EAC Linux module or complete the per-title
+BattlEye configuration.
+
 Sources:
 - Valve Steamworks, [Steam Hardware and Proton](https://partner.steamgames.com/doc/steamhardware/proton)
 - Epic, [Awesome Gaming on Linux Without Cheating](https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2)
@@ -186,8 +194,11 @@ approved Linux/Proton path.
 ## Current boundary
 
 The current preview includes Wine/Steam/Proton packages and repeatable
-project-owned Wine API and real-application smoke tests. It does not yet include
-publisher-approved anti-cheat integration, EAC Linux v2, a dedicated
-anti-cheat gaming boot entry, or physical game test evidence. The next work
-must establish the EAC Linux v2 hardware and boot prerequisites before making
-any compatibility claim.
+project-owned Wine API and real-application smoke tests. The planner now prefers
+Proton for title profiles marked as publisher-enabled user-mode anti-cheat and
+refuses to certify a Wine-only path for those profiles. This does not itself
+enable a title's anti-cheat module or prove online play. NexaOS still does not
+have Epic-recognized distribution-key confirmation, the vendor-supplied EAC
+Linux v2 service integration, a dedicated anti-cheat gaming boot entry, or
+physical protected-game test evidence. Those require vendor cooperation and
+hardware testing before a protected title can be declared supported.
