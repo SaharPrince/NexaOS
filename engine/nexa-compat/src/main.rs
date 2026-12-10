@@ -3,6 +3,7 @@ use std::io::{self, Read};
 
 use nexa_compat::{
     capabilities::{ApiCapabilityEvidence, ApiCompatibilityProfile},
+    anti_cheat::{EacLinuxV2HostReadiness, PublisherEnablement},
     CompatibilityRequest, RuntimeInventory,
 };
 use serde::Deserialize;
@@ -16,6 +17,15 @@ struct PlanInput {
     protocol_version: u32,
     request: CompatibilityRequest,
     inventory: RuntimeInventory,
+    #[serde(default)]
+    eac_linux_v2: Option<EacLinuxV2PlanInput>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EacLinuxV2PlanInput {
+    host: EacLinuxV2HostReadiness,
+    publisher: PublisherEnablement,
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,7 +42,14 @@ fn handle(input: &[u8]) -> Result<Value, &'static str> {
         return Err("unsupported_protocol_version");
     }
 
-    let plan = command.inventory.plan(command.request);
+    let plan = match command.eac_linux_v2 {
+        Some(eac) => command.inventory.plan_eac_linux_v2(
+            command.request,
+            eac.host,
+            &eac.publisher,
+        ),
+        None => command.inventory.plan(command.request),
+    };
     serde_json::to_value(plan)
         .map(|plan| json!({"protocol_version": 1, "plan": plan}))
         .map_err(|_| "response_serialization_failed")

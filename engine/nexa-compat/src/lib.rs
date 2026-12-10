@@ -8,6 +8,7 @@
 //! A Ready plan means that the selected runtime components and declared
 //! prerequisites are present. It is not proof that a particular title works.
 
+pub mod anti_cheat;
 pub mod capabilities;
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,7 @@ pub enum GraphicsPath {
 pub enum AntiCheatRequirement {
     NotRequired,
     UserModeLinuxModuleEnabled,
+    EasyAntiCheatLinuxV2,
     PublisherEnablementRequired,
     KernelModeDriverRequired,
     Unknown,
@@ -131,6 +133,9 @@ impl RuntimeInventory {
                 PlanStatus::NeedsPublisherEnablement
             }
             AntiCheatRequirement::Unknown => PlanStatus::NeedsAntiCheatVerification,
+            AntiCheatRequirement::EasyAntiCheatLinuxV2 => {
+                PlanStatus::NeedsEacLinuxV2Verification
+            }
             AntiCheatRequirement::NotRequired => {
                 if self.backends.is_empty() {
                     PlanStatus::BackendUnavailable
@@ -185,7 +190,11 @@ impl RuntimeInventory {
             BackendKind::SteamProton,
             BackendKind::Wine,
         ];
-        let preferred = if anti_cheat == AntiCheatRequirement::UserModeLinuxModuleEnabled {
+        let preferred = if matches!(
+            anti_cheat,
+            AntiCheatRequirement::UserModeLinuxModuleEnabled
+                | AntiCheatRequirement::EasyAntiCheatLinuxV2
+        ) {
             ANTICHEAT_PREFERRED
         } else {
             GENERAL_PREFERRED
@@ -244,6 +253,9 @@ pub enum PlanStatus {
     NeedsPublisherEnablement,
     NeedsAntiCheatVerification,
     BlockedKernelModeAntiCheat,
+    NeedsEacLinuxV2Verification,
+    NeedsEacLinuxV2ServiceSetup,
+    BlockedEacLinuxV2Host,
 }
 
 /// Result of planning. This is not a title compatibility certification.
