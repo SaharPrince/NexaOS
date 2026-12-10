@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::fmt;
 
+mod apiset;
 mod iat_patch;
 mod image_buffer;
 mod image_layout;
@@ -9,6 +10,10 @@ mod relocation_metadata;
 mod relocation_plan;
 mod resolver;
 mod typed_metadata;
+pub use apiset::{
+    is_api_set_contract_name, ApiSetContractV6, ApiSetHostV6, ApiSetResolveError,
+    ApiSetSchemaError, ApiSetSchemaV6,
+};
 pub use iat_patch::{
     validate_iat_patch_plan, IatPatch, IatPatchPlan, IatPatchPlanError, IatPatchPlanFailure,
     IatPatchPlanLimits,
@@ -33,7 +38,8 @@ pub use relocation_plan::{
     RelocationPlanFailure, RelocationPlanLimits,
 };
 pub use resolver::{
-    resolve_imports, ExportCatalogue, ExportCatalogueError, ExportCatalogueLimits, ExportLookup,
+    resolve_imports, resolve_imports_with_api_sets, ExportCatalogue, ExportCatalogueError,
+    ExportCatalogueLimits, ExportLookup,
     ExportLookupResult, ExportModule, ImportResolutionError, ImportResolutionFailure,
     ImportResolutionLimits, ImportResolutionPlan, ResolvedImport,
 };

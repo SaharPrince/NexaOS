@@ -376,6 +376,30 @@ API-family profile is still not proof that the complete application works:
 application-level behavior, dynamic dependencies, graphics hardware, services,
 drivers, and protected sessions require their own tests.
 
+## Windows API-set namespace and import resolution
+
+The PE inspector now parses caller-supplied Windows API Set namespace schema
+version 6 using bounded offsets, sizes, counts, UTF-16 validation, and hash
+index checks. It resolves a contract to an importer-specific implementation
+host when one is present, otherwise to the default host. Contract names are
+not treated as physical DLL filenames. Unknown contracts and contracts with
+no applicable host mapping fail explicitly; the resolver never guesses a
+target from the contract name.
+
+The resolve_imports_with_api_sets function applies this redirection before the
+existing bounded export-catalogue lookup. It follows the same caller-supplied
+export catalogue and forwarder policy as ordinary imports, while preserving
+the original contract name in diagnostics. The result remains a symbolic,
+module-relative resolution plan: this path does not discover modules on disk,
+map them into a process, compute absolute addresses, or write the IAT.
+
+This is a schema-v6 parser and offline resolution stage, not yet live API-set
+namespace acquisition from a running process, support for every historical
+schema version, or a complete Windows loader. The existing import resolver
+also retains its AMD64-only pointer-width gate. Runtime integration must supply
+the correct schema for the selected compatibility environment and validate
+the actual host module before launch.
+
 ## Native Visual C++ dependency assessment
 
 The read-only PE inspector also identifies known Visual C++ runtime DLL

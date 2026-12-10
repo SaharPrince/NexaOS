@@ -4,7 +4,9 @@
 //! caller-supplied catalogue. It does not load modules, discover files, or
 //! convert RVAs into process addresses.
 
-use crate::ParsedExportDirectory;
+use crate::{
+    is_api_set_contract_name, ApiSetResolveError, ApiSetSchemaV6, ParsedExportDirectory,
+};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,6 +321,9 @@ pub enum ImportResolutionFailure {
     IatRangeOverflow,
     MissingModule,
     MissingSymbol,
+    InvalidApiSetContract,
+    ApiSetContractMissing,
+    ApiSetHostMappingMissing,
     InvalidForwarder,
     ForwarderCycle,
     ForwarderHopLimit,
@@ -576,6 +581,81 @@ pub fn resolve_imports(
     Ok(ImportResolutionPlan { imports: resolved })
 }
 
+
+/// Resolve imports after applying the caller-supplied Windows API Set namespace.
+///
+/// API-set contracts are redirected to the schema-selected host DLL before
+/// export lookup. Importer-specific host mappings take precedence over the
+/// default mapping. Missing contracts or host mappings fail explicitly; the
+/// resolver never guesses a DLL from a contract's spelling. Returned import
+/// records retain the original contract name for diagnostics.
+pub fn resolve_imports_with_api_sets(
+    importing_module: &str,
+    imports: &[crate::ParsedImportLibrary],
+    catalogue: &ExportCatalogue,
+    api_sets: &ApiSetSchemaV6,
+    limits: ImportResolutionLimits,
+) -> Result<ImportResolutionPlan, ImportResolutionError> {
+    if importing_module.is_empty() {
+        return Err(resolution_error(0, 0, ImportResolutionFailure::EmptyModuleName));
+    }
+    if importing_module.len() > limits.max_module_name_bytes {
+        return Err(resolution_error(0, 0, ImportResolutionFailure::ModuleNameTooLong));
+    }
+    if imports.len() > limits.max_libraries {
+        return Err(resolution_error(0, 0, ImportResolutionFailure::TooManyLibraries));
+    }
+
+    let mut mapped_imports = Vec::new();
+    mapped_imports
+        .try_reserve_exact(imports.len())
+        .map_err(|_| resolution_error(0, 0, ImportResolutionFailure::TooManyLibraries))?;
+
+    for (library_index, library) in imports.iter().enumerate() {
+        let mut mapped = library.clone();
+        if is_api_set_contract_name(&library.name) {
+            let host = api_sets
+                .resolve_contract(&library.name, Some(importing_module))
+                .map_err(|failure| {
+                    let failure = match failure {
+                        ApiSetResolveError::NotApiSetContract => {
+                            ImportResolutionFailure::InvalidApiSetContract
+                        }
+                        ApiSetResolveError::ContractNotFound => {
+                            ImportResolutionFailure::ApiSetContractMissing
+                        }
+                        ApiSetResolveError::HostMappingNotFound => {
+                            ImportResolutionFailure::ApiSetHostMappingMissing
+                        }
+                    };
+                    resolution_error(library_index, 0, failure)
+                })?;
+            if host.len() > limits.max_module_name_bytes {
+                return Err(resolution_error(
+                    library_index,
+                    0,
+                    ImportResolutionFailure::ModuleNameTooLong,
+                ));
+            }
+            mapped.name = host.to_owned();
+        }
+        mapped_imports.push(mapped);
+    }
+
+    let mut plan = resolve_imports(&mapped_imports, catalogue, limits)?;
+    let mut resolved_index = 0usize;
+    for original_library in imports {
+        for _ in &original_library.symbols {
+            let resolved = plan.imports.get_mut(resolved_index).ok_or_else(|| {
+                resolution_error(0, 0, ImportResolutionFailure::TooManySymbols)
+            })?;
+            resolved.import_library = original_library.name.clone();
+            resolved_index += 1;
+        }
+    }
+    Ok(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -781,6 +861,122 @@ mod tests {
                 }],
             },
         }
+    }
+
+    fn host_module(name: &str) -> ExportModule {
+        let mut host = module();
+        host.name = name.into();
+        host.directory.module_name = Some(name.into());
+        host
+    }
+
+    fn write_fixture_u32(bytes: &mut [u8], offset: usize, value: u32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn append_fixture_utf16(bytes: &mut Vec<u8>, value: &str) -> (u32, u32) {
+        let offset = u32::try_from(bytes.len()).unwrap();
+        for word in value.encode_utf16() {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        (offset, u32::try_from(bytes.len()).unwrap() - offset)
+    }
+
+    fn api_set_fixture() -> ApiSetSchemaV6 {
+        const HEADER: usize = 28;
+        const ENTRY: usize = 24;
+        const HASH: usize = 8;
+        const VALUE: usize = 20;
+        let mut bytes = vec![0u8; HEADER + ENTRY + HASH + 2 * VALUE];
+        let contract = append_fixture_utf16(&mut bytes, "api-ms-win-core-file-l1-2-0");
+        let importer = append_fixture_utf16(&mut bytes, "special.dll");
+        let default_host = append_fixture_utf16(&mut bytes, "kernelbase.dll");
+        let override_host = append_fixture_utf16(&mut bytes, "special-file-host.dll");
+
+        write_fixture_u32(&mut bytes, 0, 6);
+        write_fixture_u32(&mut bytes, 12, 1);
+        write_fixture_u32(&mut bytes, 16, HEADER as u32);
+        write_fixture_u32(&mut bytes, 20, (HEADER + ENTRY) as u32);
+        write_fixture_u32(&mut bytes, 24, 31);
+        let entry = HEADER;
+        write_fixture_u32(&mut bytes, entry + 4, contract.0);
+        write_fixture_u32(&mut bytes, entry + 8, contract.1);
+        write_fixture_u32(&mut bytes, entry + 12, contract.1);
+        write_fixture_u32(&mut bytes, entry + 16, (HEADER + ENTRY + HASH) as u32);
+        write_fixture_u32(&mut bytes, entry + 20, 2);
+        write_fixture_u32(&mut bytes, HEADER + ENTRY + 4, 0);
+        let values = HEADER + ENTRY + HASH;
+        write_fixture_u32(&mut bytes, values + 12, default_host.0);
+        write_fixture_u32(&mut bytes, values + 16, default_host.1);
+        write_fixture_u32(&mut bytes, values + VALUE + 4, importer.0);
+        write_fixture_u32(&mut bytes, values + VALUE + 8, importer.1);
+        write_fixture_u32(&mut bytes, values + VALUE + 12, override_host.0);
+        write_fixture_u32(&mut bytes, values + VALUE + 16, override_host.1);
+        let size = u32::try_from(bytes.len()).unwrap();
+        write_fixture_u32(&mut bytes, 4, size);
+        ApiSetSchemaV6::parse(&bytes).unwrap()
+    }
+
+    #[test]
+    fn resolves_api_set_contracts_to_schema_selected_host_exports() {
+        let schema = api_set_fixture();
+        let catalogue = ExportCatalogue::new(
+            vec![host_module("kernelbase.dll"), host_module("special-file-host.dll")],
+            ExportCatalogueLimits::default(),
+        )
+        .unwrap();
+
+        let mut default_import = import_library(crate::ParsedImportSymbol::Name {
+            name: "ExitProcess".into(),
+            hint: 0,
+        });
+        default_import.name = "api-ms-win-core-file-l1-2-0.dll".into();
+        let default_plan = resolve_imports_with_api_sets(
+            "application.exe",
+            &[default_import],
+            &catalogue,
+            &schema,
+            ImportResolutionLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(default_plan.imports[0].import_library, "api-ms-win-core-file-l1-2-0.dll");
+        assert_eq!(default_plan.imports[0].target_module, "kernelbase.dll");
+        assert_eq!(default_plan.imports[0].function_rva, 0x1000);
+
+        let mut override_import = import_library(crate::ParsedImportSymbol::Name {
+            name: "ExitProcess".into(),
+            hint: 0,
+        });
+        override_import.name = "API-MS-WIN-CORE-FILE-L1-2-0.DLL".into();
+        let override_plan = resolve_imports_with_api_sets(
+            "special.dll",
+            &[override_import],
+            &catalogue,
+            &schema,
+            ImportResolutionLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(override_plan.imports[0].target_module, "special-file-host.dll");
+        assert_eq!(override_plan.imports[0].import_library, "API-MS-WIN-CORE-FILE-L1-2-0.DLL");
+    }
+
+    #[test]
+    fn does_not_guess_a_host_for_an_unknown_api_set_contract() {
+        let mut unknown = import_library(crate::ParsedImportSymbol::Name {
+            name: "ExitProcess".into(),
+            hint: 0,
+        });
+        unknown.name = "api-ms-win-not-present-l1-1-0.dll".into();
+        let error = resolve_imports_with_api_sets(
+            "application.exe",
+            &[unknown],
+            &catalogue(),
+            &api_set_fixture(),
+            ImportResolutionLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.library_index, 0);
+        assert_eq!(error.failure, ImportResolutionFailure::ApiSetContractMissing);
     }
 
     #[test]

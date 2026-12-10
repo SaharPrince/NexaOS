@@ -95,6 +95,15 @@ each family; it is an import-table hint, not proof that an API is called.
 Unknown imports remain in the complete import list, and dynamic
 LoadLibrary/GetProcAddress dependencies still require runtime observation.
 
+The PE inspector's lower-level resolver also understands the Windows API Set
+namespace v6. A caller supplies the schema blob and importing module name;
+NexaOS validates the schema's bounded binary layout and redirects API-set
+contracts to the correct importer-specific or default host before resolving
+exports from the caller-supplied module catalogue. Missing mappings fail
+closed. This currently produces an offline, module-relative resolution plan;
+it does not yet acquire the schema from the selected Wine/Proton process or
+perform live module loading and IAT writes.
+
 The nexa-compat assess-profile command evaluates supplied API-family evidence
 against an exact runtime name, runtime version, and architecture. Evidence for
 other runtime builds or architectures is excluded. Missing evidence, duplicate
