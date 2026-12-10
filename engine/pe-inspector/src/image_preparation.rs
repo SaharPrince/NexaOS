@@ -634,8 +634,8 @@ mod tests {
         let catalogue = ExportCatalogue::new(Vec::new(), ExportCatalogueLimits::default()).unwrap();
         let mut allocator = CountingAllocator::default();
 
-        let prepared = prepare_image(request(&input, &catalogue, 0x0050_0000), &mut allocator)
-            .unwrap();
+        let prepared =
+            prepare_image(request(&input, &catalogue, 0x0050_0000), &mut allocator).unwrap();
 
         assert_eq!(allocator.calls, 1);
         assert_eq!(prepared.preferred_image_base, 0x0040_0000);

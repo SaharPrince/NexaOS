@@ -277,10 +277,16 @@ impl fmt::Display for RelocationApplyError {
             Self::TooManyPatches => write!(f, "relocation patch count exceeds application limit"),
             Self::EmptyPlanForRebase => write!(f, "rebasing plan contains no relocation patches"),
             Self::ImageBaseOutsideAddressSpace => {
-                write!(f, "PE32 relocation image base exceeds the 32-bit address space")
+                write!(
+                    f,
+                    "PE32 relocation image base exceeds the 32-bit address space"
+                )
             }
             Self::UnsupportedPointerWidth { pointer_width } => {
-                write!(f, "relocation plan uses unsupported pointer width {pointer_width}")
+                write!(
+                    f,
+                    "relocation plan uses unsupported pointer width {pointer_width}"
+                )
             }
             Self::TargetOutOfBounds { patch_index } => {
                 write!(f, "relocation patch {patch_index} is outside the image")

@@ -258,12 +258,12 @@ pub fn plan_base_relocations(
             let target_end = u64::from(target_rva)
                 .checked_add(u64::from(pointer_width))
                 .ok_or_else(|| {
-                fail(
-                    Some(block_index),
-                    Some(entry_index),
-                    RelocationPlanFailure::TargetRvaOverflow,
-                )
-            })?;
+                    fail(
+                        Some(block_index),
+                        Some(entry_index),
+                        RelocationPlanFailure::TargetRvaOverflow,
+                    )
+                })?;
             if target_end > image_size {
                 return Err(fail(
                     Some(block_index),
@@ -281,12 +281,12 @@ pub fn plan_base_relocations(
             let end = start
                 .checked_add(usize::from(pointer_width))
                 .ok_or_else(|| {
-                fail(
-                    Some(block_index),
-                    Some(entry_index),
-                    RelocationPlanFailure::TargetOutOfBounds,
-                )
-            })?;
+                    fail(
+                        Some(block_index),
+                        Some(entry_index),
+                        RelocationPlanFailure::TargetOutOfBounds,
+                    )
+                })?;
             let bytes = image.get(start..end).ok_or_else(|| {
                 fail(
                     Some(block_index),
