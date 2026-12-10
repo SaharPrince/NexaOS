@@ -1037,19 +1037,10 @@ mod tests {
         let plan = IatPatchPlan {
             patches: vec![iat_test_patch(0x100, "KERNELBASE.dll", 0x20000)],
         };
-        let modules = [iat_test_module(
-            "kernelbase.dll",
-            0x7ffb_0000_0000,
-            0x20000,
-        )];
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
 
-        let error = bind_image_imports(
-            &mut image,
-            &plan,
-            &modules,
-            IatBindingLimits::default(),
-        )
-        .unwrap_err();
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
 
         assert_eq!(error.patch_index, Some(0));
         assert_eq!(error.failure, IatBindingFailure::FunctionRvaOutOfBounds);
@@ -1068,11 +1059,7 @@ mod tests {
                 iat_test_patch(0x104, "KERNELBASE.dll", 0x1238),
             ],
         };
-        let modules = [iat_test_module(
-            "kernelbase.dll",
-            0x7ffb_0000_0000,
-            0x20000,
-        )];
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
         let error = bind_image_imports(
             &mut image,
             &duplicate_slots,
@@ -1110,7 +1097,9 @@ mod tests {
         let modules = [iat_test_module("kernelbase.dll", u64::MAX - 8, 0x20)];
         let error = bind_image_imports(
             &mut image,
-            &IatPatchPlan { patches: Vec::new() },
+            &IatPatchPlan {
+                patches: Vec::new(),
+            },
             &modules,
             IatBindingLimits::default(),
         )
