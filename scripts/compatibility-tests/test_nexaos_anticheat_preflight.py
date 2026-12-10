@@ -34,6 +34,9 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
         security.mkdir(parents=True)
         (security / "lockdown").write_text(lockdown, encoding="utf-8")
         (security / "lsm").write_text(lsm, encoding="utf-8")
+        tpm_security = security / "tpm0"
+        tpm_security.mkdir()
+        (tpm_security / "binary_bios_measurements").write_bytes(b"NEXAOS_TEST_TPM_EVENT_LOG")
         proc = root / "proc/sys/kernel"
         proc.mkdir(parents=True)
         (proc / "kexec_load_disabled").write_text(kexec, encoding="utf-8")
@@ -50,6 +53,7 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
                         "kexec_disabled", "bpf_lsm"):
                 self.assertEqual(checks[key]["status"], "pass", key)
             self.assertEqual(checks["measured_boot"]["status"], "unknown")
+            self.assertIn("event log is exposed", checks["measured_boot"]["detail"])
             self.assertEqual(checks["recognized_signing_key"]["status"], "unknown")
 
     def test_disabled_secure_boot_and_old_tpm_block_readiness(self) -> None:
@@ -76,6 +80,14 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
             self.assertEqual(checks["kernel_lockdown"]["status"], "fail")
             self.assertEqual(checks["kexec_disabled"]["status"], "fail")
             self.assertEqual(checks["bpf_lsm"]["status"], "fail")
+
+    def test_missing_tpm_event_log_remains_unknown(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:
+            root = self.make_root(Path(temporary))
+            (root / "sys/kernel/security/tpm0/binary_bios_measurements").unlink()
+            checks = {item["key"]: item for item in build_report(root)["checks"]}
+            self.assertEqual(checks["measured_boot"]["status"], "unknown")
+            self.assertIn("No readable non-empty", checks["measured_boot"]["detail"])
 
     def test_json_report_is_machine_readable(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:
