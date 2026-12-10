@@ -187,6 +187,16 @@ for module in nexaos-dynamic-probe-x64.dll nexaos-dynamic-probe-x86.dll \
     chmod 0644 "$OUTPUT_DIR/$module"
 done
 
+for module in com-inproc-server-probe-x64.dll com-inproc-server-probe-x86.dll; do
+    exports="$(x86_64-w64-mingw32-objdump -p "$OUTPUT_DIR/$module")"
+    for symbol in DllGetClassObject DllCanUnloadNow; do
+        if ! grep -Fq "$symbol" <<< "$exports"; then
+            printf 'COM in-process server export is missing: %s from %s\n' "$symbol" "$module" >&2
+            exit 1
+        fi
+    done
+done
+
 for installer in nexaos-msi-smoke-x64.msi nexaos-msi-smoke-x86.msi; do
     if [[ ! -s "$OUTPUT_DIR/$installer" ]]; then
         printf 'MSI fixture build produced no package: %s\n' "$installer" >&2
