@@ -259,6 +259,7 @@ pub enum RelocationApplyError {
     ImageSizeMismatch,
     TooManyPatches,
     EmptyPlanForRebase,
+    ImageBaseOutsideAddressSpace,
     UnsupportedPointerWidth { pointer_width: u8 },
     TargetOutOfBounds { patch_index: usize },
     StalePlan { patch_index: usize },
@@ -275,6 +276,9 @@ impl fmt::Display for RelocationApplyError {
             }
             Self::TooManyPatches => write!(f, "relocation patch count exceeds application limit"),
             Self::EmptyPlanForRebase => write!(f, "rebasing plan contains no relocation patches"),
+            Self::ImageBaseOutsideAddressSpace => {
+                write!(f, "PE32 relocation image base exceeds the 32-bit address space")
+            }
             Self::UnsupportedPointerWidth { pointer_width } => {
                 write!(f, "relocation plan uses unsupported pointer width {pointer_width}")
             }
@@ -322,6 +326,12 @@ pub fn apply_base_relocations(
         });
     }
     let pointer_width = usize::from(plan.pointer_width);
+    if pointer_width == 4
+        && (plan.preferred_image_base > u64::from(u32::MAX)
+            || plan.requested_image_base > u64::from(u32::MAX))
+    {
+        return Err(RelocationApplyError::ImageBaseOutsideAddressSpace);
+    }
 
     let delta = plan
         .requested_image_base
@@ -914,6 +924,31 @@ mod tests {
     }
 
     #[test]
+    fn rejects_forged_pe32_plan_with_out_of_range_image_base() {
+        let mut image = ImageBuffer {
+            bytes: vec![0; 0x2000],
+        };
+        let plan = RelocationPlan {
+            pointer_width: 4,
+            preferred_image_base: 0x1_0000_0000,
+            requested_image_base: 0x0050_0000,
+            image_size: 0x2000,
+            patches: vec![crate::RelocationPatch {
+                target_rva: 0x1100,
+                original_value: 0x0040_1100,
+                relocated_value: 0x0050_1100,
+            }],
+        };
+        let before = image.as_slice().to_vec();
+
+        assert_eq!(
+            apply_base_relocations(&mut image, &plan),
+            Err(RelocationApplyError::ImageBaseOutsideAddressSpace)
+        );
+        assert_eq!(image.as_slice(), before);
+    }
+
+    #[test]
     fn applies_highlow_relocation_patch_as_a_four_byte_value() {
         let mut image = ImageBuffer {
             bytes: vec![0; 0x2000],
@@ -937,10 +972,7 @@ mod tests {
             u32::from_le_bytes(image.as_slice()[0x1100..0x1104].try_into().unwrap()),
             0x0050_1100
         );
-        assert_eq!(
-            &image.as_slice()[0x1104..0x1108],
-            &[0, 0, 0, 0]
-        );
+        assert_eq!(&image.as_slice()[0x1104..0x1108], &[0, 0, 0, 0]);
     }
 
     #[test]

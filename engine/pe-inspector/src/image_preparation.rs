@@ -285,7 +285,7 @@ mod tests {
         let mut bytes = vec![0u8; 0x400];
         bytes[0..2].copy_from_slice(b"MZ");
         bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
-        bytes[0x80..0x84].copy_from_slice(b"PE\\0\\0");
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
         let coff = 0x84;
         bytes[coff..coff + 2].copy_from_slice(&0x014cu16.to_le_bytes());
         bytes[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes());
