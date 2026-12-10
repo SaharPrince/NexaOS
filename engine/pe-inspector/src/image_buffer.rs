@@ -1055,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pe32_addresses_that_do_not_fit_in_a_32_bit_pointer() {
+    fn rejects_pe32_module_ranges_that_cross_the_32_bit_address_space() {
         let mut image = ImageBuffer {
             bytes: vec![0xA5; 0x400],
         };
@@ -1071,7 +1071,7 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(error.patch_index, Some(0));
-        assert_eq!(error.failure, IatBindingFailure::TargetAddressOverflow);
+        assert_eq!(error.failure, IatBindingFailure::ModuleAddressWidthMismatch);
         assert_eq!(image.as_slice(), before);
     }
 
