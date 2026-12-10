@@ -248,10 +248,7 @@ impl ApiSetSchemaV6 {
             let value_count = usize::try_from(read_u32(bytes, entry + 20, "value count")?)
                 .map_err(|_| ApiSetSchemaError::TooManyValues)?;
 
-            if hashed_length == 0
-                || hashed_length > name_length
-                || !hashed_length.is_multiple_of(2)
-            {
+            if hashed_length == 0 || hashed_length > name_length || !hashed_length.is_multiple_of(2) {
                 return Err(ApiSetSchemaError::InvalidHashedLength);
             }
             let name = read_utf16(bytes, name_offset, name_length, "contract name")?;
