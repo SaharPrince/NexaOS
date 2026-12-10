@@ -239,6 +239,13 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.winetricks.chmod(0o700)
         self.calls: list[tuple[list[str], dict]] = []
         self.runtime_initializations: list[tuple[list[str], dict]] = []
+        self.available_winetricks_verbs = {
+            "vcrun2022", "vcrun2013", "dotnet48", "dotnetdesktop10", "dotnet8",
+            "d3dx9", "d3dx10_43", "d3dx11_43", "d3dcompiler_42",
+            "d3dcompiler_43", "d3dcompiler_46", "d3dcompiler_47",
+            "dinput8", "xinput", "xact", "xact_x64", "xaudio29",
+        }
+        self.winetricks_catalog_returncode = 0
 
         def launcher(command, **kwargs):
             self.calls.append((list(command), kwargs))
@@ -246,6 +253,15 @@ class WindowsAppRunnerTests(unittest.TestCase):
 
         def runtime_initializer(command, **kwargs):
             self.runtime_initializations.append((list(command), kwargs))
+            if command and command[-1] == "list-all":
+                output = "\\n".join(
+                    f"{verb} test fixture" for verb in sorted(self.available_winetricks_verbs)
+                )
+                return SimpleNamespace(
+                    returncode=self.winetricks_catalog_returncode,
+                    stdout=output,
+                    stderr="",
+                )
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         self.compatibility_client = FakeCompatibilityClient(
@@ -464,6 +480,10 @@ class WindowsAppRunnerTests(unittest.TestCase):
         )
 
         self.assertEqual(process.pid, 1234)
+        self.assertEqual(
+            self.runtime_initializations[-1][0],
+            [str(self.winetricks.resolve()), "list-all"],
+        )
         command, options = self.calls[-1]
         self.assertEqual(command, [str(self.winetricks.resolve()), "vcrun2022"])
         self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
@@ -475,6 +495,82 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertTrue(options["start_new_session"])
         self.assertNotIn("-q", command)
         self.assertNotIn("--force", command)
+
+    def test_maps_missing_legacy_directx_components_to_architecture_aware_verbs(self) -> None:
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x64",
+            graphics_requirement="none",
+            imported_libraries=(),
+        )
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(runtime_id="directx_d3dx9", missing_libraries=("d3dx9_43.dll",)),
+                SimpleNamespace(runtime_id="directx_d3dcompiler_47", missing_libraries=("d3dcompiler_47.dll",)),
+                SimpleNamespace(runtime_id="directx_dinput8", missing_libraries=("dinput8.dll",)),
+                SimpleNamespace(runtime_id="directx_xinput", missing_libraries=("xinput1_3.dll",)),
+                SimpleNamespace(runtime_id="directx_xact", missing_libraries=("xactengine3_2.dll",)),
+                SimpleNamespace(runtime_id="directx_xaudio29", missing_libraries=("xaudio2_9.dll",)),
+            ),
+        )
+
+        self.assertEqual(
+            self.runner.native_runtime_repair_verbs(self.app.executable, self.prefix),
+            ("d3dx9", "d3dcompiler_47", "dinput8", "xinput", "xact_x64", "xaudio29"),
+        )
+
+        self.app_inspector.hints = WindowsExecutableHints(
+            architecture="x86",
+            graphics_requirement="none",
+            imported_libraries=(),
+        )
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(runtime_id="directx_xact", missing_libraries=("xactengine3_2.dll",)),
+            ),
+        )
+        self.assertEqual(
+            self.runner.native_runtime_repair_verbs(self.app.executable, self.prefix),
+            ("xact",),
+        )
+
+
+    def test_rejects_winetricks_verbs_missing_from_the_installed_catalogue(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(runtime_id="vc_redist_v14", missing_libraries=("msvcp140.dll",)),
+            ),
+        )
+        self.available_winetricks_verbs.remove("vcrun2022")
+
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "does not provide"):
+                self.runner.start_native_runtime_repair(self.app.executable, self.prefix)
+
+        self.assertEqual(self.calls, [])
+        self.assertEqual(
+            self.runtime_initializations[-1][0],
+            [str(self.winetricks.resolve()), "list-all"],
+        )
+
+
+    def test_rejects_unreadable_winetricks_catalogue_without_running_repair(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(runtime_id="vc_redist_v14", missing_libraries=("msvcp140.dll",)),
+            ),
+        )
+        self.winetricks_catalog_returncode = 1
+
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "catalogue is unavailable"):
+                self.runner.start_native_runtime_repair(self.app.executable, self.prefix)
+
+        self.assertEqual(self.calls, [])
+
 
     def test_does_not_apply_winetricks_repair_to_umu_proton_prefixes(self) -> None:
         self.runner.compatibility_client = FakeCompatibilityClient(

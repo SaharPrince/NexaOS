@@ -299,6 +299,24 @@ D3D8 component therefore cannot be marked ready for this workload. Rendering
 and application behavior still require compatibility-matrix validation on
 the relevant host driver and hardware.
 
+## Legacy DirectX helper, input, and audio prerequisites
+
+The PE profiler now records imported legacy helper DLL families separately from
+the core Direct3D device paths: D3DX 9/10/11 helpers, versioned D3D shader
+compiler DLLs, DirectInput 8, XInput 1.3, XACT Engine 3, and XAudio 2.9.
+Static and delay-load imports are both considered. This remains dependency
+evidence only; runtime-loaded dependencies can still be absent from the PE
+tables, and an import does not prove that the code path executes.
+
+For Wine prefixes, a missing supported DLL can map only to a fixed reviewed
+Winetricks verb. XACT chooses its 32-bit or 64-bit verb from the inspected PE
+architecture. Before any repair is started, NexaCompat queries the installed
+Winetricks list-all catalogue and refuses to run if the command fails, the
+catalogue is malformed, or any required verb is unavailable. Setup remains
+visible and requires user consent; no quiet or licence-bypass flags are used.
+UMU/Proton prefixes are not modified by this Wine-only repair path. These
+components still require application-level testing after provisioning.
+
 ## Next shared API gaps
 
 The read-only PE inspector reports ordinary imports, the PE Delay Import

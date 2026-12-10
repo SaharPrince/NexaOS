@@ -131,13 +131,13 @@ class NativeRuntimeAssessment:
     @property
     def summary(self) -> str:
         if self.status == "not_detected":
-            return "No supported Visual C++ runtime imports were detected."
+            return "No supported native Windows prerequisite imports were detected."
         if self.status == "prefix_unavailable":
             return "The selected Wine prefix could not be inspected safely."
         missing = sum(len(item.missing_libraries) for item in self.runtimes)
         if missing:
-            return f"{missing} imported Visual C++ runtime DLL(s) were not found in the application directory or selected prefix."
-        return "All detected Visual C++ runtime imports were found in the application directory or selected prefix; execution compatibility is not guaranteed."
+            return f"{missing} imported Windows prerequisite DLL(s) were not found in the application directory or selected prefix."
+        return "All detected prerequisite imports were found in the application directory or selected prefix; execution compatibility is not guaranteed."
 
 
 @dataclass(frozen=True)
@@ -309,11 +309,11 @@ class NexaAppInspector:
     def _native_runtime_requirements(
         imported_libraries: tuple[str, ...],
     ) -> tuple[NativeRuntimeRequirement, ...]:
-        """Identify known VC++ runtime import families without claiming they are missing.
+        """Identify native runtime and legacy DirectX import families conservatively.
 
-        An application may carry app-local runtime DLLs, so this is dependency
-        evidence only. Provisioning must inspect the selected prefix and use a
-        separately reviewed, integrity-verified prerequisite manifest.
+        Imports are dependency evidence only. An application may carry app-local
+        DLLs, and a detected dependency is not proof that its code path executes.
+        Provisioning separately checks the selected prefix and a reviewed verb.
         """
         families = {
             "vc_redist_2005": {"msvcp80.dll", "msvcr80.dll"},
@@ -326,6 +326,21 @@ class NexaAppInspector:
                 "concrt140.dll", "vcomp140.dll", "vcamp140.dll",
                 "vccorlib140.dll", "msvcp140_atomic_wait.dll",
             },
+            "directx_d3dx9": {
+                f"d3dx9_{version}.dll" for version in range(24, 44)
+            },
+            "directx_d3dx10": {"d3dx10_43.dll"},
+            "directx_d3dx11": {"d3dx11_43.dll"},
+            "directx_d3dcompiler_42": {"d3dcompiler_42.dll"},
+            "directx_d3dcompiler_43": {"d3dcompiler_43.dll"},
+            "directx_d3dcompiler_46": {"d3dcompiler_46.dll"},
+            "directx_d3dcompiler_47": {"d3dcompiler_47.dll"},
+            "directx_dinput8": {"dinput8.dll"},
+            "directx_xinput": {"xinput1_3.dll"},
+            "directx_xact": {
+                f"xactengine3_{version}.dll" for version in range(8)
+            },
+            "directx_xaudio29": {"xaudio2_9.dll"},
         }
         imported = {name.casefold() for name in imported_libraries}
         requirements = []
@@ -378,6 +393,8 @@ class NexaAppInspector:
             "mscoree.dll": {"dot_net"},
             "winmm.dll": {"audio"},
             "dsound.dll": {"audio"},
+            "dinput8.dll": {"direct_input"},
+            "xinput1_3.dll": {"xinput"},
             "xaudio2_7.dll": {"audio"},
             "xaudio2_8.dll": {"audio"},
             "xaudio2_9.dll": {"audio"},
@@ -385,6 +402,15 @@ class NexaAppInspector:
             "oleacc.dll": {"accessibility"},
             "uiautomationcore.dll": {"accessibility"},
             "ucrtbase.dll": {"crt"},
+        }
+        # Dependency prefixes classify known helper DLL families without
+        # implying that the host runtime implements every exported API.
+        dependency_prefix_families = {
+            "d3dx9_": {"directx9_helper"},
+            "d3dx10_": {"directx10_helper"},
+            "d3dx11_": {"directx11_helper"},
+            "d3dcompiler_": {"directx_shader_compiler"},
+            "xactengine3_": {"xact"},
         }
         # API-set DLLs are import contracts rather than ordinary implementation
         # modules. Classify only known contract namespaces; do not pretend this
@@ -427,6 +453,12 @@ class NexaAppInspector:
         for library in imported_libraries:
             normalized = library.casefold()
             families = library_families.get(normalized)
+            if families is None:
+                families = next((
+                    candidate
+                    for prefix, candidate in dependency_prefix_families.items()
+                    if normalized.startswith(prefix)
+                ), None)
             if families is None:
                 families = next((
                     candidate
@@ -1291,11 +1323,11 @@ class NexaAppInspector:
         hints: WindowsExecutableHints,
         prefix_architecture: str,
     ) -> NativeRuntimeAssessment:
-        """Locate imported VC++ DLLs in app-local and architecture-correct prefix paths.
+        """Locate imported prerequisite DLLs in app-local and architecture-correct prefix paths.
 
         This is evidence-only: missing imports are reported, never downloaded or
-        installed here. Runtime installers require a separately reviewed package
-        source, publisher/integrity metadata, and an explicit provisioning flow.
+        installed here. Runtime installers require a reviewed mapping, installed
+        verb-catalogue verification, and explicit user consent.
         """
         requirements = hints.native_runtime_requirements
         if not requirements:

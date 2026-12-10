@@ -85,6 +85,7 @@ class NexaAppInspectorTests(unittest.TestCase):
                 {"name": "KERNEL32.DLL", "symbols": []},
                 {"name": "USER32.dll", "symbols": []},
                 {"name": "bcrypt.dll", "symbols": []},
+                {"name": "d3dcompiler_43.dll", "symbols": []},
                 {"name": "unknown-vendor.dll", "symbols": []},
             ],
             delay_imports=[
@@ -104,6 +105,7 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(profile["file_system"], ("kernel32.dll",))
         self.assertEqual(profile["user32"], ("user32.dll",))
         self.assertEqual(profile["cng"], ("bcrypt.dll",))
+        self.assertEqual(profile["directx_shader_compiler"], ("d3dcompiler_43.dll",))
         self.assertEqual(profile["direct3d12"], ("d3d12.dll",))
         self.assertEqual(profile["win_http"], ("winhttp.dll",))
         self.assertNotIn("unknown-vendor", profile)
@@ -172,6 +174,50 @@ class NexaAppInspectorTests(unittest.TestCase):
             {item.evidence for item in hints.native_runtime_requirements},
             {"static_or_delay_load_pe_import"},
         )
+
+    def test_detects_legacy_directx_helper_and_input_audio_dependencies(self) -> None:
+        output = self.report(
+            imports=[
+                {"name": "D3DX9_43.DLL", "symbols": []},
+                {"name": "D3DCompiler_43.dll", "symbols": []},
+                {"name": "dinput8.dll", "symbols": []},
+                {"name": "xinput1_3.dll", "symbols": []},
+                {"name": "xactengine3_2.dll", "symbols": []},
+                {"name": "xaudio2_9.dll", "symbols": []},
+            ],
+            delay_imports=[
+                {"name": "D3DX10_43.dll", "symbols": []},
+                {"name": "D3DX11_43.dll", "symbols": []},
+            ],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        self.assertEqual(
+            {
+                item.runtime_id: item.imported_libraries
+                for item in hints.native_runtime_requirements
+            },
+            {
+                "directx_d3dx9": ("d3dx9_43.dll",),
+                "directx_d3dx10": ("d3dx10_43.dll",),
+                "directx_d3dx11": ("d3dx11_43.dll",),
+                "directx_d3dcompiler_43": ("d3dcompiler_43.dll",),
+                "directx_dinput8": ("dinput8.dll",),
+                "directx_xinput": ("xinput1_3.dll",),
+                "directx_xact": ("xactengine3_2.dll",),
+                "directx_xaudio29": ("xaudio2_9.dll",),
+            },
+        )
+        families = {item.family for item in hints.api_family_requirements}
+        self.assertTrue({
+            "directx9_helper", "directx10_helper", "directx11_helper",
+            "directx_shader_compiler", "direct_input", "xinput", "xact", "audio",
+        }.issubset(families))
+
 
     def test_assesses_native_runtime_dlls_in_app_directory_and_selected_prefix(self) -> None:
         output = self.report(imports=[

@@ -66,6 +66,21 @@ NATIVE_RUNTIME_WINETRICKS_VERBS = {
     "vc_redist_v14": "vcrun2022",
 }
 
+# Legacy DirectX helper components are mapped only when an exact imported DLL
+# is missing from the app directory and architecture-correct prefix path.
+DIRECTX_RUNTIME_WINETRICKS_VERBS = {
+    "directx_d3dx9": "d3dx9",
+    "directx_d3dx10": "d3dx10_43",
+    "directx_d3dx11": "d3dx11_43",
+    "directx_d3dcompiler_42": "d3dcompiler_42",
+    "directx_d3dcompiler_43": "d3dcompiler_43",
+    "directx_d3dcompiler_46": "d3dcompiler_46",
+    "directx_d3dcompiler_47": "d3dcompiler_47",
+    "directx_dinput8": "dinput8",
+    "directx_xinput": "xinput",
+    "directx_xaudio29": "xaudio29",
+}
+
 # Exact runtime verbs present in the upstream Winetricks catalogue. We choose
 # only by a parsed, bounded runtime profile; unknown versions are never guessed.
 LEGACY_DOTNET_FRAMEWORK_VERBS = {
@@ -381,11 +396,11 @@ class WindowsAppRunner:
     def native_runtime_repair_verbs(
         self, executable: Path | str, prefix: WinePrefix
     ) -> tuple[str, ...]:
-        """Return fixed Winetricks verbs for detected, missing VC++ imports.
+        """Return reviewed verbs for missing VC++ and legacy DirectX imports.
 
-        This is a read-only preflight. It never trusts installer metadata to
-        provide commands, and it offers automatic repair only for the Wine
-        adapter; UMU/Proton prefixes are not modified through Winetricks.
+        This is a read-only preflight. It never trusts executable metadata to
+        provide commands, and it offers repair only for the Wine adapter;
+        UMU/Proton prefixes remain managed by UMU.
         """
         prefix_path = self._validate_prefix(prefix)
         selected = Path(executable)
@@ -417,10 +432,16 @@ class WindowsAppRunner:
             if not getattr(requirement, "missing_libraries", ()):
                 continue
             runtime_id = getattr(requirement, "runtime_id", None)
-            verb = NATIVE_RUNTIME_WINETRICKS_VERBS.get(runtime_id)
+            if runtime_id == "directx_xact":
+                verb = "xact_x64" if hints.architecture == "x64" else "xact"
+            else:
+                verb = (
+                    NATIVE_RUNTIME_WINETRICKS_VERBS.get(runtime_id)
+                    or DIRECTX_RUNTIME_WINETRICKS_VERBS.get(runtime_id)
+                )
             if verb is None:
                 raise WindowsAppError(
-                    "A missing native runtime has no reviewed automatic repair mapping. "
+                    "A missing native prerequisite has no reviewed automatic repair mapping. "
                     "The application was not modified."
                 )
             if verb not in verbs:
@@ -530,6 +551,8 @@ class WindowsAppRunner:
     def _start_winetricks_verbs(self, verbs: tuple[str, ...], prefix: WinePrefix):
         allowed_verbs = (
             set(NATIVE_RUNTIME_WINETRICKS_VERBS.values())
+            | set(DIRECTX_RUNTIME_WINETRICKS_VERBS.values())
+            | {"xact", "xact_x64"}
             | set(LEGACY_DOTNET_FRAMEWORK_VERBS.values())
             | set(MODERN_DOTNET_WINETRICKS_VERBS.values())
         )
@@ -555,6 +578,48 @@ class WindowsAppRunner:
             )
 
         try:
+            catalogue = self._runtime_initializer(
+                [str(candidate), "list-all"],
+                cwd=str(Path.home()),
+                env=self.build_environment(prefix),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=20.0,
+                close_fds=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise WindowsAppError(
+                "The installed Winetricks verb catalogue could not be verified; "
+                "no runtime changes were made."
+            ) from error
+        catalogue_output = getattr(catalogue, "stdout", None)
+        if (
+            getattr(catalogue, "returncode", 1) != 0
+            or not isinstance(catalogue_output, str)
+            or not catalogue_output.strip()
+            or len(catalogue_output) > 1_048_576
+        ):
+            raise WindowsAppError(
+                "The installed Winetricks verb catalogue is unavailable or invalid; "
+                "no runtime changes were made."
+            )
+        available_verbs = {
+            fields[0].casefold()
+            for line in catalogue_output.splitlines()
+            if (fields := line.strip().split())
+            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_=-]*", fields[0])
+        }
+        unavailable = tuple(verb for verb in verbs if verb.casefold() not in available_verbs)
+        if unavailable:
+            raise WindowsAppError(
+                "This installed Winetricks version does not provide the required verb(s): "
+                f"{', '.join(unavailable)}. Update the verified compatibility runtime "
+                "before repairing; no runtime changes were made."
+            )
+
+        try:
             return self._launcher(
                 [str(candidate), *verbs],
                 cwd=str(Path.home()),
@@ -573,7 +638,7 @@ class WindowsAppRunner:
     def start_compatibility_runtime_repair(
         self, executable: Path | str, prefix: WinePrefix
     ):
-        """Run the combined reviewed .NET and Visual C++ prerequisite repair."""
+        """Run the combined, explicitly approved Windows prerequisite repair."""
         verbs = self.compatibility_runtime_repair_verbs(executable, prefix)
         return self._start_winetricks_verbs(verbs, prefix)
 
@@ -1670,8 +1735,8 @@ class WindowsAppManagerDialog(QDialog):
                 self,
                 "Missing Windows runtime components",
                 "NexaOS detected missing Windows runtime prerequisites for "
-                f"'{app.name}'. It can install the matching Visual C++ or .NET "
-                f"components into the selected Wine prefix using these reviewed Winetricks verbs: "
+                f"'{app.name}'. It can install the detected Visual C++, .NET, or "
+                f"legacy DirectX helper components into the selected Wine prefix using these reviewed Winetricks verbs: "
                 f"{', '.join(repair_verbs)}. This changes the prefix and may download "
                 "publisher packages. Setup and license prompts will remain visible. "
                 "The application will not launch until you finish the repair and select Run again. "
