@@ -16,9 +16,10 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Compatibility area | Covered behavior |
 |---|---|
 | Win32 file and process APIs | Temporary file I/O, registry create/query/delete, threads, events, and `CreateProcessA` child creation/exit-status verification |
+| Win32 memory and synchronization | New x86/x64 fixture for `VirtualAlloc`/`VirtualProtect`/`VirtualQuery` protection transitions, private heap allocate/reallocate/free, SRW lock and condition-variable thread handoff, `InitOnceExecuteOnce`, and interlocked operations (CI validation pending) |
 | Windows Job Objects | An x86/x64 fixture creates a suspended child, assigns it to a job, verifies `IsProcessInJob` and basic accounting, then verifies that closing the last job handle terminates the child. Extended-limit flag readback is tested separately and is reported as an explicit skip when the Wine implementation returns a zero-filled structure |
 | Unicode and file mapping | Wide-character file paths and environment variables, file-backed mappings, map/unmap/flush/readback |
-| Thread and timer APIs | TLS allocation/set/get/free and waitable timer signaling |
+| Thread and timer APIs | TLS allocation/set/get/free, waitable timer signaling, and x86/x64 SRW/condition-variable synchronization |
 | Windows CNG | SHA-256 hashing; HMAC-SHA256 RFC 4231 known-answer; PBKDF2-HMAC-SHA1 RFC 6070 derivation; AES-CBC and authenticated AES-GCM known-answer encryption/decryption; Wine 10 x86/x64 RSA-2048 PKCS#1/PSS and ECDSA P-256/P-384 signing, public-key export/import, verification and tamper rejection; separate pinned Wine 11.0 x86/x64 lane for ECDSA P-521/SHA-384 and ECDH P-256/P-384/P-521 public-key export/import, reciprocal shared-secret agreement, SHA-256 KDF equality, and independent-peer separation (new lane pending CI) |
 | DPAPI | User-context protect/unprotect with optional entropy, description preservation, and plaintext round-trip verification |
 | WinINet | Direct HTTP GET, status query, and bounded response read against a local loopback server |

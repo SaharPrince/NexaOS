@@ -78,6 +78,7 @@ for fixture in \
     hello-x64.exe hello-x86.exe \
     dynamic-load-smoke-x64.exe dynamic-load-smoke-x86.exe \
     win32-api-x64.exe win32-api-x86.exe \
+    win32-kernel-runtime-x64.exe win32-kernel-runtime-x86.exe \
     cng-crypto-x64.exe cng-crypto-x86.exe \
     cng-rsa-signature-x64.exe cng-rsa-signature-x86.exe \
     named-pipe-ipc-x64.exe named-pipe-ipc-x86.exe \
@@ -1098,6 +1099,9 @@ run_architecture() {
         "$suffix" "$architecture" || true
     run_program "$label Win32 API suite" "$FIXTURE_DIR/win32-api-$suffix.exe" \
         "NEXAOS_WIN32_API_OK" "$prefix" "$architecture" || true
+    run_program "$label Win32 virtual memory/private heap/SRW lock/condition variable/InitOnce/interlocked suite" \
+        "$FIXTURE_DIR/win32-kernel-runtime-$suffix.exe" "NEXAOS_WIN32_KERNEL_RUNTIME_OK" \
+        "$prefix" "$architecture" || true
     run_program "$label CNG HMAC-SHA256/PBKDF2-HMAC-SHA1/AES-CBC/AES-GCM known-answer suite" \
         "$FIXTURE_DIR/cng-crypto-$suffix.exe" "NEXAOS_CNG_CRYPTO_OK" \
         "$prefix" "$architecture" || true
