@@ -86,7 +86,11 @@ class UmuGameDatabaseSnapshot:
 def normalize_game_title(value: str) -> str:
     if not isinstance(value, str):
         return ""
-    normalized = unicodedata.normalize("NFKC", value).casefold()
+    without_symbols = "".join(
+        character for character in value
+        if not unicodedata.category(character).startswith("S")
+    )
+    normalized = unicodedata.normalize("NFKC", without_symbols).casefold()
     return "".join(character for character in normalized if character.isalnum())
 
 
