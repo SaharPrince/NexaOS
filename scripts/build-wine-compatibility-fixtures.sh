@@ -111,8 +111,10 @@ i686-w64-mingw32-gcc -static -O2 "$SHELL_SOURCE" -lshell32 -lole32 -luuid -o "$O
 x86_64-w64-mingw32-gcc -static -O2 "$WINSOCK_SOURCE" -lws2_32 -o "$OUTPUT_DIR/winsock-loopback-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$WINSOCK_SOURCE" -lws2_32 -o "$OUTPUT_DIR/winsock-loopback-x86.exe"
 
-x86_64-w64-mingw32-gcc -static -O2 "$D3D8_SOURCE" -ld3d8 -luser32 -o "$OUTPUT_DIR/d3d8-x64.exe"
-i686-w64-mingw32-gcc -static -O2 "$D3D8_SOURCE" -ld3d8 -luser32 -o "$OUTPUT_DIR/d3d8-x86.exe"
+# D3D8 is resolved at runtime so the fixture does not depend on a MinGW
+# import library that is not shipped by all cross-compiler distributions.
+x86_64-w64-mingw32-gcc -static -O2 "$D3D8_SOURCE" -luser32 -o "$OUTPUT_DIR/d3d8-x64.exe"
+i686-w64-mingw32-gcc -static -O2 "$D3D8_SOURCE" -luser32 -o "$OUTPUT_DIR/d3d8-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x64.exe"
 i686-w64-mingw32-gcc -static -O2 "$D3D9_SOURCE" -ld3d9 -luser32 -o "$OUTPUT_DIR/d3d9-x86.exe"
 x86_64-w64-mingw32-gcc -static -O2 "$D3D10_SOURCE" -o "$OUTPUT_DIR/d3d10-x64.exe"

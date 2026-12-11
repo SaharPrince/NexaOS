@@ -40,8 +40,9 @@ compatibility would duplicate decades of work and delay real compatibility.
    WineD3D's legacy Direct3D 8 path, DXVK for Direct3D 9/10/11,
    VKD3D-Proton for Direct3D 12, or WineD3D for other appropriate workloads.
    GPU and driver capability checks are mandatory. The owned x86/x64 Direct3D 8
-   fixture validates device creation, clear, surface copy, pixel readback, and
-   presentation through WineD3D; it is not a DXVK test.
+   fixture resolves d3d8.dll with LoadLibraryW/GetProcAddress, then validates
+   device creation, clear, surface copy, pixel readback, and presentation
+   through WineD3D; it is not a DXVK test.
 6. **Compatibility intelligence** — exact application/game identifiers,
    version/build, architecture, runtime build, GPU/driver, required components,
    anti-cheat state, test evidence, source URL, and last verification date.

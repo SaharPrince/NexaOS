@@ -5,6 +5,8 @@
 
 #define D3D8_SUCCESS "NEXAOS_D3D8_RENDER_READBACK_OK"
 
+typedef IDirect3D8 *(WINAPI *Direct3DCreate8Function)(UINT);
+
 static int fail_hresult(const char *operation, HRESULT result) {
     fprintf(stderr, "%s failed (HRESULT 0x%08lx)\n",
             operation, (unsigned long)result);
@@ -12,6 +14,7 @@ static int fail_hresult(const char *operation, HRESULT result) {
 }
 
 int main(void) {
+    HMODULE d3d8_module = NULL;
     IDirect3D8 *direct3d = NULL;
     IDirect3DDevice8 *device = NULL;
     IDirect3DSurface8 *back_buffer = NULL;
@@ -22,7 +25,22 @@ int main(void) {
     int exit_code = 1;
     HRESULT result;
 
-    direct3d = Direct3DCreate8(D3D_SDK_VERSION);
+    d3d8_module = LoadLibraryW(L"d3d8.dll");
+    if (d3d8_module == NULL) {
+        fprintf(stderr, "LoadLibraryW(d3d8.dll) failed (error %lu)\n",
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+
+    Direct3DCreate8Function create_direct3d8 =
+        (Direct3DCreate8Function)GetProcAddress(d3d8_module, "Direct3DCreate8");
+    if (create_direct3d8 == NULL) {
+        fprintf(stderr, "GetProcAddress(Direct3DCreate8) failed (error %lu)\n",
+                (unsigned long)GetLastError());
+        goto cleanup;
+    }
+
+    direct3d = create_direct3d8(D3D_SDK_VERSION);
     if (direct3d == NULL) {
         fprintf(stderr, "Direct3DCreate8 returned NULL\n");
         goto cleanup;
@@ -138,6 +156,9 @@ cleanup:
     }
     if (direct3d != NULL) {
         IDirect3D8_Release(direct3d);
+    }
+    if (d3d8_module != NULL) {
+        FreeLibrary(d3d8_module);
     }
     return exit_code;
 }
