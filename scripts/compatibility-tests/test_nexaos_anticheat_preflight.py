@@ -89,7 +89,7 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
             (root / "sys/kernel/security/tpm0/binary_bios_measurements").unlink()
             checks = {item["key"]: item for item in build_report(root)["checks"]}
             self.assertEqual(checks["measured_boot_present"]["status"], "unknown")
-            self.assertIn("No readable non-empty", checks["measured_boot"]["detail"])
+            self.assertIn("No readable non-empty", checks["measured_boot_present"]["detail"])
 
     def test_json_report_is_machine_readable(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:
