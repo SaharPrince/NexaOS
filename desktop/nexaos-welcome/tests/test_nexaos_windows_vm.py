@@ -107,10 +107,15 @@ class WindowsVmHostPreflightTests(unittest.TestCase):
         self.assertFalse(status.host_ready)
 
     def test_missing_user_libvirt_socket_is_reported_without_starting_a_daemon(self) -> None:
-        status = self.inspect(runtime_dir=self.root / "empty-runtime")
+        version_checks: list[Path] = []
+        status = self.inspect(
+            runtime_dir=self.root / "empty-runtime",
+            libvirt_version_reader=lambda path: version_checks.append(path) or MIN_LIBVIRT_VERSION,
+        )
 
         self.assertEqual(status.state, "libvirt_session_unavailable")
         self.assertFalse(status.host_ready)
+        self.assertEqual(version_checks, [])
 
     def test_missing_required_tool_is_reported(self) -> None:
         (self.system / "xfreerdp3").unlink()

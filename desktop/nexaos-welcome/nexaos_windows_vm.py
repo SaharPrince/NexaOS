@@ -242,7 +242,7 @@ def inspect_windows_vm_host(
     libvirt_socket = bool(_libvirt_session_socket_available(selected_runtime_dir))
     libvirt_version = (
         libvirt_version_reader(virsh)
-        if virsh is not None and not missing_tools
+        if virsh is not None and libvirt_socket and not missing_tools
         else None
     )
 
@@ -262,6 +262,9 @@ def inspect_windows_vm_host(
     if missing_tools:
         state = "host_tools_missing"
         details = "Missing optional tools: " + ", ".join(missing_tools) + "."
+    elif not libvirt_socket:
+        state = "libvirt_session_unavailable"
+        details = "No existing per-user libvirt QEMU socket was found; the probe did not start a daemon."
     elif libvirt_version is None:
         state = "libvirt_version_unknown"
         details = "The active qemu:///session libvirt daemon version could not be verified."
@@ -275,9 +278,6 @@ def inspect_windows_vm_host(
     elif not kvm_ready:
         state = "kvm_unavailable"
         details = "The /dev/kvm character device is absent, unsafe, or not accessible to this user."
-    elif not libvirt_socket:
-        state = "libvirt_session_unavailable"
-        details = "No existing per-user libvirt QEMU socket was found; the probe did not start a daemon."
     else:
         low_resources = []
         if available_memory < MIN_AVAILABLE_MEMORY_BYTES:
