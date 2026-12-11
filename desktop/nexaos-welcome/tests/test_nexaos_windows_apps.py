@@ -86,7 +86,7 @@ class WindowsAppRegistryTests(unittest.TestCase):
         loaded = self.registry.get_application(app.app_id)
         self.assertEqual(loaded.anti_cheat, "easy_anti_cheat_linux_v2")
 
-        database = self.root / "registry" / "applications.json"
+        database = self.root / "applications.json"
         records = json.loads(database.read_text(encoding="utf-8"))
         records[0].pop("anti_cheat")
         database.write_text(json.dumps(records), encoding="utf-8")

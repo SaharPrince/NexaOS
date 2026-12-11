@@ -1402,6 +1402,7 @@ class WindowsAppManagerDialog(QDialog):
         self.winetricks_button = QPushButton("Windows components (Winetricks)…")
         self.remove_button = QPushButton("Remove shortcut")
         self.refresh_button = QPushButton("Refresh")
+        self.anticheat_readiness_button = QPushButton("Anti-cheat readiness…")
         self.close_button = QPushButton("Close")
         self.auto_install_button.clicked.connect(self.install_automatically)
         self.add_button.clicked.connect(self.add_application)
@@ -1413,6 +1414,7 @@ class WindowsAppManagerDialog(QDialog):
         self.winetricks_button.clicked.connect(self.open_winetricks)
         self.remove_button.clicked.connect(self.remove_selected)
         self.refresh_button.clicked.connect(self.refresh)
+        self.anticheat_readiness_button.clicked.connect(self.show_anticheat_readiness)
         self.close_button.clicked.connect(self.accept)
         actions.addWidget(self.auto_install_button)
         for button in (
@@ -1422,7 +1424,7 @@ class WindowsAppManagerDialog(QDialog):
             actions.addWidget(button)
         for button in (
             self.uninstall_button, self.configure_button, self.winetricks_button,
-            self.refresh_button, self.close_button,
+            self.anticheat_readiness_button, self.refresh_button, self.close_button,
         ):
             tools.addWidget(button)
         layout.addLayout(actions)
@@ -1762,6 +1764,35 @@ class WindowsAppManagerDialog(QDialog):
             return
         self.refresh()
         QMessageBox.information(self, "Windows Applications", f"'{app.name}' was added.")
+
+    def show_anticheat_readiness(self) -> None:
+        """Show read-only local EAC Linux v2 readiness; never changes host security."""
+        try:
+            from nexaos_anticheat_readiness import build_report
+            report = build_report()
+        except (ImportError, OSError, ValueError) as error:
+            QMessageBox.warning(
+                self,
+                "Anti-cheat readiness unavailable",
+                f"NexaOS could not inspect local EAC Linux v2 readiness: {error}",
+            )
+            return
+        lines = [
+            f"Overall state: {report['status'].replace('_', ' ').title()}",
+            "",
+        ]
+        for item in report["checks"]:
+            lines.append(f"[{item['status'].upper()}] {item['label']}: {item['detail']}")
+        lines.extend((
+            "",
+            "This is a read-only local check, not Epic attestation or publisher approval.",
+            "NexaOS does not change Secure Boot, TPM, kernel settings, or install vendor anti-cheat services.",
+        ))
+        message = "\n".join(lines)
+        if report["status"] == "blocked":
+            QMessageBox.warning(self, "EAC Linux v2 host readiness", message)
+        else:
+            QMessageBox.information(self, "EAC Linux v2 host readiness", message)
 
     def update_selected_anti_cheat_profile(self) -> None:
         app = self._selected_application()
