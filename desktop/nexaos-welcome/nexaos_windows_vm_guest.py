@@ -709,6 +709,7 @@ class WindowsVmRemoteAppAdapter:
             f"/u:{username}",
             "/sec:nla",
             "/cert:tofu",
+            "/clipboard:direction-to:off,files-to:off",
             f"/p:{password}",
         ]
         if domain is not None:

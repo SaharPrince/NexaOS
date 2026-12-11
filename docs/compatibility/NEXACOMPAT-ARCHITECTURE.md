@@ -193,7 +193,8 @@ The RemoteApp client requires FreeRDP 3's `/args-from:stdin` channel. Username,
 password, and domain arguments are sent over a private stdin pipe rather than
 being placed in the process command line. NLA is mandatory and certificate
 trust uses explicit trust-on-first-use; certificate verification cannot be
-disabled. The only accepted RemoteApp target is a restricted server-published
+disabled. RDP clipboard and file-clipboard redirection are explicitly disabled
+by default. The only accepted RemoteApp target is a restricted server-published
 alias of the form `||Alias`; arbitrary command lines and paths are rejected.
 The guest must publish the application using a Windows edition and Remote
 Desktop Services configuration that is properly licensed. Ordinary RDP

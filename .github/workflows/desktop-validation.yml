@@ -57,6 +57,8 @@ jobs:
       - name: Validate scripts, Python modules, package list, and desktop assets
         run: |
           bash -n scripts/build-live-image.sh
+          grep -Fq 'nexaos_windows_vm.py' scripts/build-live-image.sh
+          grep -Fq 'nexaos_windows_vm_guest.py' scripts/build-live-image.sh
           bash -n scripts/smoke-boot-live-image.sh
           bash -n scripts/test-wine-compatibility.sh
           bash -n scripts/build-wine-compatibility-fixtures.sh

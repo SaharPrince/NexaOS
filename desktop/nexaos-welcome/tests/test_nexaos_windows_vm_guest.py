@@ -294,6 +294,7 @@ class WindowsVmRemoteAppAdapterTests(unittest.TestCase):
         self.assertIn(b"/p:private password\n", kwargs["input"])
         self.assertIn(b"/sec:nla\n", kwargs["input"])
         self.assertIn(b"/cert:tofu\n", kwargs["input"])
+        self.assertIn(b"/clipboard:direction-to:off,files-to:off\n", kwargs["input"])
         self.assertIn(b"/auth-only\n", kwargs["input"])
         self.assertEqual(auth.profile_id, "office-main")
 
@@ -337,6 +338,7 @@ class WindowsVmRemoteAppAdapterTests(unittest.TestCase):
         )
         self.assertEqual(self.process.stdin.data and self.process.stdin.closed, True)
         self.assertIn(b"/app:program:||OfficeWord\n", self.process.stdin.data)
+        self.assertIn(b"/clipboard:direction-to:off,files-to:off\n", self.process.stdin.data)
         self.assertIn(b"/p:private password\n", self.process.stdin.data)
         self.assertTrue(self.process.stdin.closed)
 
