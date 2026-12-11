@@ -236,6 +236,8 @@ mod tests {
                 "host": {
                     "secure_boot_enabled": "pass",
                     "recognized_signing_key": "pass",
+                    "kernel_signed_by_recognized_key": "pass",
+                    "loaded_modules_signed_by_recognized_key": "pass",
                     "tpm2_enabled": "pass",
                     "measured_boot_present": "pass",
                     "iommu_enabled": "pass",
@@ -283,6 +285,8 @@ mod tests {
                 "host": {
                     "secure_boot_enabled": "pass",
                     "recognized_signing_key": "unknown",
+                    "kernel_signed_by_recognized_key": "pass",
+                    "loaded_modules_signed_by_recognized_key": "pass",
                     "tpm2_enabled": "pass",
                     "measured_boot_present": "pass",
                     "iommu_enabled": "pass",

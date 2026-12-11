@@ -378,6 +378,8 @@ class NexaCompatClientTests(unittest.TestCase):
         host = {
             "secure_boot_enabled": "pass",
             "recognized_signing_key": "unknown",
+            "kernel_signed_by_recognized_key": "unknown",
+            "loaded_modules_signed_by_recognized_key": "unknown",
             "tpm2_enabled": "pass",
             "measured_boot_present": "unknown",
             "iommu_enabled": "pass",

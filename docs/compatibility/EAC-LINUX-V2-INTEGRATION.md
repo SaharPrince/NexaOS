@@ -14,18 +14,20 @@ The Rust policy module is engine/nexa-compat/src/anti_cheat.rs. It is a fail-clo
 The host readiness record carries separate pass/fail/unknown evidence for:
 
 1. UEFI Secure Boot enabled.
-2. The Secure Boot/module-signing key is on Epic's currently recognized list.
-3. TPM 2.0 present and enabled.
-4. Measured boot records available.
-5. IOMMU enabled.
-6. IOMMU passthrough disabled.
-7. Kernel Lockdown integrity mode active.
-8. Kexec disabled.
-9. BPF LSM active.
-10. systemd available for the vendor service.
-11. Epic's vendor service installed through its supported setup.
+2. The Secure Boot and module-signing certificates are on Epic's currently recognized list.
+3. The running kernel is signed by a recognized key.
+4. Every loaded kernel module, including out-of-tree drivers, is signed by a recognized key.
+5. TPM 2.0 present and enabled.
+6. Measured boot records available and suitable for vendor attestation.
+7. IOMMU enabled.
+8. IOMMU passthrough disabled.
+9. Kernel Lockdown integrity mode active.
+10. Kexec disabled.
+11. BPF LSM active.
+12. systemd available for the vendor service.
+13. Epic's vendor service installed through its supported setup.
 
-An unknown result never passes. A recognized key is not inferred from a distribution name, key subject string, or Secure Boot being enabled. The detector must verify the actual signing chain against Epic's current recognized-key data before returning pass.
+An unknown result never passes. A recognized key is not inferred from a distribution name, key subject string, or Secure Boot being enabled. The detector currently reports kernel and loaded-module signing as unknown because it does not yet validate every signature and signer against Epic's current list. Those are deliberate launch blockers, not assumed passes.
 
 The missing vendor service has its own needs_eac_linux_v2_service_setup state. NexaOS does not create a replacement service, download a substitute binary, or replace vendor-owned eBPF logic. The supported game/launcher setup must install and maintain the official service.
 

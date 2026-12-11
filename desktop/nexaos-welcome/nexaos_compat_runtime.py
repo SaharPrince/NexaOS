@@ -324,6 +324,8 @@ class NexaCompatClient:
             expected_host_keys = {
                 "secure_boot_enabled",
                 "recognized_signing_key",
+                "kernel_signed_by_recognized_key",
+                "loaded_modules_signed_by_recognized_key",
                 "tpm2_enabled",
                 "measured_boot_present",
                 "iommu_enabled",

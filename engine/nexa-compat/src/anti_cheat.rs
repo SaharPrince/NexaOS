@@ -27,6 +27,8 @@ pub enum EvidenceState {
 pub enum EacLinuxV2Gate {
     SecureBootEnabled,
     RecognizedSigningKey,
+    KernelSignedByRecognizedKey,
+    LoadedModulesSignedByRecognizedKey,
     Tpm2Enabled,
     MeasuredBootPresent,
     IommuEnabled,
@@ -45,6 +47,8 @@ pub enum EacLinuxV2Gate {
 pub struct EacLinuxV2HostReadiness {
     pub secure_boot_enabled: EvidenceState,
     pub recognized_signing_key: EvidenceState,
+    pub kernel_signed_by_recognized_key: EvidenceState,
+    pub loaded_modules_signed_by_recognized_key: EvidenceState,
     pub tpm2_enabled: EvidenceState,
     pub measured_boot_present: EvidenceState,
     pub iommu_enabled: EvidenceState,
@@ -84,6 +88,14 @@ impl EacLinuxV2HostReadiness {
             (
                 EacLinuxV2Gate::RecognizedSigningKey,
                 self.recognized_signing_key,
+            ),
+            (
+                EacLinuxV2Gate::KernelSignedByRecognizedKey,
+                self.kernel_signed_by_recognized_key,
+            ),
+            (
+                EacLinuxV2Gate::LoadedModulesSignedByRecognizedKey,
+                self.loaded_modules_signed_by_recognized_key,
             ),
             (EacLinuxV2Gate::Tpm2Enabled, self.tpm2_enabled),
             (
@@ -254,6 +266,8 @@ mod tests {
         EacLinuxV2HostReadiness {
             secure_boot_enabled: EvidenceState::Pass,
             recognized_signing_key: EvidenceState::Pass,
+            kernel_signed_by_recognized_key: EvidenceState::Pass,
+            loaded_modules_signed_by_recognized_key: EvidenceState::Pass,
             tpm2_enabled: EvidenceState::Pass,
             measured_boot_present: EvidenceState::Pass,
             iommu_enabled: EvidenceState::Pass,
@@ -294,6 +308,25 @@ mod tests {
         assert_eq!(plan.backend, Some(BackendKind::UmuProton));
         assert_eq!(plan.graphics, Some(GraphicsPath::Vkd3dProton));
         assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn unverified_kernel_and_loaded_module_signatures_never_pass_eac_v2() {
+        let mut host = ready_host();
+        host.kernel_signed_by_recognized_key = EvidenceState::Unknown;
+        host.loaded_modules_signed_by_recognized_key = EvidenceState::Unknown;
+        let assessment = host.assess();
+        assert_eq!(
+            assessment.status,
+            EacLinuxV2ReadinessStatus::NeedsHostVerification
+        );
+        assert_eq!(
+            assessment.unverified,
+            vec![
+                EacLinuxV2Gate::KernelSignedByRecognizedKey,
+                EacLinuxV2Gate::LoadedModulesSignedByRecognizedKey,
+            ]
+        );
     }
 
     #[test]

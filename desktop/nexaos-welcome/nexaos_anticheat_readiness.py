@@ -208,6 +208,14 @@ def collect_checks(root: Path = Path("/")) -> tuple[Check, ...]:
             "recognized_signing_key", "Epic-recognized signing key", "unknown",
             "The active boot chain and module-signing certificates must be matched against Epic's current well-known key list.",
         ),
+        Check(
+            "kernel_signed_by_recognized_key", "Running kernel signed by a recognized key", "unknown",
+            "The running kernel signature must be verified against Epic's well-known key list; Secure Boot alone does not prove this.",
+        ),
+        Check(
+            "loaded_modules_signed_by_recognized_key", "Loaded kernel modules signed by recognized keys", "unknown",
+            "Every loaded kernel module, including out-of-tree drivers, must be checked against the required signing chain.",
+        ),
         _systemd(root),
         Check(
             "vendor_service_installed", "EAC vendor service", "unknown",
@@ -222,6 +230,8 @@ def collect_eac_linux_v2_host_readiness(root: Path = Path("/")) -> dict[str, str
     return {
         "secure_boot_enabled": values["secure_boot"],
         "recognized_signing_key": values["recognized_signing_key"],
+        "kernel_signed_by_recognized_key": values["kernel_signed_by_recognized_key"],
+        "loaded_modules_signed_by_recognized_key": values["loaded_modules_signed_by_recognized_key"],
         "tpm2_enabled": values["tpm2"],
         "measured_boot_present": values["measured_boot_present"],
         "iommu_enabled": values["iommu_enabled"],

@@ -104,6 +104,8 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
                 {
                     "secure_boot_enabled",
                     "recognized_signing_key",
+                    "kernel_signed_by_recognized_key",
+                    "loaded_modules_signed_by_recognized_key",
                     "tpm2_enabled",
                     "measured_boot_present",
                     "iommu_enabled",
@@ -117,6 +119,8 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
             )
             self.assertTrue(all(value in {"pass", "fail", "unknown"} for value in host.values()))
             self.assertEqual(host["recognized_signing_key"], "unknown")
+            self.assertEqual(host["kernel_signed_by_recognized_key"], "unknown")
+            self.assertEqual(host["loaded_modules_signed_by_recognized_key"], "unknown")
             self.assertEqual(host["measured_boot_present"], "unknown")
             self.assertEqual(host["vendor_service_installed"], "unknown")
 
