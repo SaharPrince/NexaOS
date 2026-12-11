@@ -915,7 +915,6 @@ class WindowsAppRunnerTests(unittest.TestCase):
             executable,
             self.prefix.name,
             self.prefix.architecture,
-            anti_cheat="not_required",
         )
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
             self.runner.launch_application(app, self.prefix)

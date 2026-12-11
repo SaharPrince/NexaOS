@@ -965,9 +965,14 @@ class WindowsAppRunner:
                 "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
             )
 
+        anti_cheat_requirement = (
+            known_profile.anti_cheat_profile
+            if known_profile is not None and known_profile.anti_cheat_profile is not None
+            else app.anti_cheat
+        )
         plan = self._ensure_compatibility_plan(
             hints.graphics_requirement,
-            anti_cheat=app.anti_cheat,
+            anti_cheat=anti_cheat_requirement,
         )
         if plan.backend == "wine":
             wine = self._resolve_wine()
@@ -1672,24 +1677,32 @@ class WindowsAppManagerDialog(QDialog):
                 return
 
         candidate = result.candidates[options.index(selected_option)]
-        profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
-        selected_profile, accepted = QInputDialog.getItem(
-            self,
-            "Set anti-cheat compatibility",
-            "Choose the known anti-cheat requirement for this application. Unknown is the safe default; community status does not prove publisher authorization.",
-            profile_labels,
-            0,
-            False,
+        known_profile = (
+            lookup_known_app_profile(result.app_name)
+            or lookup_known_app_profile(candidate.name)
+            or lookup_known_app_profile(Path(candidate.executable).stem)
         )
-        if not accepted:
-            self.status_label.setText(
-                f"'{result.app_name}' is installed in '{result.prefix.name}', but registration was cancelled."
+        if known_profile is not None and known_profile.wine_allowed and known_profile.anti_cheat_profile:
+            anti_cheat = known_profile.anti_cheat_profile
+        else:
+            profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+            selected_profile, accepted = QInputDialog.getItem(
+                self,
+                "Set anti-cheat compatibility",
+                "Choose the known anti-cheat requirement for this application. Unknown is the safe default; community status does not prove publisher authorization.",
+                profile_labels,
+                0,
+                False,
             )
-            return
-        anti_cheat = next(
-            key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-            if label == selected_profile
-        )
+            if not accepted:
+                self.status_label.setText(
+                    f"'{result.app_name}' is installed in '{result.prefix.name}', but registration was cancelled."
+                )
+                return
+            anti_cheat = next(
+                key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
+                if label == selected_profile
+            )
         try:
             app = self.registry.add_application(
                 result.app_name, candidate.executable,
@@ -1777,7 +1790,7 @@ class WindowsAppManagerDialog(QDialog):
         )
         if not accepted:
             return
-        known_profile = lookup_known_app_profile(name)
+        known_profile = lookup_known_app_profile(name) or lookup_known_app_profile(path.stem)
         if known_profile is not None and not known_profile.wine_allowed:
             QMessageBox.warning(
                 self,
@@ -1785,21 +1798,24 @@ class WindowsAppManagerDialog(QDialog):
                 known_profile.policy_message,
             )
             return
-        profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
-        selected_profile, accepted = QInputDialog.getItem(
-            self,
-            "Set anti-cheat compatibility",
-            "Choose the known anti-cheat requirement. Unknown is the safe default; do not select 'no anti-cheat' for a game unless that is verified.",
-            profile_labels,
-            0,
-            False,
-        )
-        if not accepted:
-            return
-        anti_cheat = next(
-            key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-            if label == selected_profile
-        )
+        if known_profile is not None and known_profile.wine_allowed and known_profile.anti_cheat_profile:
+            anti_cheat = known_profile.anti_cheat_profile
+        else:
+            profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+            selected_profile, accepted = QInputDialog.getItem(
+                self,
+                "Set anti-cheat compatibility",
+                "Choose the known anti-cheat requirement. Unknown is the safe default; do not select 'no anti-cheat' for a game unless that is verified.",
+                profile_labels,
+                0,
+                False,
+            )
+            if not accepted:
+                return
+            anti_cheat = next(
+                key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
+                if label == selected_profile
+            )
         try:
             app = self.registry.add_application(
                 name, path, prefix.name, prefix.architecture, anti_cheat=anti_cheat
