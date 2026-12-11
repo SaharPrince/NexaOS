@@ -35,6 +35,7 @@ pub enum BackendKind {
     Wine,
     SteamProton,
     UmuProton,
+    WindowsVm,
 }
 
 /// Graphics requirements declared by a trusted application profile.
@@ -78,6 +79,9 @@ pub struct BackendAvailability {
     pub wine_d3d_available: bool,
     pub dxvk_available: bool,
     pub vkd3d_proton_available: bool,
+    /// Set only after a managed Windows guest has authenticated via NLA.
+    #[serde(default)]
+    pub windows_vm_session_authenticated: bool,
 }
 
 impl BackendAvailability {
@@ -87,7 +91,13 @@ impl BackendAvailability {
             wine_d3d_available: false,
             dxvk_available: false,
             vkd3d_proton_available: false,
+            windows_vm_session_authenticated: false,
         }
+    }
+
+    pub const fn with_windows_vm_session(mut self, authenticated: bool) -> Self {
+        self.windows_vm_session_authenticated = authenticated;
+        self
     }
 
     pub const fn with_graphics(
@@ -121,7 +131,11 @@ impl RuntimeInventory {
         // Select the first adapter that can satisfy this workload's declared
         // graphics requirements. A Wine installation that lacks VKD3D must not
         // prevent a capable UMU/Proton adapter from being selected.
-        let selected = self.select_backend(request.graphics, request.anti_cheat);
+        let selected = self.select_backend(
+            request.graphics,
+            request.anti_cheat,
+            request.prefer_windows_vm,
+        );
         let backend = selected.map(|(kind, _)| kind);
         let graphics = selected.map(|(_, path)| path);
 
@@ -135,7 +149,12 @@ impl RuntimeInventory {
             AntiCheatRequirement::Unknown => PlanStatus::NeedsAntiCheatVerification,
             AntiCheatRequirement::EasyAntiCheatLinuxV2 => PlanStatus::NeedsEacLinuxV2Verification,
             AntiCheatRequirement::NotRequired => {
-                if self.backends.is_empty() {
+                if self.backends.is_empty()
+                    || self.backends.iter().all(|candidate| {
+                        candidate.kind == BackendKind::WindowsVm
+                            && !candidate.windows_vm_session_authenticated
+                    })
+                {
                     PlanStatus::BackendUnavailable
                 } else if backend.is_none() || graphics.is_none() {
                     PlanStatus::GraphicsRuntimeUnavailable
@@ -172,6 +191,7 @@ impl RuntimeInventory {
         &self,
         requirement: GraphicsRequirement,
         anti_cheat: AntiCheatRequirement,
+        prefer_windows_vm: bool,
     ) -> Option<(BackendKind, GraphicsPath)> {
         // Every adapter serves the same Windows workload. For ordinary apps,
         // prefer the lighter direct Wine path. Publisher-enabled user-mode
@@ -182,18 +202,23 @@ impl RuntimeInventory {
             BackendKind::Wine,
             BackendKind::UmuProton,
             BackendKind::SteamProton,
+            BackendKind::WindowsVm,
+        ];
+        const WINDOWS_VM_PREFERRED: &[BackendKind] = &[
+            BackendKind::WindowsVm,
+            BackendKind::Wine,
+            BackendKind::UmuProton,
+            BackendKind::SteamProton,
         ];
         const ANTICHEAT_PREFERRED: &[BackendKind] = &[
             BackendKind::UmuProton,
             BackendKind::SteamProton,
             BackendKind::Wine,
         ];
-        let preferred = if matches!(
-            anti_cheat,
-            AntiCheatRequirement::UserModeLinuxModuleEnabled
-                | AntiCheatRequirement::EasyAntiCheatLinuxV2
-        ) {
+        let preferred = if anti_cheat != AntiCheatRequirement::NotRequired {
             ANTICHEAT_PREFERRED
+        } else if prefer_windows_vm {
+            WINDOWS_VM_PREFERRED
         } else {
             GENERAL_PREFERRED
         };
@@ -203,6 +228,13 @@ impl RuntimeInventory {
                 .iter()
                 .find(|candidate| candidate.kind == *kind)
                 .and_then(|candidate| {
+                    if *kind == BackendKind::WindowsVm
+                        && (anti_cheat != AntiCheatRequirement::NotRequired
+                            || requirement != GraphicsRequirement::None
+                            || !candidate.windows_vm_session_authenticated)
+                    {
+                        return None;
+                    }
                     select_graphics(candidate, requirement).map(|path| (*kind, path))
                 })
         })
@@ -239,6 +271,8 @@ pub struct CompatibilityRequest {
     pub workload: WorkloadKind,
     pub graphics: GraphicsRequirement,
     pub anti_cheat: AntiCheatRequirement,
+    #[serde(default)]
+    pub prefer_windows_vm: bool,
 }
 
 /// Why a plan may or may not be launched.
@@ -283,6 +317,7 @@ mod tests {
             workload,
             graphics,
             anti_cheat,
+            prefer_windows_vm: false,
         }
     }
 
@@ -505,6 +540,81 @@ mod tests {
             AntiCheatRequirement::KernelModeDriverRequired,
         ));
         assert_eq!(plan.status, PlanStatus::BlockedKernelModeAntiCheat);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn windows_vm_is_selected_only_when_explicitly_preferred_and_authenticated() {
+        let wine = ready_backend(BackendKind::Wine);
+        let vm = BackendAvailability::new(BackendKind::WindowsVm)
+            .with_windows_vm_session(true);
+        let inventory = RuntimeInventory::new(vec![wine, vm]);
+        let mut vm_request = request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::NotRequired,
+        );
+        vm_request.prefer_windows_vm = true;
+
+        let vm_plan = inventory.plan(vm_request);
+        assert_eq!(vm_plan.status, PlanStatus::Ready);
+        assert_eq!(vm_plan.backend, Some(BackendKind::WindowsVm));
+        assert!(vm_plan.launch_permitted);
+
+        let default_plan = inventory.plan(request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::NotRequired,
+        ));
+        assert_eq!(default_plan.backend, Some(BackendKind::Wine));
+    }
+
+    #[test]
+    fn windows_vm_is_never_selected_for_graphics_or_anti_cheat_workloads() {
+        let vm = BackendAvailability::new(BackendKind::WindowsVm)
+            .with_windows_vm_session(true);
+        let inventory = RuntimeInventory::new(vec![vm]);
+
+        let mut graphics_request = request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::Direct3d12,
+            AntiCheatRequirement::NotRequired,
+        );
+        graphics_request.prefer_windows_vm = true;
+        let graphics_plan = inventory.plan(graphics_request);
+        assert_eq!(graphics_plan.status, PlanStatus::GraphicsRuntimeUnavailable);
+        assert!(!graphics_plan.launch_permitted);
+
+        for anti_cheat in [
+            AntiCheatRequirement::Unknown,
+            AntiCheatRequirement::UserModeLinuxModuleEnabled,
+            AntiCheatRequirement::EasyAntiCheatLinuxV2,
+            AntiCheatRequirement::PublisherEnablementRequired,
+            AntiCheatRequirement::KernelModeDriverRequired,
+        ] {
+            let mut request = request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::None,
+                anti_cheat,
+            );
+            request.prefer_windows_vm = true;
+            let plan = inventory.plan(request);
+            assert_ne!(plan.backend, Some(BackendKind::WindowsVm));
+            assert!(!plan.launch_permitted);
+        }
+    }
+
+    #[test]
+    fn unverified_windows_vm_cannot_be_selected() {
+        let vm = BackendAvailability::new(BackendKind::WindowsVm);
+        let mut vm_request = request(
+            WorkloadKind::WindowsApplication,
+            GraphicsRequirement::None,
+            AntiCheatRequirement::NotRequired,
+        );
+        vm_request.prefer_windows_vm = true;
+        let plan = RuntimeInventory::new(vec![vm]).plan(vm_request);
+        assert_eq!(plan.status, PlanStatus::BackendUnavailable);
         assert!(!plan.launch_permitted);
     }
 

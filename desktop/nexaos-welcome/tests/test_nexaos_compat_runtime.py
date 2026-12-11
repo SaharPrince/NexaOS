@@ -209,6 +209,97 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(plan.status, "needs_anti_cheat_verification")
         self.assertFalse(plan.launch_permitted)
 
+    def test_authenticated_windows_vm_can_be_preferred_inside_the_unified_workload_plan(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        wine = system / "wine"
+        wine.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        wine.chmod(0o700)
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertTrue(payload["request"]["prefer_windows_vm"])
+            vm = next(
+                item for item in payload["inventory"]["backends"]
+                if item["kind"] == "windows_vm"
+            )
+            self.assertTrue(vm["windows_vm_session_authenticated"])
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "ready",
+                        "backend": "windows_vm",
+                        "graphics": "none",
+                        "launch_permitted": True,
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_windows_workload(
+            home=self.root / "home",
+            anti_cheat="not_required",
+            system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, None),
+            windows_vm_session_authenticated=True,
+            prefer_windows_vm=True,
+        )
+        self.assertEqual(plan.backend, "windows_vm")
+        self.assertTrue(plan.launch_permitted)
+
+    def test_windows_vm_is_not_planned_without_authenticated_guest_session(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        wine = system / "wine"
+        wine.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        wine.chmod(0o700)
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertFalse(payload["request"]["prefer_windows_vm"])
+            self.assertNotIn(
+                "windows_vm",
+                [item["kind"] for item in payload["inventory"]["backends"]],
+            )
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "ready",
+                        "backend": "wine",
+                        "graphics": "none",
+                        "launch_permitted": True,
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_windows_workload(
+            home=self.root / "home",
+            anti_cheat="not_required",
+            system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, None),
+        )
+        self.assertEqual(plan.backend, "wine")
+
+    def test_windows_vm_cannot_be_enabled_for_unknown_or_anti_cheat_workloads(self) -> None:
+        client = NexaCompatClient(
+            self.helper,
+            process_runner=lambda *_args, **_kwargs: self.fail("Policy must reject before execution."),
+        )
+        with self.assertRaisesRegex(NexaCompatError, "anti-cheat"):
+            client.plan_windows_workload(
+                home=self.root / "home",
+                anti_cheat="unknown",
+                windows_vm_session_authenticated=True,
+                prefer_windows_vm=True,
+            )
+
     def test_non_steam_planning_uses_the_umu_adapter(self) -> None:
         system = self.root / "system"
         system.mkdir()
