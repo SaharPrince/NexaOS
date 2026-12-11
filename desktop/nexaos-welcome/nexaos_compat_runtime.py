@@ -201,6 +201,7 @@ class NexaCompatClient:
         graphics: str,
         anti_cheat: str,
         backends: list[dict[str, object]],
+        eac_linux_v2: dict[str, object] | None = None,
     ) -> CompatibilityPlan:
         legacy_workloads = {"desktop_application", "steam_game", "non_steam_game"}
         if workload in legacy_workloads:
@@ -228,6 +229,8 @@ class NexaCompatClient:
             },
             "inventory": {"backends": backends},
         }
+        if eac_linux_v2 is not None:
+            payload["eac_linux_v2"] = eac_linux_v2
         helper = self._resolve_helper()
         environment = {
             "HOME": str(Path.home()),
@@ -287,6 +290,8 @@ class NexaCompatClient:
         system_path: str = SYSTEM_PATH,
         runtime_components: UpstreamRuntimeComponents | None = None,
         runtime_manager: NexaRuntimeManager | None = None,
+        eac_linux_v2_host: dict[str, str] | None = None,
+        publisher_evidence: dict[str, object] | None = None,
     ) -> CompatibilityPlan:
         """Plan any Windows executable through the common direct-execution policy.
 
@@ -304,8 +309,61 @@ class NexaCompatClient:
             backend for backend in inventory
             if backend["kind"] in {"wine", "umu_proton"}
         ]
+        eac_profile = None
+        if anti_cheat == "easy_anti_cheat_linux_v2":
+            if eac_linux_v2_host is None:
+                try:
+                    from nexaos_anticheat_readiness import (
+                        collect_eac_linux_v2_host_readiness,
+                    )
+                    eac_linux_v2_host = collect_eac_linux_v2_host_readiness()
+                except (ImportError, OSError, ValueError) as error:
+                    raise NexaCompatError(
+                        "The read-only EAC Linux v2 host detector is unavailable; launch is blocked."
+                    ) from error
+            expected_host_keys = {
+                "secure_boot_enabled",
+                "recognized_signing_key",
+                "tpm2_enabled",
+                "measured_boot_present",
+                "iommu_enabled",
+                "iommu_passthrough_disabled",
+                "kernel_lockdown_integrity",
+                "kexec_disabled",
+                "bpf_lsm_active",
+                "systemd_available",
+                "vendor_service_installed",
+            }
+            if (
+                not isinstance(eac_linux_v2_host, dict)
+                or set(eac_linux_v2_host) != expected_host_keys
+                or any(value not in {"pass", "fail", "unknown"} for value in eac_linux_v2_host.values())
+            ):
+                raise NexaCompatError(
+                    "The EAC Linux v2 host-readiness report has an invalid schema; launch is blocked."
+                )
+            # Community catalogue statuses and manually entered URLs are not
+            # publisher authorization. Until a verified vendor profile store
+            # supplies evidence, the only safe default is Unknown.
+            selected_publisher = publisher_evidence or {"unknown": None}
+            if (
+                not isinstance(selected_publisher, dict)
+                or len(selected_publisher) != 1
+                or next(iter(selected_publisher)) not in {"unknown", "not_enabled", "confirmed"}
+            ):
+                raise NexaCompatError(
+                    "The EAC Linux v2 publisher-evidence profile is invalid; launch is blocked."
+                )
+            eac_profile = {
+                "host": eac_linux_v2_host,
+                "publisher": selected_publisher,
+            }
         return self._run_plan(
-            "windows_application", graphics, anti_cheat, direct_backends
+            "windows_application",
+            graphics,
+            anti_cheat,
+            direct_backends,
+            eac_linux_v2=eac_profile,
         )
 
     def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from nexaos_anticheat_preflight import build_report
+from nexaos_anticheat_preflight import build_report, collect_eac_linux_v2_host_readiness
 
 
 class EacLinuxV2PreflightTests(unittest.TestCase):
@@ -94,6 +94,31 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
             report = build_report(self.make_root(Path(temporary)))
             encoded = json.dumps(report)
             self.assertEqual(json.loads(encoded)["profile"], "easy_anti_cheat_linux_v2")
+
+
+    def test_host_readiness_matches_every_rust_policy_field(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:
+            host = collect_eac_linux_v2_host_readiness(self.make_root(Path(temporary)))
+            self.assertEqual(
+                set(host),
+                {
+                    "secure_boot_enabled",
+                    "recognized_signing_key",
+                    "tpm2_enabled",
+                    "measured_boot_present",
+                    "iommu_enabled",
+                    "iommu_passthrough_disabled",
+                    "kernel_lockdown_integrity",
+                    "kexec_disabled",
+                    "bpf_lsm_active",
+                    "systemd_available",
+                    "vendor_service_installed",
+                },
+            )
+            self.assertTrue(all(value in {"pass", "fail", "unknown"} for value in host.values()))
+            self.assertEqual(host["recognized_signing_key"], "unknown")
+            self.assertEqual(host["measured_boot_present"], "unknown")
+            self.assertEqual(host["vendor_service_installed"], "unknown")
 
     def test_report_never_authorizes_game_launch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:

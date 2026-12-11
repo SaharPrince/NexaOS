@@ -358,6 +358,90 @@ class NexaCompatClientTests(unittest.TestCase):
         self.assertEqual(plan.backend, "umu_proton")
         self.assertTrue(plan.launch_permitted)
 
+
+    def test_eac_v2_workload_passes_fail_closed_host_and_unknown_publisher_evidence(self) -> None:
+        system = self.root / "system"
+        system.mkdir()
+        umu = system / "umu-run"
+        umu.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        umu.chmod(0o700)
+
+        class Runtime:
+            @staticmethod
+            def verified_umu_executable() -> Path:
+                return umu
+
+            @staticmethod
+            def host_supports_vulkan_13() -> bool:
+                return True
+
+        host = {
+            "secure_boot_enabled": "pass",
+            "recognized_signing_key": "unknown",
+            "tpm2_enabled": "pass",
+            "measured_boot_present": "unknown",
+            "iommu_enabled": "pass",
+            "iommu_passthrough_disabled": "pass",
+            "kernel_lockdown_integrity": "pass",
+            "kexec_disabled": "pass",
+            "bpf_lsm_active": "pass",
+            "systemd_available": "pass",
+            "vendor_service_installed": "unknown",
+        }
+
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(
+                payload["request"]["anti_cheat"], "easy_anti_cheat_linux_v2"
+            )
+            self.assertEqual(payload["eac_linux_v2"]["host"], host)
+            self.assertEqual(
+                payload["eac_linux_v2"]["publisher"], {"unknown": None}
+            )
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "needs_eac_linux_v2_verification",
+                        "backend": None,
+                        "graphics": None,
+                        "launch_permitted": False,
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        plan = client.plan_windows_workload(
+            home=self.root / "home",
+            anti_cheat="easy_anti_cheat_linux_v2",
+            system_path=str(system),
+            runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
+            runtime_manager=Runtime(),
+            eac_linux_v2_host=host,
+        )
+        self.assertEqual(plan.status, "needs_eac_linux_v2_verification")
+        self.assertFalse(plan.launch_permitted)
+
+    def test_eac_v2_rejects_incomplete_host_schema_before_policy_execution(self) -> None:
+        client = NexaCompatClient(self.helper, process_runner=lambda *_a, **_k: self.fail(
+            "An incomplete EAC v2 report must not reach the policy engine."
+        ))
+        with self.assertRaisesRegex(NexaCompatError, "host-readiness report"):
+            client.plan_windows_workload(
+                anti_cheat="easy_anti_cheat_linux_v2",
+                eac_linux_v2_host={"secure_boot_enabled": "pass"},
+                publisher_evidence={"unknown": None},
+                home=self.root / "home",
+                system_path=str(self.root / "system"),
+                runtime_components=UpstreamRuntimeComponents(None, None, "1.4.4-1"),
+                runtime_manager=SimpleNamespace(
+                    verified_umu_executable=lambda: None,
+                    host_supports_vulkan_13=lambda: True,
+                ),
+            )
+
     def test_direct3d8_legacy_graphics_requirement_reaches_policy_core(self) -> None:
         system = self.root / "system"
         system.mkdir()
