@@ -167,6 +167,54 @@ user-facing launcher products. Any per-title anti-cheat fact remains
 evidence-driven and requires publisher confirmation where applicable.
 
 ## Optional Windows VM host preflight
+## Managed Windows guest and RemoteApp path
+
+The optional VM integration now creates a per-user libvirt guest through
+`qemu:///session`. It uses a user-supplied Windows installation ISO and
+requires an explicit confirmation that the user has the right to install and
+use that media. The created disk and profile metadata are held beneath a
+private 0700 directory in the user's home and are not shared with other users.
+The guest is configured with UEFI Secure Boot, enrolled Secure Boot keys,
+TPM 2.0 via the per-guest `swtpm` emulator, a bounded CPU/memory allocation,
+and a fully preallocated qcow2 disk. NexaOS does not download or redistribute
+Windows installation media and does not store guest credentials.
+
+The guest network uses libvirt's `passt` userspace backend with an explicit
+TCP forward bound to `127.0.0.1` only. The RDP listener is therefore not
+published on the LAN or the public network. The installation console is
+opened with `virt-viewer` using the same unprivileged session connection.
+No host folder sharing, clipboard forwarding, USB passthrough, or host-device
+passthrough is enabled by default. The guest installer and initial Windows
+configuration remain user-controlled; the user must install a Windows edition
+that can host incoming Remote Desktop connections, enable NLA, and configure
+the intended application service.
+
+The RemoteApp client requires FreeRDP 3's `/args-from:stdin` channel. Username,
+password, and domain arguments are sent over a private stdin pipe rather than
+being placed in the process command line. NLA is mandatory and certificate
+trust uses explicit trust-on-first-use; certificate verification cannot be
+disabled. The only accepted RemoteApp target is a restricted server-published
+alias of the form `||Alias`; arbitrary command lines and paths are rejected.
+The guest must publish the application using a Windows edition and Remote
+Desktop Services configuration that is properly licensed. Ordinary RDP
+authentication does not prove that a particular RemoteApp alias is published
+or that the application works.
+
+The Rust policy planner exposes the VM as an internal backend only after the
+caller reports an authenticated guest session. It is eligible only for
+workloads with no declared Direct3D requirement and an explicit
+`not_required` anti-cheat policy. It is never considered for unknown,
+publisher-enabled, EAC, or kernel-mode anti-cheat states, and it cannot satisfy
+Direct3D 8–12 workloads. A successful RDP login is a launch prerequisite, not
+a compatibility certification. Per-title tests remain necessary.
+
+This integration is optional and is not added to the default desktop package
+set. A host that lacks KVM, QEMU, libvirt session support, `qemu-img`,
+`passt`, `swtpm`, FreeRDP 3, or `virt-viewer`, or that falls below the
+resource bounds, cannot create a managed guest. The host preflight reserves
+88 GiB of free space for the default 80 GiB fully preallocated disk plus
+headroom. This is not a substitute for ongoing storage monitoring.
+
 
 NexaCompat now includes a read-only host preflight for a future, optional
 Windows guest backend. It checks for the KVM device, fixed-name QEMU/libvirt

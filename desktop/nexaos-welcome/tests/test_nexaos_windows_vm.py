@@ -24,7 +24,7 @@ class WindowsVmHostPreflightTests(unittest.TestCase):
         self.home.mkdir()
         self.system = self.root / "system"
         self.system.mkdir()
-        for name in ("qemu-system-x86_64", "virsh", "xfreerdp3"):
+        for name in ("qemu-system-x86_64", "qemu-img", "virsh", "xfreerdp3", "passt", "swtpm", "virt-viewer"):
             executable = self.system / name
             executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             executable.chmod(0o700)
@@ -102,8 +102,26 @@ class WindowsVmHostPreflightTests(unittest.TestCase):
         self.assertEqual(status.state, "resource_limited")
         self.assertFalse(status.host_ready)
         self.assertIn("6 GiB", status.detail)
-        self.assertIn("32 GiB", status.detail)
+        self.assertIn("88 GiB", status.detail)
         self.assertIn("4 logical CPU threads", status.detail)
+
+    def test_missing_qemu_guest_security_tool_blocks_host_preflight(self) -> None:
+        (self.system / "swtpm").unlink()
+        status = self.inspect()
+
+        self.assertEqual(status.state, "host_tools_missing")
+        self.assertIn("swtpm", status.missing_tools)
+        self.assertFalse(status.host_ready)
+
+    def test_host_preflight_requires_freerdp_three_stdin_argument_support(self) -> None:
+        (self.system / "xfreerdp3").unlink()
+        legacy = self.system / "xfreerdp"
+        legacy.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        legacy.chmod(0o700)
+        status = self.inspect()
+
+        self.assertEqual(status.state, "host_tools_missing")
+        self.assertIn("FreeRDP 3 (xfreerdp3)", status.missing_tools)
 
     def test_kvm_device_probe_rejects_symlinks(self) -> None:
         target = self.root / "ordinary-file"

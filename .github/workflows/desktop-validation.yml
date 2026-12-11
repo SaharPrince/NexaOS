@@ -74,6 +74,7 @@ jobs:
             desktop/nexaos-welcome/nexaos_compatibility.py \
             desktop/nexaos-welcome/nexaos_ntsync.py \
             desktop/nexaos-welcome/nexaos_windows_vm.py \
+            desktop/nexaos-welcome/nexaos_windows_vm_guest.py \
             desktop/nexaos-welcome/nexaos_compatibility_lab.py \
             desktop/nexaos-welcome/nexaos_anticheat_catalog.py \
             desktop/nexaos-welcome/nexaos_known_app_profiles.py \
@@ -95,6 +96,8 @@ jobs:
           test -s desktop/nexaos-welcome/tests/test_nexaos_ntsync.py
           test -s desktop/nexaos-welcome/nexaos_windows_vm.py
           test -s desktop/nexaos-welcome/tests/test_nexaos_windows_vm.py
+          test -s desktop/nexaos-welcome/nexaos_windows_vm_guest.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_windows_vm_guest.py
           test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
           test -s desktop/nexaos-welcome/nexaos_anticheat_catalog.py
           test -s desktop/nexaos-welcome/nexaos_anticheat_readiness.py

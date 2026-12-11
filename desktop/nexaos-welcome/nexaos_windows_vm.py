@@ -16,7 +16,7 @@ from typing import Callable
 
 SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 MIN_AVAILABLE_MEMORY_BYTES = 6 * 1024**3
-MIN_FREE_DISK_BYTES = 32 * 1024**3
+MIN_FREE_DISK_BYTES = 88 * 1024**3
 MIN_LOGICAL_CPUS = 4
 
 
@@ -174,14 +174,22 @@ def inspect_windows_vm_host(
     )
 
     qemu = executable_finder(("qemu-system-x86_64",), system_path)
+    qemu_img = executable_finder(("qemu-img",), system_path)
     virsh = executable_finder(("virsh",), system_path)
-    remote_app = executable_finder(("xfreerdp3", "xfreerdp"), system_path)
+    remote_app = executable_finder(("xfreerdp3",), system_path)
+    passt = executable_finder(("passt",), system_path)
+    swtpm = executable_finder(("swtpm",), system_path)
+    viewer = executable_finder(("virt-viewer",), system_path)
     missing_tools = tuple(
         name
         for name, found in (
             ("qemu-system-x86_64", qemu),
+            ("qemu-img", qemu_img),
             ("virsh", virsh),
-            ("FreeRDP", remote_app),
+            ("FreeRDP 3 (xfreerdp3)", remote_app),
+            ("passt", passt),
+            ("swtpm", swtpm),
+            ("virt-viewer", viewer),
         )
         if found is None
     )
@@ -216,7 +224,7 @@ def inspect_windows_vm_host(
         if available_memory < MIN_AVAILABLE_MEMORY_BYTES:
             low_resources.append("at least 6 GiB of currently available memory")
         if free_disk < MIN_FREE_DISK_BYTES:
-            low_resources.append("at least 32 GiB of free storage")
+            low_resources.append("at least 88 GiB of free storage")
         if logical_cpus < MIN_LOGICAL_CPUS:
             low_resources.append("at least 4 logical CPU threads")
         if low_resources:
