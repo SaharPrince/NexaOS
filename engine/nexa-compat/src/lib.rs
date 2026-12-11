@@ -546,8 +546,7 @@ mod tests {
     #[test]
     fn windows_vm_is_selected_only_when_explicitly_preferred_and_authenticated() {
         let wine = ready_backend(BackendKind::Wine);
-        let vm = BackendAvailability::new(BackendKind::WindowsVm)
-            .with_windows_vm_session(true);
+        let vm = BackendAvailability::new(BackendKind::WindowsVm).with_windows_vm_session(true);
         let inventory = RuntimeInventory::new(vec![wine, vm]);
         let mut vm_request = request(
             WorkloadKind::WindowsApplication,
@@ -571,8 +570,7 @@ mod tests {
 
     #[test]
     fn windows_vm_is_never_selected_for_graphics_or_anti_cheat_workloads() {
-        let vm = BackendAvailability::new(BackendKind::WindowsVm)
-            .with_windows_vm_session(true);
+        let vm = BackendAvailability::new(BackendKind::WindowsVm).with_windows_vm_session(true);
         let inventory = RuntimeInventory::new(vec![vm]);
 
         let mut graphics_request = request(

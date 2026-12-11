@@ -88,7 +88,7 @@ class WindowsVmHostPreflightTests(unittest.TestCase):
         status = self.inspect()
 
         self.assertEqual(status.state, "host_tools_missing")
-        self.assertIn("FreeRDP", status.missing_tools)
+        self.assertIn("FreeRDP 3 (xfreerdp3)", status.missing_tools)
         self.assertFalse(status.remote_app_client_available)
         self.assertFalse(status.host_ready)
 

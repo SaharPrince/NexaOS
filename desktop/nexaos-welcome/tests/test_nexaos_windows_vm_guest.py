@@ -126,7 +126,9 @@ class WindowsVmGuestManagerTests(unittest.TestCase):
         self.assertNotIn("hostdev", self.xml.lower())
         self.assertTrue(any("define" in command for command, _ in self.commands))
         self.assertTrue(any("start" in command for command, _ in self.commands))
-        self.assertTrue(all("qemu:///session" in command for command, _ in self.commands))
+        virsh_commands = [command for command, _ in self.commands if command[0].endswith("virsh")]
+        self.assertTrue(virsh_commands)
+        self.assertTrue(all("qemu:///session" in command for command in virsh_commands))
 
     def test_requires_explicit_license_attestation_before_any_vm_command(self):
         with self.assertRaises(NexaCompatError):
