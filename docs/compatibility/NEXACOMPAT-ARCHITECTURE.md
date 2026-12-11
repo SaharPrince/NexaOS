@@ -37,8 +37,11 @@ compatibility would duplicate decades of work and delay real compatibility.
    or UMU. This is runtime integration only; NexaOS does not implement games,
    game content, game stores, game launchers, or title-specific gameplay features.
 5. **Graphics translation** — automatically chooses a verified available path:
-   DXVK for Direct3D 9/10/11, VKD3D-Proton for Direct3D 12, or WineD3D where
-   appropriate. GPU and driver capability checks are mandatory.
+   WineD3D's legacy Direct3D 8 path, DXVK for Direct3D 9/10/11,
+   VKD3D-Proton for Direct3D 12, or WineD3D for other appropriate workloads.
+   GPU and driver capability checks are mandatory. The owned x86/x64 Direct3D 8
+   fixture validates device creation, clear, surface copy, pixel readback, and
+   presentation through WineD3D; it is not a DXVK test.
 6. **Compatibility intelligence** — exact application/game identifiers,
    version/build, architecture, runtime build, GPU/driver, required components,
    anti-cheat state, test evidence, source URL, and last verification date.
@@ -51,8 +54,9 @@ The read-only `nexa-inspect` binary provides PE architecture, ordinary import,
 and delay-load import metadata through `nexaos_app_inspector.py`. Before a
 registered program launches, NexaOS checks the PE machine type and looks for
 Direct3D 8–12 libraries in both PE import tables. A detected Direct3D 8 import
-requests the legacy Direct3D 8–11 policy path; detected Direct3D 9/10/11 imports
-request the Direct3D 9–11 policy path; a detected Direct3D 12 import requests
+requests the legacy Direct3D 8–11 policy path; the owned x86/x64 test fixture
+exercises Direct3D 8 rendering through WineD3D; detected Direct3D 9/10/11
+imports request the Direct3D 9–11 policy path; a detected Direct3D 12 import requests
 VKD3D-Proton.
 An x64 executable cannot be launched from a 32-bit prefix. The helper uses a
 fixed executable path, an absolute selected-file path, bounded input/output,

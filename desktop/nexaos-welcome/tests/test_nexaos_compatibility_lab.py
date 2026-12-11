@@ -21,6 +21,7 @@ class CompatibilityTestLabDialogTests(unittest.TestCase):
         self.assertFalse(dialog.cancel_button.isEnabled())
         self.assertFalse(hasattr(dialog, "executable_picker"))
         self.assertIn("NexaOS-owned", dialog.status_label.text())
+        self.assertIn("Direct3D 8", dialog.scope_label.text())
         self.assertIn("Direct3D 9", dialog.scope_label.text())
         self.assertIn("Direct3D 11", dialog.scope_label.text())
         self.assertIn("HLSL off-screen shader rendering", dialog.scope_label.text())

@@ -38,7 +38,7 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Networking | Winsock 2.2 local TCP client/server round-trip; named-pipe duplex byte-mode IPC, state discovery, bidirectional payload round-trip and disconnect (x86/x64 Wine CI passed) |
 | Dynamic module loading | Owned x86/x64 executables call `LoadLibraryW`/`GetProcAddress` for a companion DLL; Wine `+loaddll` must report the module, with a 1 MiB log cap and 45-second timeout; no API relay trace |
 | Multimedia | WinMM audio-device capability discovery and multimedia timer APIs |
-| Graphics | Direct3D 9/10/11/12 device/render/readback; DXVK and VKD3D-Proton paths where available |
+| Graphics | Direct3D 8–12 device/render/readback; Direct3D 8 uses WineD3D, DXVK covers Direct3D 9/10/11, and VKD3D-Proton covers Direct3D 12 where device and driver capabilities support it |
 | Managed runtime | CLR metadata, bounded modern `.runtimeconfig.json`, legacy `.exe.config` `supportedRuntime`/SKU choices, architecture-aware prefix-local Wine Mono checks, selected `.deps.json` summaries, and a checksum-pinned KeePass 2.62 WinForms startup/shutdown smoke in x86/x64 Wine Mono prefixes |
 | Installer lifecycle | Owned MSI install, repair and uninstall fixtures |
 

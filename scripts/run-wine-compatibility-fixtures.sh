@@ -96,6 +96,7 @@ for fixture in \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
     winsock-loopback-x64.exe winsock-loopback-x86.exe \
+    d3d8-x64.exe d3d8-x86.exe \
     d3d9-x64.exe d3d9-x86.exe \
     d3d10-x64.exe d3d10-x86.exe \
     d3d11-x64.exe d3d11-x86.exe \
@@ -1185,6 +1186,9 @@ run_architecture() {
         "$prefix" "$architecture" || true
     run_program "$label COM/OLE Automation, SAFEARRAY, and IStream round-trip" \
         "$FIXTURE_DIR/com-automation-$suffix.exe" "NEXAOS_COM_OLE_AUTOMATION_OK" \
+        "$prefix" "$architecture" || true
+    run_program "$label Direct3D 8 device/render/readback via WineD3D" \
+        "$FIXTURE_DIR/d3d8-$suffix.exe" "NEXAOS_D3D8_RENDER_READBACK_OK" \
         "$prefix" "$architecture" || true
     run_program "$label Direct3D 9 device/render/readback" "$FIXTURE_DIR/d3d9-$suffix.exe" \
         "NEXAOS_D3D9_RENDER_READBACK_OK" "$prefix" "$architecture" || true
