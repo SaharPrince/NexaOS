@@ -49,11 +49,13 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
             self.assertEqual(report["status"], "needs_vendor_verification")
             self.assertFalse(report["launch_authorized"])
             checks = {item["key"]: item for item in report["checks"]}
-            for key in ("secure_boot", "tpm2", "iommu", "kernel_lockdown",
-                        "kexec_disabled", "bpf_lsm"):
+            for key in (
+                "secure_boot", "tpm2", "iommu_enabled",
+                "kernel_lockdown_integrity", "kexec_disabled", "bpf_lsm_active",
+            ):
                 self.assertEqual(checks[key]["status"], "pass", key)
-            self.assertEqual(checks["measured_boot"]["status"], "unknown")
-            self.assertIn("event log is exposed", checks["measured_boot"]["detail"])
+            self.assertEqual(checks["measured_boot_present"]["status"], "unknown")
+            self.assertIn("event log exists", checks["measured_boot_present"]["detail"])
             self.assertEqual(checks["recognized_signing_key"]["status"], "unknown")
 
     def test_disabled_secure_boot_and_old_tpm_block_readiness(self) -> None:
@@ -69,7 +71,7 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:
             checks = {item["key"]: item for item in build_report(
                 self.make_root(Path(temporary), cmdline="quiet iommu=pt"))["checks"]}
-            self.assertEqual(checks["iommu"]["status"], "fail")
+            self.assertEqual(checks["iommu_passthrough_disabled"]["status"], "fail")
 
     def test_missing_lockdown_kexec_and_bpf_requirements_are_reported(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:
@@ -77,16 +79,16 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
                 Path(temporary), lockdown="[none] integrity confidentiality",
                 kexec="0", lsm="capability,landlock,yama"))
             checks = {item["key"]: item for item in report["checks"]}
-            self.assertEqual(checks["kernel_lockdown"]["status"], "fail")
+            self.assertEqual(checks["kernel_lockdown_integrity"]["status"], "fail")
             self.assertEqual(checks["kexec_disabled"]["status"], "fail")
-            self.assertEqual(checks["bpf_lsm"]["status"], "fail")
+            self.assertEqual(checks["bpf_lsm_active"]["status"], "fail")
 
     def test_missing_tpm_event_log_remains_unknown(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nexaos-eac-preflight-") as temporary:
             root = self.make_root(Path(temporary))
             (root / "sys/kernel/security/tpm0/binary_bios_measurements").unlink()
             checks = {item["key"]: item for item in build_report(root)["checks"]}
-            self.assertEqual(checks["measured_boot"]["status"], "unknown")
+            self.assertEqual(checks["measured_boot_present"]["status"], "unknown")
             self.assertIn("No readable non-empty", checks["measured_boot"]["detail"])
 
     def test_json_report_is_machine_readable(self) -> None:
@@ -129,8 +131,10 @@ class EacLinuxV2PreflightTests(unittest.TestCase):
             report = build_report(self.make_root(Path(temporary)))
             self.assertTrue(report["read_only"])
             self.assertFalse(report["launch_authorized"])
-            self.assertIn("Publisher enablement is title-specific and is not inferred here.",
-                          report["limitations"])
+            self.assertIn(
+                "Publisher enablement is title-specific and is never inferred from the community catalogue.",
+                report["limitations"],
+            )
 
 
 if __name__ == "__main__":
