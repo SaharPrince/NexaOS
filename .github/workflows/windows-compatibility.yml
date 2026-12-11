@@ -114,6 +114,17 @@ jobs:
       - name: Install UMU dependencies and the restrictive Bubblewrap AppArmor profile
         run: |
           sudo dpkg --add-architecture i386
+
+          # The hosted Ubuntu image may include Microsoft's optional package feed.
+          # This smoke job uses only Ubuntu packages plus a checksum-pinned UMU .deb,
+          # so keep unrelated third-party feed availability out of this CI gate.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$source" ]] || continue
+            if sudo grep -qF "packages.microsoft.com" "$source"; then
+              sudo mv "$source" "${source}.nexaos-disabled"
+            fi
+          done
+
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             apparmor-profiles \

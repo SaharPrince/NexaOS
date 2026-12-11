@@ -426,6 +426,7 @@ class WindowsAppRunner:
         self.last_runtime_assessment = None
         self.last_native_runtime_assessment = None
         self.last_api_family_requirements = ()
+        self.last_dynamic_import_hints = None
         self._runtime_initializer = runtime_initializer or subprocess.run
 
     def ensure_runtime_ready(self) -> None:
@@ -934,6 +935,9 @@ class WindowsAppRunner:
         self.last_api_family_requirements = getattr(
             hints, "api_family_requirements", ()
         )
+        self.last_dynamic_import_hints = getattr(
+            hints, "dynamic_import_hints", None
+        )
         runtime_assessor = getattr(
             self.app_inspector, "assess_runtime_requirements", None
         )
@@ -1025,6 +1029,7 @@ class WindowsAppRunner:
         self.ensure_runtime_ready()
         graphics = "none"
         self.last_api_family_requirements = ()
+        self.last_dynamic_import_hints = None
         if selected.suffix.lower() == ".exe":
             try:
                 hints = self.app_inspector.inspect(selected)
@@ -1034,6 +1039,9 @@ class WindowsAppRunner:
                 ) from error
             self.last_api_family_requirements = getattr(
                 hints, "api_family_requirements", ()
+            )
+            self.last_dynamic_import_hints = getattr(
+                hints, "dynamic_import_hints", None
             )
             if hints.architecture == "x64" and prefix.architecture != "win64":
                 raise WindowsAppError(
@@ -1629,8 +1637,24 @@ class WindowsAppManagerDialog(QDialog):
             message += (
                 " Static PE API-family hints: "
                 + ", ".join(api_families)
-                + ". These indicate imported DLL dependencies only; dynamic "
-                "loads and actual API execution are not included."
+                + ". These indicate imported DLL dependencies only; actual API "
+                "execution is not included."
+            )
+        dynamic_hints = getattr(
+            self.runner, "last_dynamic_import_hints", None
+        )
+        if getattr(dynamic_hints, "has_dynamic_dependency_indicators", False):
+            loader_apis = sorted({
+                *getattr(dynamic_hints, "module_loading_apis", ()),
+                *getattr(dynamic_hints, "procedure_lookup_apis", ()),
+                *getattr(dynamic_hints, "module_lookup_apis", ()),
+            }, key=str.casefold)
+            message += (
+                " Dynamic-dependency warning: the PE imports loader APIs ("
+                + ", ".join(loader_apis)
+                + "). The executable may load additional DLLs or resolve API "
+                "functions at runtime; those targets are unknown to static "
+                "inspection and require a controlled runtime trace."
             )
         return message
 

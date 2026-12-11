@@ -23,6 +23,8 @@ MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_IMPORT_LIBRARIES = 4096
 MAX_LIBRARY_NAME_LENGTH = 260
+MAX_IMPORT_SYMBOLS = 65536
+MAX_IMPORT_SYMBOL_LENGTH = 512
 MAX_RUNTIME_CONFIG_BYTES = 1024 * 1024
 MAX_APP_CONFIG_BYTES = 256 * 1024
 MAX_DEPS_BYTES = 4 * 1024 * 1024
@@ -243,6 +245,37 @@ class ApiFamilyRequirement:
 
 
 @dataclass(frozen=True)
+class DynamicImportHints:
+    """Imported loader APIs that may hide additional runtime dependencies.
+
+    This records available loading/resolution APIs, not proof that an app calls
+    them. Their target DLLs and resolved entry points are unknown until runtime
+    observation.
+    """
+
+    module_loading_apis: tuple[str, ...] = ()
+    procedure_lookup_apis: tuple[str, ...] = ()
+    module_lookup_apis: tuple[str, ...] = ()
+    evidence: tuple[str, ...] = ()
+
+    @property
+    def may_load_modules_dynamically(self) -> bool:
+        return bool(self.module_loading_apis)
+
+    @property
+    def may_resolve_symbols_dynamically(self) -> bool:
+        return bool(self.procedure_lookup_apis)
+
+    @property
+    def has_dynamic_dependency_indicators(self) -> bool:
+        return bool(
+            self.module_loading_apis
+            or self.procedure_lookup_apis
+            or self.module_lookup_apis
+        )
+
+
+@dataclass(frozen=True)
 class WindowsExecutableHints:
     """Conservative metadata extracted from a PE file without executing it."""
 
@@ -259,6 +292,7 @@ class WindowsExecutableHints:
     native_runtime_requirements: tuple[NativeRuntimeRequirement, ...] = ()
     detection_basis: str = "static_pe_imports"
     api_family_requirements: tuple[ApiFamilyRequirement, ...] = ()
+    dynamic_import_hints: DynamicImportHints = DynamicImportHints()
 
 
 class NexaAppInspector:
@@ -471,6 +505,79 @@ class NexaAppInspector:
         return tuple(
             ApiFamilyRequirement(family, tuple(sorted(libraries)))
             for family, libraries in sorted(grouped.items())
+        )
+
+    @staticmethod
+    def _dynamic_import_hints(
+        static_symbols: dict[str, set[str]],
+        delay_symbols: dict[str, set[str]],
+    ) -> DynamicImportHints:
+        """Identify imported Windows APIs that permit dynamic dependency lookup.
+
+        These imports are not proof that the code path executes. In particular,
+        GetProcAddress does not reveal the name or address requested at runtime.
+        """
+        kernel_loader_apis = {
+            "LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW",
+            "LoadPackagedLibrary", "GetProcAddress", "GetModuleHandleA",
+            "GetModuleHandleW", "GetModuleHandleExA", "GetModuleHandleExW",
+        }
+        ntdll_loader_apis = {
+            "LdrLoadDll", "LdrGetProcedureAddress", "LdrGetDllHandle",
+            "LdrGetDllHandleEx",
+        }
+        categories: dict[str, set[str]] = {
+            "module_loading": {
+                "LoadLibraryA", "LoadLibraryW", "LoadLibraryExA",
+                "LoadLibraryExW", "LoadPackagedLibrary", "LdrLoadDll",
+            },
+            "procedure_lookup": {
+                "GetProcAddress", "LdrGetProcedureAddress",
+            },
+            "module_lookup": {
+                "GetModuleHandleA", "GetModuleHandleW", "GetModuleHandleExA",
+                "GetModuleHandleExW", "LdrGetDllHandle", "LdrGetDllHandleEx",
+            },
+        }
+        found: dict[str, set[str]] = {key: set() for key in categories}
+        evidence: set[str] = set()
+
+        for source, table in (
+            ("static_imports", static_symbols),
+            ("delay_load_imports", delay_symbols),
+        ):
+            for module, symbols in table.items():
+                if module in {"kernel32.dll", "kernelbase.dll"}:
+                    allowed = kernel_loader_apis
+                elif module == "ntdll.dll":
+                    allowed = ntdll_loader_apis
+                elif (
+                    module.startswith("api-ms-win-core-libraryloader-")
+                    or module.startswith("ext-ms-win-core-libraryloader-")
+                ):
+                    allowed = kernel_loader_apis
+                else:
+                    continue
+
+                for symbol in symbols:
+                    canonical = next(
+                        (candidate for candidate in allowed
+                         if candidate.casefold() == symbol.casefold()),
+                        None,
+                    )
+                    if canonical is None:
+                        continue
+                    for category, candidates in categories.items():
+                        if canonical in candidates:
+                            found[category].add(canonical)
+                            evidence.add(source)
+
+        order = lambda values: tuple(sorted(values, key=str.casefold))
+        return DynamicImportHints(
+            module_loading_apis=order(found["module_loading"]),
+            procedure_lookup_apis=order(found["procedure_lookup"]),
+            module_lookup_apis=order(found["module_lookup"]),
+            evidence=tuple(sorted(evidence)),
         )
 
     @staticmethod
@@ -1087,6 +1194,65 @@ class NexaAppInspector:
             sorted(set(normal_libraries).union(delay_libraries), key=str.casefold)
         )
 
+        def parse_import_symbols(
+            raw_libraries: object,
+            table_label: str,
+        ) -> dict[str, set[str]]:
+            if (
+                not isinstance(raw_libraries, list)
+                or len(raw_libraries) > MAX_IMPORT_LIBRARIES
+            ):
+                raise PeInspectionError(
+                    f"The PE inspector returned an invalid {table_label} symbol table."
+                )
+            result: dict[str, set[str]] = {}
+            symbol_count = 0
+            for item in raw_libraries:
+                if not isinstance(item, dict):
+                    raise PeInspectionError(
+                        f"The PE inspector returned malformed {table_label} symbol metadata."
+                    )
+                name = item.get("name")
+                symbols = item.get("symbols", [])
+                if (
+                    not isinstance(name, str)
+                    or not name
+                    or len(name) > MAX_LIBRARY_NAME_LENGTH
+                    or not isinstance(symbols, list)
+                    or len(symbols) > MAX_IMPORT_SYMBOLS
+                ):
+                    raise PeInspectionError(
+                        f"The PE inspector returned an invalid {table_label} symbol entry."
+                    )
+                symbol_count += len(symbols)
+                if symbol_count > MAX_IMPORT_SYMBOLS:
+                    raise PeInspectionError(
+                        f"The PE inspector returned too many {table_label} symbols."
+                    )
+                module = name.replace("/", "\\").rsplit("\\", 1)[-1].strip().casefold()
+                if not module:
+                    raise PeInspectionError(
+                        f"The PE inspector returned an invalid {table_label} module name."
+                    )
+                for symbol in symbols:
+                    if (
+                        not isinstance(symbol, str)
+                        or not symbol
+                        or len(symbol) > MAX_IMPORT_SYMBOL_LENGTH
+                        or "\x00" in symbol
+                    ):
+                        raise PeInspectionError(
+                            f"The PE inspector returned an invalid {table_label} symbol."
+                        )
+                    result.setdefault(module, set()).add(symbol)
+            return result
+
+        static_symbol_map = parse_import_symbols(raw_imports, "import")
+        delay_symbol_map = parse_import_symbols(raw_delay_imports, "delay import")
+        dynamic_import_hints = cls._dynamic_import_hints(
+            static_symbol_map, delay_symbol_map
+        )
+
         managed_runtime: str | None = None
         clr_header_version: str | None = None
         clr_metadata_version: str | None = None
@@ -1223,6 +1389,7 @@ class NexaAppInspector:
             dependency_manifest=dependency_manifest,
             native_runtime_requirements=cls._native_runtime_requirements(imported_libraries),
             api_family_requirements=cls._api_family_requirements(imported_libraries),
+            dynamic_import_hints=dynamic_import_hints,
             detection_basis=(
                 "static_and_delay_load_pe_imports"
                 if delay_libraries

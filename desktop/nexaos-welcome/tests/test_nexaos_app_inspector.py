@@ -117,6 +117,77 @@ class NexaAppInspectorTests(unittest.TestCase):
         # any API family is implemented or that dynamic imports are absent.
         self.assertEqual(hints.graphics_requirement, "direct3d12")
 
+    def test_detects_dynamic_module_and_api_lookup_imports(self) -> None:
+        output = self.report(
+            imports=[
+                {
+                    "name": "KERNEL32.dll",
+                    "symbols": ["LoadLibraryW", "GetProcAddress", "GetModuleHandleW"],
+                },
+                {
+                    "name": "NTDLL.dll",
+                    "symbols": ["LdrLoadDll", "LdrGetProcedureAddress"],
+                },
+            ],
+            delay_imports=[
+                {
+                    "name": "API-MS-WIN-CORE-LIBRARYLOADER-L1-2-0.dll",
+                    "symbols": ["LoadLibraryExW"],
+                },
+            ],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        dynamic = hints.dynamic_import_hints
+        self.assertEqual(
+            set(dynamic.module_loading_apis),
+            {"LoadLibraryW", "LdrLoadDll", "LoadLibraryExW"},
+        )
+        self.assertEqual(
+            set(dynamic.procedure_lookup_apis),
+            {"GetProcAddress", "LdrGetProcedureAddress"},
+        )
+        self.assertEqual(set(dynamic.module_lookup_apis), {"GetModuleHandleW"})
+        self.assertTrue(dynamic.may_load_modules_dynamically)
+        self.assertTrue(dynamic.may_resolve_symbols_dynamically)
+        self.assertTrue(dynamic.has_dynamic_dependency_indicators)
+        self.assertEqual(
+            set(dynamic.evidence),
+            {"static_imports", "delay_load_imports"},
+        )
+
+    def test_does_not_flag_dynamic_imports_without_known_loader_api_imports(self) -> None:
+        output = self.report(imports=[
+            {"name": "user32.dll", "symbols": ["MessageBoxW"]},
+            {"name": "kernel32.dll", "symbols": ["CreateFileW"]},
+        ])
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        dynamic = hints.dynamic_import_hints
+        self.assertFalse(dynamic.may_load_modules_dynamically)
+        self.assertFalse(dynamic.may_resolve_symbols_dynamically)
+        self.assertFalse(dynamic.has_dynamic_dependency_indicators)
+        self.assertEqual(dynamic.evidence, ())
+
+    def test_rejects_malformed_import_symbol_metadata(self) -> None:
+        output = self.report(imports=[
+            {"name": "kernel32.dll", "symbols": ["LoadLibraryW", 7]},
+        ])
+        with self.assertRaisesRegex(PeInspectionError, "invalid import symbol"):
+            self.inspector(
+                lambda *_args, **_kwargs: SimpleNamespace(
+                    returncode=0, stdout=output, stderr=""
+                )
+            ).inspect(self.executable)
+
     def test_classifies_known_api_set_contracts_without_guessing_unknown_contracts(self) -> None:
         output = self.report(imports=[
             {"name": "API-MS-WIN-CORE-FILE-L1-2-0.DLL", "symbols": []},
