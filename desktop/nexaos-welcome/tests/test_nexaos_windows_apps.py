@@ -923,6 +923,72 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertEqual(launch_command[-1], str(executable))
         self.assertEqual(self.compatibility_client.anti_cheat_calls, ["not_required", "not_required"])
 
+    def test_fortnite_profile_overrides_stale_registry_state_and_blocks_without_eac_v2_evidence(self) -> None:
+        executable = self.root / "FortniteClient-Win64-Shipping.exe"
+        executable.write_bytes(b"Fortnite fixture")
+        app = self.registry.add_application(
+            "Fortnite",
+            executable,
+            self.prefix.name,
+            self.prefix.architecture,
+            anti_cheat="not_required",
+        )
+        blocked = FakeCompatibilityClient(
+            status="needs_eac_linux_v2_verification",
+            backend=None,
+            launch_permitted=False,
+            wine_executable=self.wine.resolve(),
+        )
+        runner = WindowsAppRunner(
+            self.wine,
+            launcher=lambda *_args, **_kwargs: self.fail("Fortnite launched without EAC Linux v2 approval"),
+            compatibility_client=blocked,
+            runtime_manager=FakeRuntimeManager(),
+            app_inspector=FakeAppInspector(),
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "EAC Linux v2"):
+                runner.launch_application(app, self.prefix)
+        self.assertEqual(blocked.anti_cheat_calls, ["easy_anti_cheat_linux_v2"])
+
+    def test_microsoft_office_old_msi_and_modern_click_to_run_setup_use_windows_runtime(self) -> None:
+        legacy_msi = self.root / "Office2016.msi"
+        legacy_msi.write_bytes(b"Office 2016 MSI fixture")
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.install_program(legacy_msi, self.prefix)
+        legacy_command, _ = self.calls[-1]
+        self.assertEqual(
+            legacy_command,
+            [str(self.wine.resolve()), "msiexec", "/i", str(legacy_msi.resolve())],
+        )
+
+        modern_setup = self.root / "OfficeSetup.exe"
+        modern_setup.write_bytes(b"Office Click-to-Run bootstrapper fixture")
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.install_program(modern_setup, self.prefix)
+        modern_command, _ = self.calls[-1]
+        self.assertEqual(modern_command[0], str(self.wine.resolve()))
+        self.assertEqual(modern_command[-1], str(modern_setup.resolve()))
+
+        word_executable = self.root / "WINWORD.EXE"
+        word_executable.write_bytes(b"Microsoft Word fixture")
+        app = self.registry.add_application(
+            "Microsoft Office 2024",
+            word_executable,
+            self.prefix.name,
+            self.prefix.architecture,
+            anti_cheat="unknown",
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(app, self.prefix)
+        launch_command, _ = self.calls[-1]
+        self.assertEqual(launch_command[0], str(self.wine.resolve()))
+        self.assertEqual(launch_command[-1], str(word_executable))
+        self.assertEqual(
+            self.compatibility_client.anti_cheat_calls,
+            ["not_required", "not_required", "not_required"],
+        )
+
     def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None:
         protected_executable = self.root / "publisher-enabled-eac-game.exe"
         protected_executable.write_bytes(b"protected game fixture")
