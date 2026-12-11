@@ -866,9 +866,11 @@ class WindowsAppRunnerTests(unittest.TestCase):
 
 
     def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None:
+        protected_executable = self.root / "publisher-enabled-eac-game.exe"
+        protected_executable.write_bytes(b"protected game fixture")
         protected = self.registry.add_application(
             "Publisher-enabled EAC Game",
-            self.app_path,
+            protected_executable,
             self.prefix.name,
             self.prefix.architecture,
             anti_cheat="user_mode_linux_module_enabled",
@@ -894,8 +896,10 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertEqual(len(self.runtime_initializations), 1)
 
     def test_launch_uses_the_registered_game_anti_cheat_profile(self) -> None:
+        protected_executable = self.root / "protected-eac-v2-game.exe"
+        protected_executable.write_bytes(b"EAC v2 game fixture")
         protected = self.registry.add_application(
-            "Protected Game", self.app_path, self.prefix.name, self.prefix.architecture,
+            "Protected Game", protected_executable, self.prefix.name, self.prefix.architecture,
             anti_cheat="easy_anti_cheat_linux_v2",
         )
         blocked = FakeCompatibilityClient(
