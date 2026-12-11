@@ -85,12 +85,17 @@ class NexaAppInspectorTests(unittest.TestCase):
                 {"name": "KERNEL32.DLL", "symbols": []},
                 {"name": "USER32.dll", "symbols": []},
                 {"name": "bcrypt.dll", "symbols": []},
+                {"name": "gdiplus.dll", "symbols": []},
+                {"name": "msxml6.dll", "symbols": []},
+                {"name": "mfplat.dll", "symbols": []},
                 {"name": "d3dcompiler_43.dll", "symbols": []},
                 {"name": "unknown-vendor.dll", "symbols": []},
             ],
             delay_imports=[
                 {"name": "D3D12.dll", "symbols": []},
                 {"name": "WINHTTP.dll", "symbols": []},
+                {"name": "WebView2Loader.dll", "symbols": []},
+                {"name": "mfreadwrite.dll", "symbols": []},
                 {"name": "user32.DLL", "symbols": []},
             ],
         )
@@ -108,6 +113,10 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(profile["directx_shader_compiler"], ("d3dcompiler_43.dll",))
         self.assertEqual(profile["direct3d12"], ("d3d12.dll",))
         self.assertEqual(profile["win_http"], ("winhttp.dll",))
+        self.assertEqual(profile["gdi_plus"], ("gdiplus.dll",))
+        self.assertEqual(profile["xml_services"], ("msxml6.dll",))
+        self.assertEqual(profile["media_foundation"], ("mfplat.dll", "mfreadwrite.dll"))
+        self.assertEqual(profile["webview2_loader"], ("webview2loader.dll",))
         self.assertNotIn("unknown-vendor", profile)
         self.assertEqual(
             {item.evidence for item in hints.api_family_requirements},
