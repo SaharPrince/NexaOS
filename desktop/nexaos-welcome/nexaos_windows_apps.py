@@ -57,7 +57,8 @@ _SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 ANTI_CHEAT_PROFILE_LABELS = {
     "unknown": "Unknown — require verification",
     "not_required": "Desktop application — no anti-cheat",
-    "publisher_enablement_required": "Legacy EAC/BattlEye — publisher enablement required",
+    "user_mode_linux_module_enabled": "Legacy EAC/BattlEye — try Proton only if publisher-enabled",
+    "publisher_enablement_required": "Legacy EAC/BattlEye — publisher enablement not confirmed (blocked)",
     "easy_anti_cheat_linux_v2": "Easy Anti-Cheat Linux v2 — vendor host checks required",
     "kernel_mode_driver_required": "Windows kernel anti-cheat — unsupported",
 }
@@ -1352,9 +1353,12 @@ class WindowsAppManagerDialog(QDialog):
         layout.addWidget(heading)
 
         warning = QLabel(
-            "Applications run through upstream Wine using your logged-in user account. "
-            "Wine prefixes keep app settings separate, but are not security sandboxes. "
-            "Only install software from sources you trust."
+            "Windows programs use the integrated Wine/Proton runtime. For legacy EAC/BattlEye, "
+            "select the Proton profile only when the publisher has enabled Linux/Proton support; "
+            "the game's own anti-cheat still makes the final decision. EAC Linux v2 requires "
+            "separate host-security and vendor checks. Unsupported Windows kernel anti-cheat "
+            "drivers are blocked. Profiles never bypass anti-cheat checks. Wine prefixes are "
+            "not security sandboxes; only install software from sources you trust."
         )
         warning.setWordWrap(True)
         layout.addWidget(warning)

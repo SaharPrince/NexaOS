@@ -864,6 +864,35 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertEqual(blocked_client.calls, [self.wine.resolve()])
 
 
+
+    def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None:
+        protected = self.registry.add_application(
+            "Publisher-enabled EAC Game",
+            self.app_path,
+            self.prefix.name,
+            self.prefix.architecture,
+            anti_cheat="user_mode_linux_module_enabled",
+        )
+        client = FakeCompatibilityClient(
+            status="ready",
+            backend="umu_proton",
+            launch_permitted=True,
+        )
+        self.runner.compatibility_client = client
+
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(protected, self.prefix)
+
+        self.assertEqual(
+            client.anti_cheat_calls,
+            ["user_mode_linux_module_enabled"],
+        )
+        command, options = self.calls[0]
+        self.assertEqual(command[0], str(self.umu.resolve()))
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["PROTON_VERB"], "run")
+        self.assertEqual(len(self.runtime_initializations), 1)
+
     def test_launch_uses_the_registered_game_anti_cheat_profile(self) -> None:
         protected = self.registry.add_application(
             "Protected Game", self.app_path, self.prefix.name, self.prefix.architecture,

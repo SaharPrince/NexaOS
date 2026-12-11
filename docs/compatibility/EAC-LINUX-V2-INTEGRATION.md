@@ -4,7 +4,7 @@
 
 NexaCompat supports two distinct anti-cheat compatibility routes:
 
-- Legacy publisher-enabled Easy Anti-Cheat and BattlEye user-mode integrations use the maintained Proton/UMU path. Each title still needs its own publisher/vendor configuration.
+- Legacy publisher-enabled Easy Anti-Cheat and BattlEye user-mode integrations use the maintained Proton/UMU path. The Windows Applications manager exposes this as an explicit per-game profile. NexaOS selects UMU/Proton only when the user indicates that the publisher enabled Linux/Proton support; the game and anti-cheat still perform their own vendor checks, and NexaOS does not bypass them.
 - Easy Anti-Cheat Linux v2 is a separate Linux-native security path used by selected publisher-enabled Proton titles. It uses existing Linux security controls, eBPF and Epic's on-demand system service; it does not install a Windows-style kernel anti-cheat driver.
 
 The Rust policy module is engine/nexa-compat/src/anti_cheat.rs. It is a fail-closed decision layer, not a host detector or an installer.
