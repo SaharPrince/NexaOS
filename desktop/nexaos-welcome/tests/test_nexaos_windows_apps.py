@@ -923,7 +923,8 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertEqual(launch_command[-1], str(executable))
         self.assertEqual(self.compatibility_client.anti_cheat_calls, ["not_required", "not_required"])
 
-    def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None        protected_executable = self.root / "publisher-enabled-eac-game.exe"
+    def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None:
+        protected_executable = self.root / "publisher-enabled-eac-game.exe"
         protected_executable.write_bytes(b"protected game fixture")
         protected = self.registry.add_application(
             "Publisher-enabled EAC Game",
