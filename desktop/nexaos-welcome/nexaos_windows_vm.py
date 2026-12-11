@@ -8,8 +8,10 @@ it may plan or launch a Windows workload through a VM.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -18,6 +20,44 @@ SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 MIN_AVAILABLE_MEMORY_BYTES = 6 * 1024**3
 MIN_FREE_DISK_BYTES = 88 * 1024**3
 MIN_LOGICAL_CPUS = 4
+MIN_LIBVIRT_VERSION = (9, 0, 0)
+
+
+def _read_libvirt_daemon_version(virsh: Path) -> tuple[int, int, int] | None:
+    """Read the active per-user libvirt daemon version without changing host state."""
+    try:
+        result = subprocess.run(
+            [
+                str(virsh),
+                "--connect",
+                "qemu:///session",
+                "version",
+                "--daemon",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            close_fds=True,
+            env={
+                "HOME": str(Path.home()),
+                "PATH": SYSTEM_PATH,
+                "LANG": "C",
+            },
+            timeout=5.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0 or not isinstance(result.stdout, str):
+        return None
+    match = re.search(
+        r"(?m)^Running against daemon:\s*(\d+)\.(\d+)\.(\d+)(?:\s|$)",
+        result.stdout,
+    )
+    if match is None:
+        return None
+    return tuple(int(part, 10) for part in match.groups())
 
 
 @dataclass(frozen=True)
@@ -35,6 +75,7 @@ class WindowsVmHostStatus:
     free_disk_bytes: int
     logical_cpus: int
     detail: str
+    libvirt_version: tuple[int, int, int] | None = None
 
     @property
     def host_ready(self) -> bool:
@@ -46,6 +87,8 @@ class WindowsVmHostStatus:
             "host_tools_missing": "Optional host tools are not installed",
             "kvm_unavailable": "KVM is unavailable or inaccessible",
             "libvirt_session_unavailable": "No active user-session libvirt socket",
+            "libvirt_version_unknown": "Could not verify the user-session libvirt daemon version",
+            "libvirt_version_unsupported": "The user-session libvirt daemon is too old for the passt network backend",
             "resource_limited": "Host resources are below the conservative minimum",
             "host_ready_guest_not_configured": "Host ready; Windows guest bridge not configured",
             "inspection_failed": "Host preflight could not be completed",
@@ -162,6 +205,7 @@ def inspect_windows_vm_host(
     executable_finder: Callable[[tuple[str, ...], str], Path | None] = _find_system_executable,
     kvm_probe: Callable[[Path], bool] = _probe_kvm_device,
     memory_reader: Callable[[Path], int] = _available_memory_bytes,
+    libvirt_version_reader: Callable[[Path], tuple[int, int, int] | None] = _read_libvirt_daemon_version,
     disk_usage: Callable = shutil.disk_usage,
     cpu_count: Callable[[], int | None] = os.cpu_count,
 ) -> WindowsVmHostStatus:
@@ -196,6 +240,11 @@ def inspect_windows_vm_host(
 
     kvm_ready = bool(kvm_probe(Path(device_path)))
     libvirt_socket = bool(_libvirt_session_socket_available(selected_runtime_dir))
+    libvirt_version = (
+        libvirt_version_reader(virsh)
+        if virsh is not None and not missing_tools
+        else None
+    )
 
     try:
         available_memory = max(0, int(memory_reader(Path(meminfo_path))))
@@ -213,6 +262,16 @@ def inspect_windows_vm_host(
     if missing_tools:
         state = "host_tools_missing"
         details = "Missing optional tools: " + ", ".join(missing_tools) + "."
+    elif libvirt_version is None:
+        state = "libvirt_version_unknown"
+        details = "The active qemu:///session libvirt daemon version could not be verified."
+    elif libvirt_version < MIN_LIBVIRT_VERSION:
+        state = "libvirt_version_unsupported"
+        details = (
+            "The active qemu:///session libvirt daemon is "
+            f"{'.'.join(str(part) for part in libvirt_version)}; "
+            "the passt network backend requires libvirt 9.0.0 or newer."
+        )
     elif not kvm_ready:
         state = "kvm_unavailable"
         details = "The /dev/kvm character device is absent, unsafe, or not accessible to this user."
@@ -232,7 +291,10 @@ def inspect_windows_vm_host(
             details = "This host is below the conservative VM preflight minimum: " + ", ".join(low_resources) + "."
         else:
             state = "host_ready_guest_not_configured"
-            details = "KVM, QEMU, libvirt user-session socket, FreeRDP, and minimum host resources are present."
+            details = (
+                "KVM, QEMU, libvirt user-session socket, FreeRDP, and minimum host resources are present; "
+                f"libvirt daemon {'.'.join(str(part) for part in libvirt_version)} supports the passt backend."
+            )
 
     details += (
         " This is only a read-only host check: it does not install packages, start a VM, "
@@ -252,6 +314,7 @@ def inspect_windows_vm_host(
         free_disk_bytes=free_disk,
         logical_cpus=logical_cpus,
         detail=details,
+        libvirt_version=libvirt_version,
     )
 
 

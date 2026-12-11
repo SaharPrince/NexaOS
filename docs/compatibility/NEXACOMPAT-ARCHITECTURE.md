@@ -219,7 +219,11 @@ headroom. This is not a substitute for ongoing storage monitoring.
 
 The read-only host preflight checks the KVM device, fixed-name QEMU/libvirt
 tools, an existing per-user libvirt socket, FreeRDP 3, available memory, free
-storage, and logical CPU capacity. The host thresholds are conservative
+storage, and logical CPU capacity. It also queries the active `qemu:///session`
+daemon version rather than trusting only the local `virsh` client version.
+The passt network backend used for loopback-only RDP forwarding requires
+libvirt 9.0.0 or newer; an unknown or older daemon version blocks VM guest
+creation before disk allocation. The host thresholds are conservative
 screening values (6 GiB available memory, 88 GiB free storage, and four
 logical CPU threads); they are not universal Windows requirements or a
 performance guarantee. The optional host tools are not included in the
@@ -238,12 +242,22 @@ licensed Microsoft Remote Desktop Services/VDI deployment. Publishing a
 RemoteApp is a Windows-side deployment action; a regular desktop installation
 or successful RDP login alone does not create a published app. Microsoft
 documents RemoteApp publishing as part of an RDS collection and provides
-management commands to create and enumerate published applications. The guest
-must also accept incoming RDP connections, support Network Level
+management commands to create and enumerate published applications.
+
+There is an important OS distinction: Microsoft's current supported-configuration
+guidance lists Windows Server 2016, 2019, and 2022 as operating systems that can
+serve RemoteApp, RD Gateway, and RD Web Access. Windows 10/11 Pro and Enterprise
+are listed as PCs that RDP clients may connect to, not as supported RemoteApp
+hosts. Therefore the individual-app adapter requires a supported Windows Server
+RDS deployment with RD Session Host, the app published into the collection,
+an active compatible RDS licensing server, and valid per-user or per-device
+RDS CALs. A standard Windows 10/11 Pro/Enterprise guest may provide a full
+desktop RDP session, but it is not treated as a RemoteApp provider by NexaCompat.
+The guest must also accept incoming RDP connections, support Network Level
 Authentication, and present a certificate the user explicitly trusts.
-Windows Home cannot act as the incoming RDP host. NexaOS does not install
+Windows Home is not supported as an incoming RDP host. NexaOS does not install
 Windows RDS roles, create RDS collections, issue RDS Client Access Licenses,
-or bypass Windows licensing.
+or bypass Windows or application licensing.
 
 The managed guest has bounded CPU/memory allocations, a fully preallocated
 qcow2 disk, UEFI Secure Boot, and a TPM 2.0 emulator. Its network is
@@ -281,6 +295,14 @@ Upstream references:
   https://www.qemu.org/docs/master/system/security.html
 - libvirt QEMU/KVM driver and per-user session connections:
   https://www.libvirt.org/drvqemu.html
+- libvirt domain XML documents the passt backend as available since 9.0.0:
+  https://www.libvirt.org/formatdomain
+- libvirt virsh version reports the connected daemon version with --daemon:
+  https://www.libvirt.org/manpages/virsh.html
+- Microsoft: supported RemoteApp host operating systems and RDP client targets:
+  https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-supported-config
+- Microsoft: RDS client access license requirements and compatibility:
+  https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/rds-client-access-license
 - Microsoft: create an RDS collection and publish RemoteApp programs:
   https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/rds-create-collection
 - Microsoft: RemoteApp publication command:

@@ -10,6 +10,8 @@ from types import SimpleNamespace
 from nexaos_windows_vm import (
     MIN_AVAILABLE_MEMORY_BYTES,
     MIN_FREE_DISK_BYTES,
+    MIN_LIBVIRT_VERSION,
+    _read_libvirt_daemon_version,
     WindowsVmHostStatus,
     _probe_kvm_device,
     inspect_windows_vm_host,
@@ -53,6 +55,7 @@ class WindowsVmHostPreflightTests(unittest.TestCase):
             "kvm_probe": lambda _path: True,
             "disk_usage": lambda _path: SimpleNamespace(free=MIN_FREE_DISK_BYTES),
             "cpu_count": lambda: 4,
+            "libvirt_version_reader": lambda _path: MIN_LIBVIRT_VERSION,
         }
         options.update(overrides)
         return inspect_windows_vm_host(**options)
@@ -67,9 +70,35 @@ class WindowsVmHostPreflightTests(unittest.TestCase):
         self.assertTrue(status.libvirt_available)
         self.assertTrue(status.remote_app_client_available)
         self.assertTrue(status.libvirt_session_socket_available)
+        self.assertEqual(status.libvirt_version, MIN_LIBVIRT_VERSION)
         self.assertIn("guest bridge not configured", status.status_label.lower())
+        self.assertIn("libvirt daemon 9.0.0", status.detail)
         self.assertIn("does not install packages", status.detail)
         self.assertIn("authenticated RemoteApp handshake", status.detail)
+
+    def test_libvirt_daemon_older_than_passt_requirement_blocks_preflight(self) -> None:
+        status = self.inspect(libvirt_version_reader=lambda _path: (8, 9, 0))
+
+        self.assertEqual(status.state, "libvirt_version_unsupported")
+        self.assertEqual(status.libvirt_version, (8, 9, 0))
+        self.assertFalse(status.host_ready)
+        self.assertIn("requires libvirt 9.0.0 or newer", status.detail)
+
+    def test_unknown_libvirt_daemon_version_fails_closed(self) -> None:
+        status = self.inspect(libvirt_version_reader=lambda _path: None)
+
+        self.assertEqual(status.state, "libvirt_version_unknown")
+        self.assertFalse(status.host_ready)
+
+    def test_libvirt_version_reader_uses_the_session_daemon_not_only_client_version(self) -> None:
+        fake_virsh = self.system / "virsh-version"
+        fake_virsh.write_text(
+            "#!/bin/sh\nprintf '%s\\n' 'Compiled against library: libvirt 10.0.0' 'Running against daemon: 10.1.2'\n",
+            encoding="utf-8",
+        )
+        fake_virsh.chmod(0o700)
+
+        self.assertEqual(_read_libvirt_daemon_version(fake_virsh), (10, 1, 2))
 
     def test_missing_kvm_device_never_counts_as_host_ready(self) -> None:
         status = self.inspect(kvm_probe=lambda _path: False)

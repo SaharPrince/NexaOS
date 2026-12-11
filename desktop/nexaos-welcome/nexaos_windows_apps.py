@@ -2326,7 +2326,7 @@ class WindowsAppManagerDialog(QDialog):
         selected, accepted = QInputDialog.getItem(
             self,
             "NexaCompat Windows VM",
-            "This optional fallback uses a licensed Windows guest. It does not support anti-cheat-protected or Direct3D workloads, and it does not install Windows or RDS licensing.",
+            "This optional fallback requires a licensed Windows guest and a capable KVM host. Individual-app RemoteApp requires a supported Windows Server RDS deployment, a published app, and valid RDS CALs; Windows 10/11 Pro/Enterprise can accept full-desktop RDP connections but are not listed as supported RemoteApp hosts. Anti-cheat and Direct3D workloads are blocked. NexaOS does not supply Windows or RDS licenses.",
             list(actions),
             0,
             False,
@@ -2349,7 +2349,7 @@ class WindowsAppManagerDialog(QDialog):
             answer = QMessageBox.warning(
                 self,
                 "Windows license confirmation",
-                "Confirm that you have the right to install and use this Windows media and that your Windows license covers this virtual machine. NexaOS records your confirmation but cannot verify Microsoft's license entitlement. The guest will reserve at least 4 GiB RAM and an 80 GiB preallocated disk.",
+                "Confirm that you have the right to install and use this Windows media and that your Windows license covers this virtual machine. NexaOS records your confirmation but cannot verify Microsoft's license entitlement. To publish individual app windows, the guest must be a supported Windows Server RDS host with the required RDS deployment and CALs; a normal Windows 10/11 Pro/Enterprise guest is not a supported RemoteApp host. The guest will reserve at least 4 GiB RAM and an 80 GiB preallocated disk.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -2470,7 +2470,7 @@ class WindowsAppManagerDialog(QDialog):
         alias, accepted = QInputDialog.getText(
             self,
             "Published RemoteApp alias",
-            "Enter the exact alias published by your Windows RDS/VDI administrator (for example, ||OfficeWord):",
+            "Enter the exact alias published by your supported Windows Server RDS deployment (for example, ||OfficeWord). The alias must already be published and licensed; NexaOS does not create it:",
         )
         if not accepted:
             return
