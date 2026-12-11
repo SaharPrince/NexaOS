@@ -800,7 +800,7 @@ class WindowsVmRemoteAppAdapter:
             anti_cheat=anti_cheat,
             graphics=graphics,
             system_path=system_path,
-            windows_vm_remote_app_ready=True,
+            windows_vm_session_authenticated=True,
             prefer_windows_vm=True,
         )
         if plan.backend != "windows_vm" or plan.launch_permitted is not True:

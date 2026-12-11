@@ -287,6 +287,30 @@ class NexaCompatClientTests(unittest.TestCase):
         )
         self.assertEqual(plan.backend, "wine")
 
+    def test_windows_vm_preference_requires_an_authenticated_guest_session(self) -> None:
+        client = NexaCompatClient(
+            self.helper,
+            process_runner=lambda *_args, **_kwargs: self.fail("Policy must reject before execution."),
+        )
+        with self.assertRaisesRegex(NexaCompatError, "authenticated managed guest session"):
+            client.plan_windows_workload(
+                home=self.root / "home",
+                anti_cheat="not_required",
+                prefer_windows_vm=True,
+            )
+
+    def test_windows_vm_boolean_flags_reject_non_boolean_values(self) -> None:
+        client = NexaCompatClient(
+            self.helper,
+            process_runner=lambda *_args, **_kwargs: self.fail("Policy must reject before execution."),
+        )
+        with self.assertRaisesRegex(NexaCompatError, "must be a boolean"):
+            client.plan_windows_workload(
+                home=self.root / "home",
+                anti_cheat="not_required",
+                windows_vm_session_authenticated=1,
+            )
+
     def test_windows_vm_cannot_be_enabled_for_unknown_or_anti_cheat_workloads(self) -> None:
         client = NexaCompatClient(
             self.helper,

@@ -308,6 +308,14 @@ class NexaCompatClient:
         UMU uses the selected NexaOS prefix via its documented WINEPREFIX
         interface and initializes Proton before the first workload launch.
         """
+        if type(windows_vm_session_authenticated) is not bool:
+            raise NexaCompatError("The Windows VM session authentication flag must be a boolean.")
+        if type(prefer_windows_vm) is not bool:
+            raise NexaCompatError("The Windows VM preference must be a boolean.")
+        if prefer_windows_vm and not windows_vm_session_authenticated:
+            raise NexaCompatError(
+                "Preferring the Windows VM requires an authenticated managed guest session."
+            )
         if windows_vm_session_authenticated and anti_cheat != "not_required":
             raise NexaCompatError(
                 "The Windows VM backend is available only for workloads explicitly verified as not requiring anti-cheat."
@@ -323,10 +331,6 @@ class NexaCompatClient:
             backend for backend in inventory
             if backend["kind"] in {"wine", "umu_proton"}
         ]
-        if type(windows_vm_session_authenticated) is not bool:
-            raise NexaCompatError("The Windows VM session authentication flag must be a boolean.")
-        if type(prefer_windows_vm) is not bool:
-            raise NexaCompatError("The Windows VM preference must be a boolean.")
         if windows_vm_session_authenticated:
             direct_backends.append({
                 "kind": "windows_vm",
