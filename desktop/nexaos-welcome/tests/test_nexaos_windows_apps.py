@@ -863,6 +863,44 @@ class WindowsAppRunnerTests(unittest.TestCase):
                 runner.launch_application(self.app, self.prefix)
         self.assertEqual(blocked_client.calls, [self.wine.resolve()])
 
+    def test_known_app_profiles_block_wine_launch_even_if_saved_profile_says_no_anticheat(self) -> None:
+        cases = (
+            ("GameLoop", "gameloop.exe", "Tencent Protect"),
+            ("VALORANT", "valorant.exe", "Vanguard"),
+            ("Roblox", "roblox.exe", "Linux is unsupported"),
+            ("Google Chrome", "chrome.exe", "native Linux application path"),
+        )
+        for name, filename, expected in cases:
+            with self.subTest(name=name):
+                executable = self.root / filename
+                executable.write_bytes(b"known application fixture")
+                app = self.registry.add_application(
+                    name,
+                    executable,
+                    self.prefix.name,
+                    self.prefix.architecture,
+                    anti_cheat="not_required",
+                )
+                with self.assertRaisesRegex(WindowsAppError, expected):
+                    self.runner.launch_application(app, self.prefix)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.runtime_manager.calls, 0)
+
+    def test_known_game_installers_are_blocked_before_runtime_initialization(self) -> None:
+        cases = (
+            ("GameLoop", "GameLoopInstaller.exe"),
+            ("VALORANT", "VALORANT.exe"),
+            ("Roblox", "RobloxPlayerInstaller.exe"),
+            ("Chrome", "ChromeSetup.exe"),
+        )
+        for name, filename in cases:
+            with self.subTest(name=name):
+                installer = self.root / filename
+                installer.write_bytes(b"known installer fixture")
+                with self.assertRaises(WindowsAppError):
+                    self.runner.install_program(installer, self.prefix)
+        self.assertEqual(self.runtime_manager.calls, 0)
+
 
 
     def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None:

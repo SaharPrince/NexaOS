@@ -45,6 +45,10 @@ from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
 from nexaos_compat_launchers import wine_z_path_for_host_executable
 from nexaos_app_inspector import NexaAppInspector, PeInspectionError
 from nexaos_runtime_manager import NexaRuntimeManager, RuntimeProvisionError
+from nexaos_known_app_profiles import (
+    KNOWN_APPLICATION_PROFILES,
+    lookup_known_app_profile,
+)
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\Z")
 _PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}\Z")
@@ -58,7 +62,7 @@ ANTI_CHEAT_PROFILE_LABELS = {
     "unknown": "Unknown — require verification",
     "not_required": "Desktop application — no anti-cheat",
     "user_mode_linux_module_enabled": "Legacy EAC/BattlEye — try Proton only if publisher-enabled",
-    "publisher_enablement_required": "Legacy EAC/BattlEye — publisher enablement not confirmed (blocked)",
+    "publisher_enablement_required": "Publisher Linux/Proton enablement required — blocked",
     "easy_anti_cheat_linux_v2": "Easy Anti-Cheat Linux v2 — vendor host checks required",
     "kernel_mode_driver_required": "Windows kernel anti-cheat — unsupported",
 }
@@ -908,6 +912,9 @@ class WindowsAppRunner:
             raise WindowsAppError(f"Could not start the Windows application: {error}") from error
 
     def launch_application(self, app: WindowsApp, prefix: WinePrefix):
+        known_profile = lookup_known_app_profile(app.name)
+        if known_profile is not None:
+            raise WindowsAppError(known_profile.launch_block_message)
         if app.prefix_name != prefix.name or app.architecture != prefix.architecture:
             raise WindowsAppError("This application shortcut belongs to a different Wine prefix.")
         executable = Path(app.executable)
@@ -1007,6 +1014,9 @@ class WindowsAppRunner:
         if not selected.is_absolute() or stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
             raise WindowsAppError("Choose a non-empty installer file using an absolute path.")
         selected = selected.resolve(strict=True)
+        known_profile = lookup_known_app_profile(selected.stem)
+        if known_profile is not None:
+            raise WindowsAppError(known_profile.launch_block_message)
         self.ensure_runtime_ready()
         graphics = "none"
         self.last_api_family_requirements = ()
@@ -1407,6 +1417,7 @@ class WindowsAppManagerDialog(QDialog):
         self.remove_button = QPushButton("Remove shortcut")
         self.refresh_button = QPushButton("Refresh")
         self.anticheat_readiness_button = QPushButton("Anti-cheat readiness…")
+        self.known_profiles_button = QPushButton("Known app profiles…")
         self.close_button = QPushButton("Close")
         self.auto_install_button.clicked.connect(self.install_automatically)
         self.add_button.clicked.connect(self.add_application)
@@ -1419,6 +1430,7 @@ class WindowsAppManagerDialog(QDialog):
         self.remove_button.clicked.connect(self.remove_selected)
         self.refresh_button.clicked.connect(self.refresh)
         self.anticheat_readiness_button.clicked.connect(self.show_anticheat_readiness)
+        self.known_profiles_button.clicked.connect(self.show_known_app_profiles)
         self.close_button.clicked.connect(self.accept)
         actions.addWidget(self.auto_install_button)
         for button in (
@@ -1428,7 +1440,8 @@ class WindowsAppManagerDialog(QDialog):
             actions.addWidget(button)
         for button in (
             self.uninstall_button, self.configure_button, self.winetricks_button,
-            self.anticheat_readiness_button, self.refresh_button, self.close_button,
+            self.anticheat_readiness_button, self.known_profiles_button,
+            self.refresh_button, self.close_button,
         ):
             tools.addWidget(button)
         layout.addLayout(actions)
@@ -1545,6 +1558,14 @@ class WindowsAppManagerDialog(QDialog):
         )
         if not accepted:
             return
+        known_profile = lookup_known_app_profile(app_name) or lookup_known_app_profile(installer.stem)
+        if known_profile is not None:
+            QMessageBox.warning(
+                self,
+                "Known application profile",
+                known_profile.launch_block_message,
+            )
+            return
         try:
             normalized_name = WindowsAppRegistry.validate_name(app_name)
             WindowsAppAutoSetup.validate_installer(installer)
@@ -1613,6 +1634,18 @@ class WindowsAppManagerDialog(QDialog):
         prefix_index = self.prefix_combo.findData(result.prefix.name)
         if prefix_index >= 0:
             self.prefix_combo.setCurrentIndex(prefix_index)
+
+        known_profile = lookup_known_app_profile(result.app_name)
+        if known_profile is not None:
+            self.status_label.setText(
+                f"{known_profile.display_name}: {known_profile.launch_block_message}"
+            )
+            QMessageBox.warning(
+                self,
+                "Known application profile blocks Wine registration",
+                known_profile.launch_block_message,
+            )
+            return
 
         if not result.candidates:
             self.status_label.setText(
@@ -1744,6 +1777,14 @@ class WindowsAppManagerDialog(QDialog):
         )
         if not accepted:
             return
+        known_profile = lookup_known_app_profile(name)
+        if known_profile is not None:
+            QMessageBox.warning(
+                self,
+                "Known application profile",
+                known_profile.launch_block_message,
+            )
+            return
         profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
         selected_profile, accepted = QInputDialog.getItem(
             self,
@@ -1768,6 +1809,28 @@ class WindowsAppManagerDialog(QDialog):
             return
         self.refresh()
         QMessageBox.information(self, "Windows Applications", f"'{app.name}' was added.")
+
+    def show_known_app_profiles(self) -> None:
+        """Show reviewed, read-only app-specific compatibility decisions."""
+        lines = [
+            "These NexaOS records are separate from community game-status data.",
+            "They describe the current launch policy, not a claim of application testing.",
+            "",
+        ]
+        for profile in KNOWN_APPLICATION_PROFILES:
+            anti_cheat = profile.anti_cheat_name or "Not applicable"
+            lines.extend((
+                f"{profile.display_name} — {profile.nexaos_state.replace('_', ' ').title()}",
+                f"Anti-cheat: {anti_cheat}",
+                profile.launch_block_message,
+                "Evidence: " + "; ".join(profile.source_urls),
+                "",
+            ))
+        QMessageBox.information(
+            self,
+            "Known application compatibility profiles",
+            "\n".join(lines),
+        )
 
     def show_anticheat_readiness(self) -> None:
         """Show read-only local EAC Linux v2 readiness; never changes host security."""
@@ -1871,6 +1934,14 @@ class WindowsAppManagerDialog(QDialog):
         app = self._selected_application()
         if app is None:
             QMessageBox.information(self, "Select an application", "Select a registered application first.")
+            return
+        known_profile = lookup_known_app_profile(app.name)
+        if known_profile is not None:
+            QMessageBox.warning(
+                self,
+                "Known application profile",
+                known_profile.launch_block_message,
+            )
             return
         prefix = next(
             (
