@@ -72,6 +72,7 @@ jobs:
             desktop/nexaos-welcome/nexaos_file_browser.py \
             desktop/nexaos-welcome/nexaos_task_manager.py \
             desktop/nexaos-welcome/nexaos_compatibility.py \
+            desktop/nexaos-welcome/nexaos_ntsync.py \
             desktop/nexaos-welcome/nexaos_compatibility_lab.py \
             desktop/nexaos-welcome/nexaos_anticheat_catalog.py \
             desktop/nexaos-welcome/nexaos_known_app_profiles.py \
@@ -89,6 +90,8 @@ jobs:
           python3 scripts/validate-desktop-config.py
           python3 scripts/update-anti-cheat-catalogue.py --check
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
+          test -s desktop/nexaos-welcome/nexaos_ntsync.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_ntsync.py
           test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
           test -s desktop/nexaos-welcome/nexaos_anticheat_catalog.py
           test -s desktop/nexaos-welcome/nexaos_anticheat_readiness.py

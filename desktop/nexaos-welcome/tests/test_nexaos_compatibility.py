@@ -11,6 +11,7 @@ from nexaos_runtime_manager import (
     RuntimeProvisionError,
     UpstreamRuntimeComponents,
 )
+from nexaos_ntsync import NtsyncHostStatus
 
 
 class FakeRuntimeManager:
@@ -79,7 +80,14 @@ class CompatibilityStatusTests(unittest.TestCase):
         self.assertIsNone(snapshot.umu_version)
 
     def test_dialog_shows_component_status_without_separate_launcher_controls(self) -> None:
-        dialog = CompatibilityDialog(runtime_manager=FakeRuntimeManager())
+        ntsync = NtsyncHostStatus(
+            "available", "6.14.0-test", "m", True, True,
+            "Device is present but active Wine/Proton use is not confirmed.",
+        )
+        dialog = CompatibilityDialog(
+            runtime_manager=FakeRuntimeManager(),
+            ntsync_detector=lambda: ntsync,
+        )
 
         self.assertEqual(dialog.windowTitle(), "NexaCompat Runtime")
         self.assertIn("Core runtime: Ready", dialog.core_label.text())
@@ -88,6 +96,8 @@ class CompatibilityStatusTests(unittest.TestCase):
         self.assertIn("Verified 10.4.1", dialog.mono_label.text())
         self.assertIn("Verified staged payload 3.2", dialog.vkd3d_label.text())
         self.assertIn("Verified package 1.4.4-1", dialog.umu_label.text())
+        self.assertIn("Available to the current user", dialog.ntsync_label.text())
+        self.assertIn("not confirmed", dialog.detail_label.text())
         self.assertFalse(hasattr(dialog, "open_steam_button"))
         self.assertFalse(hasattr(dialog, "open_lutris_button"))
         self.assertTrue(dialog.refresh_button.isEnabled())
@@ -98,6 +108,7 @@ class CompatibilityStatusTests(unittest.TestCase):
             runtime_manager=FakeRuntimeManager(error=RuntimeProvisionError("dpkg unavailable"))
         )
         self.assertIn("Status unavailable", dialog.core_label.text())
+        self.assertIn("NTSYNC kernel interface: Status unavailable", dialog.ntsync_label.text())
         self.assertIn("dpkg unavailable", dialog.detail_label.text())
         self.assertTrue(dialog.refresh_button.isEnabled())
         dialog.close()

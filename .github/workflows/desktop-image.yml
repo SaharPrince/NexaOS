@@ -52,7 +52,7 @@ jobs:
           bash -n scripts/smoke-boot-live-image.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
           sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
-          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/nexaos-welcome/nexaos_compatibility_lab.py desktop/nexaos-welcome/nexaos_anticheat_catalog.py desktop/nexaos-welcome/nexaos_anticheat_readiness.py desktop/nexaos-welcome/nexaos_umu_database.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
+          python3 -m py_compile desktop/nexaos-welcome/nexaos_welcome.py desktop/nexaos-welcome/nexaos_file_browser.py desktop/nexaos-welcome/nexaos_task_manager.py desktop/nexaos-welcome/nexaos_compatibility.py desktop/nexaos-welcome/nexaos_ntsync.py desktop/nexaos-welcome/nexaos_compatibility_lab.py desktop/nexaos-welcome/nexaos_anticheat_catalog.py desktop/nexaos-welcome/nexaos_anticheat_readiness.py desktop/nexaos-welcome/nexaos_umu_database.py desktop/session-smoke/nexaos-session-smoke.py scripts/check_live_session.py scripts/qemu_send_boot_key.py
           bash -n scripts/build-wine-compatibility-fixtures.sh
           bash -n scripts/run-wine-compatibility-fixtures.sh
           bash -n scripts/test-wine-compatibility.sh
@@ -62,6 +62,8 @@ jobs:
           test -s desktop/nexaos-welcome/nexaos_file_browser.py
           test -s desktop/nexaos-welcome/nexaos_task_manager.py
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
+          test -s desktop/nexaos-welcome/nexaos_ntsync.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_ntsync.py
           test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
           test -s desktop/nexaos-welcome/nexaos_anticheat_catalog.py
           test -s desktop/nexaos-welcome/nexaos_anticheat_readiness.py

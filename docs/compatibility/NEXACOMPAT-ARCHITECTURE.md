@@ -163,6 +163,16 @@ evidence-driven and requires publisher confirmation where applicable.
 
 ## Runtime selection policy
 
+NexaCompat's runtime-status view performs a read-only NTSYNC host probe. It
+checks the running kernel configuration when available, the sysfs module state,
+and whether a root-owned character device at `/dev/ntsync` is accessible to
+the current user. NTSYNC is optional and does not affect core runtime readiness.
+The presence of the device does not prove that a selected Wine or Proton build
+has engaged the kernel backend. NexaOS does not load the module, alter device
+permissions, add a boot-time module rule, or upgrade the kernel automatically.
+When NTSYNC is unavailable, the normal Wine/Proton synchronization fallback
+remains in place.
+
 There is one workload type: `windows_application`. The Rust policy core
 evaluates the graphics requirement against each adapter and selects the first
 adapter that can satisfy it: Wine first, then UMU/Proton. The desktop runner
@@ -406,3 +416,9 @@ compatibility and real-world validation stages.
   https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/anti-cheat-interfaces
 - UMU launcher documentation:
   https://github.com/Open-Wine-Components/umu-launcher
+- Linux NTSYNC kernel interface:
+  https://docs.kernel.org/userspace-api/ntsync.html
+- Debian Wine NTSYNC guidance:
+  https://wiki.debian.org/Wine/NtsyncHowto
+- Wine and NTSYNC integration notes:
+  https://wiki.archlinux.org/title/Wine

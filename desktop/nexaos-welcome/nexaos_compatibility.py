@@ -13,6 +13,7 @@ from nexaos_runtime_manager import (
     RuntimeProvisionError,
     UpstreamRuntimeComponents,
 )
+from nexaos_ntsync import NtsyncHostStatus, inspect_ntsync_host
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class CompatibilitySnapshot:
     wine_mono_version: str | None
     vkd3d_proton_version: str | None
     umu_version: str | None
+    ntsync: NtsyncHostStatus
 
     @property
     def core_ready(self) -> bool:
@@ -33,6 +35,7 @@ class CompatibilitySnapshot:
 
 def detect_compatibility(
     runtime_manager: NexaRuntimeManager | None = None,
+    ntsync_detector=inspect_ntsync_host,
 ) -> CompatibilitySnapshot:
     """Inspect only NexaCompat-managed runtime components; launch nothing."""
     manager = runtime_manager or NexaRuntimeManager()
@@ -47,6 +50,17 @@ def detect_compatibility(
         "libvulkan1",
         "libvulkan1:i386",
     }.issubset(installed)
+    try:
+        ntsync = ntsync_detector()
+    except (OSError, ValueError, RuntimeError) as error:
+        ntsync = NtsyncHostStatus(
+            "inspection_failed",
+            "unknown",
+            None,
+            False,
+            False,
+            f"Could not inspect the optional NTSYNC host interface: {error}",
+        )
     return CompatibilitySnapshot(
         missing_packages=packages.missing,
         wine_available=wine_available,
@@ -54,6 +68,7 @@ def detect_compatibility(
         wine_mono_version=upstream.wine_mono_version,
         vkd3d_proton_version=upstream.vkd3d_proton_version,
         umu_version=upstream.umu_version,
+        ntsync=ntsync,
     )
 
 
@@ -64,9 +79,11 @@ class CompatibilityDialog(QDialog):
         self,
         parent=None,
         runtime_manager: NexaRuntimeManager | None = None,
+        ntsync_detector=inspect_ntsync_host,
     ) -> None:
         super().__init__(parent)
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
+        self.ntsync_detector = ntsync_detector
         self.setWindowTitle("NexaCompat Runtime")
         self.setMinimumWidth(620)
         layout = QVBoxLayout(self)
@@ -88,6 +105,7 @@ class CompatibilityDialog(QDialog):
         self.mono_label = QLabel()
         self.vkd3d_label = QLabel()
         self.umu_label = QLabel()
+        self.ntsync_label = QLabel()
         self.detail_label = QLabel()
         self.detail_label.setWordWrap(True)
         for label in (
@@ -97,6 +115,7 @@ class CompatibilityDialog(QDialog):
             self.mono_label,
             self.vkd3d_label,
             self.umu_label,
+            self.ntsync_label,
             self.detail_label,
         ):
             layout.addWidget(label)
@@ -115,7 +134,9 @@ class CompatibilityDialog(QDialog):
     def refresh(self) -> None:
         self.refresh_button.setEnabled(False)
         try:
-            snapshot = detect_compatibility(self.runtime_manager)
+            snapshot = detect_compatibility(
+                self.runtime_manager, self.ntsync_detector
+            )
         except RuntimeProvisionError as error:
             self.core_label.setText("Core runtime: Status unavailable")
             for label in (
@@ -126,6 +147,7 @@ class CompatibilityDialog(QDialog):
                 self.umu_label,
             ):
                 label.setText("")
+            self.ntsync_label.setText("NTSYNC kernel interface: Status unavailable")
             self.detail_label.setText(str(error)[:1200])
             self.refresh_button.setEnabled(True)
             return
@@ -160,6 +182,9 @@ class CompatibilityDialog(QDialog):
             if snapshot.umu_version
             else "UMU: Pinned package not installed"
         )
+        self.ntsync_label.setText(
+            f"NTSYNC kernel interface: {snapshot.ntsync.status_label}"
+        )
 
         if snapshot.missing_packages:
             shown = ", ".join(snapshot.missing_packages[:8])
@@ -178,4 +203,7 @@ class CompatibilityDialog(QDialog):
                 "are checked separately for each workload; a staged VKD3D-Proton payload "
                 "does not by itself prove Direct3D 12 is enabled in an application prefix."
             )
+        self.detail_label.setText(
+            f"{self.detail_label.text()}\n{snapshot.ntsync.detail}"
+        )
         self.refresh_button.setEnabled(True)
