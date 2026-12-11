@@ -40,7 +40,7 @@ class CompatibilityTestLabDialog(QDialog):
             "Run NexaOS-owned 32-bit and 64-bit tests for MSI install/repair/uninstall, "
             "Win32 APIs, GUI controls, GDI, Shell/COM, WinSock 2.2 loopback TCP, WinMM "
             "audio-device discovery, OLE Automation, dynamic LoadLibraryW/GetProcAddress "
-            "module-load tracing, Direct3D 8/9/10 rendering, "
+            "module-load tracing, Direct3D 8 and Direct3D 9/10 rendering, "
             "Direct3D 11 HLSL off-screen shader rendering, and Direct3D 12 "
             "command-queue/resource readback via VKD3D-Proton 3.2. "
             ".NET Framework, DXVK, and D3D12 run when supported "
