@@ -105,15 +105,58 @@ class WindowsAppRegistryTests(unittest.TestCase):
         app = self.registry.add_application(
             "Protected Game", self.exe, "desktop-apps", "win64",
             anti_cheat="unknown",
+            umu_game_id="umu-12345",
+            umu_store="egs",
+            umu_codename="ExampleApp",
+            umu_database_revision="8c0ebce8531110dfd06720d1f20214a41df66a8a",
         )
         updated = self.registry.update_anti_cheat_profile(
             app.app_id, "publisher_enablement_required"
         )
         self.assertEqual(updated.anti_cheat, "publisher_enablement_required")
-        self.assertEqual(
-            self.registry.get_application(app.app_id).anti_cheat,
-            "publisher_enablement_required",
+        self.assertEqual(updated.umu_game_id, "umu-12345")
+        persisted = self.registry.get_application(app.app_id)
+        self.assertEqual(persisted.anti_cheat, "publisher_enablement_required")
+        self.assertEqual(persisted.umu_store, "egs")
+        self.assertEqual(persisted.umu_codename, "ExampleApp")
+
+    def test_registry_can_set_and_clear_database_backed_umu_game_profile(self) -> None:
+        app = self.registry.add_application(
+            "Example Game", self.exe, "desktop-apps", "win64"
         )
+        updated = self.registry.update_umu_game_profile(
+            app.app_id,
+            "umu-12345",
+            "egs",
+            "ExampleApp",
+            "8c0ebce8531110dfd06720d1f20214a41df66a8a",
+        )
+        self.assertEqual(updated.umu_game_id, "umu-12345")
+        self.assertEqual(updated.umu_store, "egs")
+        loaded = self.registry.get_application(app.app_id)
+        self.assertEqual(loaded.umu_game_id, "umu-12345")
+        self.assertEqual(loaded.umu_database_revision, "8c0ebce8531110dfd06720d1f20214a41df66a8a")
+
+        cleared = self.registry.update_umu_game_profile(
+            app.app_id, None, None, None, None
+        )
+        self.assertIsNone(cleared.umu_game_id)
+        self.assertIsNone(self.registry.get_application(app.app_id).umu_store)
+
+    def test_registry_rejects_partial_or_untrusted_umu_metadata(self) -> None:
+        app = self.registry.add_application(
+            "Example Game", self.exe, "desktop-apps", "win64"
+        )
+        invalid = (
+            ("umu-12345", None, "ExampleApp", "8c0ebce8531110dfd06720d1f20214a41df66a8a"),
+            ("../../bad", "egs", "ExampleApp", "8c0ebce8531110dfd06720d1f20214a41df66a8a"),
+            ("umu-12345", "unknown", "ExampleApp", "8c0ebce8531110dfd06720d1f20214a41df66a8a"),
+            ("umu-12345", "egs", "../outside", "8c0ebce8531110dfd06720d1f20214a41df66a8a"),
+            ("umu-12345", "egs", "ExampleApp", "not-a-commit"),
+        )
+        for values in invalid:
+            with self.subTest(values=values), self.assertRaises(WindowsAppError):
+                self.registry.update_umu_game_profile(app.app_id, *values)
 
     def test_rejects_invalid_names_prefixes_and_architectures(self) -> None:
         for name in ("", ".", "../outside", "bad/name", "x" * 65, "\\ninvalid"):
@@ -430,6 +473,28 @@ class WindowsAppRunnerTests(unittest.TestCase):
         )
         self.assertEqual(self.runtime_manager.calls, 1)
 
+
+    def test_umu_launch_passes_only_the_registered_game_id_and_store(self) -> None:
+        selected = self.registry.update_umu_game_profile(
+            self.app.app_id,
+            "umu-12345",
+            "egs",
+            "ExampleApp",
+            "8c0ebce8531110dfd06720d1f20214a41df66a8a",
+        )
+        self.compatibility_client.backend = "umu_proton"
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(selected, self.prefix)
+        command, options = self.calls[0]
+        self.assertEqual(command[0], str(self.umu.resolve()))
+        self.assertEqual(options["env"]["GAMEID"], "umu-12345")
+        self.assertEqual(options["env"]["STORE"], "egs")
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+
+    def test_unmapped_umu_workload_keeps_neutral_game_id_and_no_store(self) -> None:
+        environment = self.runner.build_umu_environment(self.prefix)
+        self.assertEqual(environment["GAMEID"], "0")
+        self.assertNotIn("STORE", environment)
 
     def test_launch_preserves_api_family_import_profile_for_desktop_diagnostics(self) -> None:
         profile = (

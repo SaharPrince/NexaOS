@@ -49,6 +49,14 @@ from nexaos_known_app_profiles import (
     KNOWN_APPLICATION_PROFILES,
     lookup_known_app_profile,
 )
+from nexaos_umu_database import (
+    SUPPORTED_UMU_STORES,
+    UmuGameDatabaseClient,
+    UmuGameDatabaseError,
+    UmuGameEntry,
+    validate_umu_game_profile,
+    validate_umu_game_selection,
+)
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\Z")
 _PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}\Z")
@@ -136,6 +144,10 @@ class WindowsApp:
     architecture: str
     created_at: str
     anti_cheat: str = "unknown"
+    umu_game_id: str | None = None
+    umu_store: str | None = None
+    umu_codename: str | None = None
+    umu_database_revision: str | None = None
 
 
 class WindowsAppRegistry:
@@ -198,6 +210,17 @@ class WindowsAppRegistry:
         anti_cheat = record.get("anti_cheat", "unknown")
         if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("The Windows application registry contains an invalid anti-cheat profile.")
+        try:
+            umu_profile = validate_umu_game_profile(
+                record.get("umu_game_id"),
+                record.get("umu_store"),
+                record.get("umu_codename"),
+                record.get("umu_database_revision"),
+            )
+        except ValueError as error:
+            raise WindowsAppError(
+                "The Windows application registry contains an invalid UMU game profile."
+            ) from error
         if not isinstance(app_id, str) or not _ID_RE.fullmatch(app_id):
             raise WindowsAppError("The Windows application registry contains an invalid application ID.")
         name = WindowsAppRegistry.validate_name(name)
@@ -211,7 +234,10 @@ class WindowsAppRegistry:
             raise WindowsAppError("The Windows application registry contains an invalid architecture.")
         if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
             raise WindowsAppError("The Windows application registry contains an invalid timestamp.")
-        return WindowsApp(app_id, name, executable, prefix_name, architecture, created_at, anti_cheat)
+        return WindowsApp(
+            app_id, name, executable, prefix_name, architecture, created_at,
+            anti_cheat, *umu_profile,
+        )
 
     def list_applications(self) -> tuple[WindowsApp, ...]:
         if not self.root.exists():
@@ -316,10 +342,20 @@ class WindowsAppRegistry:
         prefix_name: str,
         architecture: str,
         anti_cheat: str = "unknown",
+        umu_game_id: str | None = None,
+        umu_store: str | None = None,
+        umu_codename: str | None = None,
+        umu_database_revision: str | None = None,
     ) -> WindowsApp:
         normalized_name = self.validate_name(name)
         if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("Choose a recognized anti-cheat compatibility profile.")
+        try:
+            umu_profile = validate_umu_game_profile(
+                umu_game_id, umu_store, umu_codename, umu_database_revision
+            )
+        except ValueError as error:
+            raise WindowsAppError("Choose a complete, verified UMU game profile.") from error
         normalized_prefix = self.validate_prefix_name(prefix_name)
         if architecture not in ("win32", "win64"):
             raise WindowsAppError("Choose a 32-bit or 64-bit Wine prefix.")
@@ -347,6 +383,10 @@ class WindowsAppRegistry:
             architecture=architecture,
             created_at=datetime.now(timezone.utc).isoformat(),
             anti_cheat=anti_cheat,
+            umu_game_id=umu_profile[0],
+            umu_store=umu_profile[1],
+            umu_codename=umu_profile[2],
+            umu_database_revision=umu_profile[3],
         )
         self._write_applications((*applications, app))
         return app
@@ -363,6 +403,46 @@ class WindowsAppRegistry:
             architecture=selected.architecture,
             created_at=selected.created_at,
             anti_cheat=anti_cheat,
+            umu_game_id=selected.umu_game_id,
+            umu_store=selected.umu_store,
+            umu_codename=selected.umu_codename,
+            umu_database_revision=selected.umu_database_revision,
+        )
+        applications = self.list_applications()
+        self._write_applications(tuple(
+            updated if app.app_id == selected.app_id else app
+            for app in applications
+        ))
+        return updated
+
+    def update_umu_game_profile(
+        self,
+        app_id: str,
+        game_id: str | None,
+        store: str | None,
+        codename: str | None,
+        database_revision: str | None,
+    ) -> WindowsApp:
+        """Set or clear a profile selected from the pinned UMU metadata snapshot."""
+        try:
+            profile = validate_umu_game_profile(
+                game_id, store, codename, database_revision
+            )
+        except ValueError as error:
+            raise WindowsAppError("Choose a complete UMU game profile from the database.") from error
+        selected = self.get_application(app_id)
+        updated = WindowsApp(
+            app_id=selected.app_id,
+            name=selected.name,
+            executable=selected.executable,
+            prefix_name=selected.prefix_name,
+            architecture=selected.architecture,
+            created_at=selected.created_at,
+            anti_cheat=selected.anti_cheat,
+            umu_game_id=profile[0],
+            umu_store=profile[1],
+            umu_codename=profile[2],
+            umu_database_revision=profile[3],
         )
         applications = self.list_applications()
         self._write_applications(tuple(
@@ -779,18 +859,26 @@ class WindowsAppRunner:
         prefix: WinePrefix,
         *,
         install_directory: Path | str | None = None,
+        game_id: str | None = None,
+        store: str | None = None,
     ) -> dict[str, str]:
-        """Build a narrow UMU environment pinned to one private NexaOS prefix."""
+        """Build a narrow UMU environment with optional database-backed game metadata."""
         prefix_path = cls._validate_prefix(prefix)
+        try:
+            selected_game_id, selected_store = validate_umu_game_selection(game_id, store)
+        except ValueError as error:
+            raise WindowsAppError("The registered UMU game profile is invalid.") from error
         environment = {
             "HOME": str(Path.home()),
             "PATH": _SYSTEM_PATH,
             "WINEPREFIX": str(prefix_path),
-            # Unknown workloads receive no title-specific Proton fixes.
-            "GAMEID": "0",
+            # Unmapped workloads retain neutral GAMEID=0 and no STORE override.
+            "GAMEID": selected_game_id or "0",
             # Direct launches avoid waiting for an unrelated wineserver session.
             "PROTON_VERB": "run",
         }
+        if selected_store is not None:
+            environment["STORE"] = selected_store
         if install_directory is not None:
             environment["STEAM_COMPAT_INSTALL_PATH"] = str(Path(install_directory))
         for key in cls.SESSION_ENVIRONMENT:
@@ -1001,6 +1089,8 @@ class WindowsAppRunner:
             environment = self.build_umu_environment(
                 prefix,
                 install_directory=executable.parent,
+                game_id=app.umu_game_id,
+                store=app.umu_store,
             )
         else:
             raise WindowsAppError(
@@ -1364,6 +1454,7 @@ class WindowsAppManagerDialog(QDialog):
         self.prefix_manager = prefix_manager or WinePrefixManager()
         self.runner = runner or WindowsAppRunner()
         self.auto_setup = WindowsAppAutoSetup(self.prefix_manager, self.runner)
+        self.umu_database_client = UmuGameDatabaseClient()
         self._automatic_install_worker: _AutomaticInstallWorker | None = None
         self._active_processes: list[subprocess.Popen] = []
         self.setWindowTitle("Windows Applications")
@@ -1424,6 +1515,7 @@ class WindowsAppManagerDialog(QDialog):
         self.install_button = QPushButton("Install into selected prefix…")
         self.run_button = QPushButton("Launch")
         self.anticheat_button = QPushButton("Set anti-cheat profile…")
+        self.game_fixes_button = QPushButton("Game-specific Proton fixes…")
         self.uninstall_button = QPushButton("Wine uninstaller…")
         self.configure_button = QPushButton("Wine configuration…")
         self.winetricks_button = QPushButton("Windows components (Winetricks)…")
@@ -1437,6 +1529,7 @@ class WindowsAppManagerDialog(QDialog):
         self.install_button.clicked.connect(self.install_program)
         self.run_button.clicked.connect(self.launch_selected)
         self.anticheat_button.clicked.connect(self.update_selected_anti_cheat_profile)
+        self.game_fixes_button.clicked.connect(self.configure_selected_umu_game_profile)
         self.uninstall_button.clicked.connect(self.open_uninstaller)
         self.configure_button.clicked.connect(self.open_wine_configuration)
         self.winetricks_button.clicked.connect(self.open_winetricks)
@@ -1448,7 +1541,7 @@ class WindowsAppManagerDialog(QDialog):
         actions.addWidget(self.auto_install_button)
         for button in (
             self.add_button, self.install_button, self.run_button,
-            self.anticheat_button, self.remove_button,
+            self.anticheat_button, self.game_fixes_button, self.remove_button,
         ):
             actions.addWidget(button)
         for button in (
@@ -1540,6 +1633,7 @@ class WindowsAppManagerDialog(QDialog):
         self.install_button.setEnabled(has_prefix)
         self.run_button.setEnabled(has_app)
         self.anticheat_button.setEnabled(has_app)
+        self.game_fixes_button.setEnabled(has_app)
         self.uninstall_button.setEnabled(has_prefix)
         self.configure_button.setEnabled(has_prefix)
         self.winetricks_button.setEnabled(has_prefix)
@@ -1615,6 +1709,11 @@ class WindowsAppManagerDialog(QDialog):
 
     def _launch_status_text(self, app: WindowsApp, prefix: WinePrefix) -> str:
         message = f"'{app.name}' was started using Wine prefix '{prefix.name}'."
+        if app.umu_game_id and app.umu_store:
+            message += (
+                f" UMU game-fix metadata selected: {app.umu_game_id} "
+                f"({app.umu_store}). This selects upstream fix data; it is not a compatibility verdict."
+            )
         assessment = getattr(self.runner, "last_runtime_assessment", None)
         summary = getattr(assessment, "summary", None)
         if isinstance(summary, str) and summary:
@@ -1933,6 +2032,132 @@ class WindowsAppManagerDialog(QDialog):
         self.status_label.setText(
             f"Updated '{app.name}' anti-cheat profile: {selected_label}. "
             "Launch permission is still decided by NexaCompat's evidence checks."
+        )
+
+    def configure_selected_umu_game_profile(self) -> None:
+        """Associate one exact title/store database entry with a registered workload."""
+        app = self._selected_application()
+        if app is None:
+            return
+
+        store_labels = {
+            "amazon": "Amazon Games",
+            "battlenet": "Battle.net",
+            "ea": "EA app",
+            "egs": "Epic Games",
+            "gog": "GOG",
+            "humble": "Humble",
+            "itchio": "itch.io",
+            "none": "Standalone / no store",
+            "steam": "Steam",
+            "ubisoft": "Ubisoft Connect",
+            "umu": "UMU / other",
+            "zoomplatform": "ZOOM Platform",
+        }
+        clear_label = "Clear the existing game-fix profile"
+        options = [clear_label] + [store_labels[store] for store in SUPPORTED_UMU_STORES]
+        selected_label, accepted = QInputDialog.getItem(
+            self,
+            "Game-specific Proton fixes",
+            "Choose the exact store used by this game. Store identity matters; this does not change anti-cheat policy.",
+            options,
+            0,
+            False,
+        )
+        if not accepted:
+            return
+
+        try:
+            if selected_label == clear_label:
+                self.registry.update_umu_game_profile(app.app_id, None, None, None, None)
+                self.refresh()
+                self.status_label.setText(
+                    f"Removed the game-specific UMU profile for '{app.name}'. "
+                    "NexaCompat will use its neutral UMU game ID."
+                )
+                return
+
+            selected_store = next(
+                store for store, label in store_labels.items()
+                if label == selected_label
+            )
+            snapshot = self.umu_database_client.load()
+        except (StopIteration, UmuGameDatabaseError, WindowsAppError) as error:
+            QMessageBox.warning(
+                self,
+                "UMU game database unavailable",
+                f"NexaOS could not load or apply the selected UMU metadata: {error}",
+            )
+            return
+
+        matches = snapshot.find_exact(app.name, selected_store)
+        if not matches:
+            freshness = "stale cached data" if snapshot.stale else "the pinned upstream snapshot"
+            QMessageBox.information(
+                self,
+                "No exact UMU database match",
+                f"No exact title match for '{app.name}' in {selected_label} was found in {freshness}. "
+                "No game ID was guessed or changed. The UMU catalogue is not a complete game list.",
+            )
+            return
+
+        def entry_label(entry: UmuGameEntry) -> str:
+            detail = f"{entry.title} · {entry.store} · {entry.codename} · {entry.umu_id}"
+            if entry.note:
+                detail += f" · {entry.note[:100]}"
+            return detail
+
+        labels = [entry_label(entry) for entry in matches]
+        if len(matches) == 1:
+            selected_entry = matches[0]
+        else:
+            chosen, accepted = QInputDialog.getItem(
+                self,
+                "Choose the exact database record",
+                "Several exact records exist. Select the one matching the installed store build:",
+                labels,
+                0,
+                False,
+            )
+            if not accepted:
+                return
+            selected_entry = matches[labels.index(chosen)]
+
+        snapshot_note = (
+            f" The cached snapshot is stale; pinned dataset date: {snapshot.updated}."
+            if snapshot.stale
+            else f" Dataset snapshot date: {snapshot.updated}."
+        )
+        answer = QMessageBox.question(
+            self,
+            "Apply game-specific Proton metadata",
+            f"Use {selected_entry.umu_id} for '{app.name}' from {selected_entry.store}? "
+            "UMU may apply an upstream Proton fix if one exists. This is metadata selection, "
+            "not proof that the game works, and it never overrides publisher or anti-cheat restrictions."
+            + snapshot_note,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            self.registry.update_umu_game_profile(
+                app.app_id,
+                selected_entry.umu_id,
+                selected_entry.store,
+                selected_entry.codename,
+                snapshot.revision,
+            )
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Could not save game-fix metadata", str(error))
+            return
+
+        self.refresh()
+        self.status_label.setText(
+            f"Selected UMU metadata {selected_entry.umu_id} ({selected_entry.store}) for '{app.name}'. "
+            "The next UMU/Proton launch will pass this ID to the upstream fix system; "
+            "this does not certify application compatibility."
         )
 
     def install_program(self) -> None:
