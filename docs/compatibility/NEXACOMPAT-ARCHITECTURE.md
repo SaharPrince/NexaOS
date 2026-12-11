@@ -166,6 +166,47 @@ compatibility evidence. These are internal execution components, not separate
 user-facing launcher products. Any per-title anti-cheat fact remains
 evidence-driven and requires publisher confirmation where applicable.
 
+## Optional Windows VM host preflight
+
+NexaCompat now includes a read-only host preflight for a future, optional
+Windows guest backend. It checks for the KVM device, fixed-name QEMU/libvirt
+tools, an existing per-user libvirt socket, a FreeRDP client, available memory,
+free storage, and logical CPU capacity. The resource floors are conservative
+host-side screening values (6 GiB available memory, 32 GiB free storage, and
+four logical CPU threads), not universal Windows requirements or a guarantee
+that a particular guest will perform well.
+
+This is deliberately **not** a Windows VM execution backend. Even when every
+host check passes, the state remains
+`host_ready_guest_not_configured`: NexaCompat has not created or started a VM,
+installed any package, configured an RDP listener, or launched a Windows app.
+The probe does not start libvirt through socket activation, does not run QEMU,
+does not grant device permissions, and does not install a Windows image. No VM
+packages are added to the default NexaOS image.
+
+Before this can become an eligible internal adapter, NexaOS must provide a
+managed guest setup and lifecycle, verify a genuine user-licensed Windows
+installation, establish an authenticated RemoteApp connection, validate the
+guest identity and application session, and enforce explicit CPU/memory/disk
+budgets. QEMU must run unprivileged with least-privilege device access and
+appropriate AppArmor/SELinux, namespaces, seccomp, and cgroup resource limits.
+Shared host folders and credentials require separate security boundaries.
+The QEMU security guide specifically warns that guest isolation includes
+resource limits and that the emulator should run with only the privileges and
+resources it needs.
+
+This fallback must not be used to evade publisher rules, anti-cheat checks,
+DRM, licensing, or virtualization restrictions. Kernel-mode anti-cheat remains
+blocked unless the publisher provides a legitimate supported implementation.
+A host preflight, a running guest, or an RDP connection alone is not
+application-compatibility evidence.
+
+Upstream design references:
+- QEMU security and least-privilege guidance:
+  https://www.qemu.org/docs/master/system/security.html
+- libvirt QEMU/KVM driver and per-user session connections:
+  https://github.com/libvirt/libvirt/blob/master/docs/drvqemu.rst
+
 ## Runtime selection policy
 
 NexaCompat's runtime-status view performs a read-only NTSYNC host probe. It

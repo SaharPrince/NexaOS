@@ -13,6 +13,8 @@ from nexaos_runtime_manager import (
 )
 from nexaos_ntsync import NtsyncHostStatus
 
+from nexaos_windows_vm import WindowsVmHostStatus
+
 
 class FakeRuntimeManager:
     def __init__(
@@ -84,9 +86,15 @@ class CompatibilityStatusTests(unittest.TestCase):
             "available", "6.14.0-test", "m", True, True,
             "Device is present but active Wine/Proton use is not confirmed.",
         )
+        vm_status = WindowsVmHostStatus(
+            "host_ready_guest_not_configured", (), True, True, True, True, True,
+            8 * 1024**3, 40 * 1024**3, 8,
+            "Host checks passed; no guest bridge has been configured.",
+        )
         dialog = CompatibilityDialog(
             runtime_manager=FakeRuntimeManager(),
             ntsync_detector=lambda: ntsync,
+            vm_detector=lambda: vm_status,
         )
 
         self.assertEqual(dialog.windowTitle(), "NexaCompat Runtime")
@@ -97,6 +105,7 @@ class CompatibilityStatusTests(unittest.TestCase):
         self.assertIn("Verified staged payload 3.2", dialog.vkd3d_label.text())
         self.assertIn("Verified package 1.4.4-1", dialog.umu_label.text())
         self.assertIn("Available to the current user", dialog.ntsync_label.text())
+        self.assertIn("Host ready; Windows guest bridge not configured", dialog.windows_vm_label.text())
         self.assertIn("not confirmed", dialog.detail_label.text())
         self.assertFalse(hasattr(dialog, "open_steam_button"))
         self.assertFalse(hasattr(dialog, "open_lutris_button"))
@@ -109,6 +118,7 @@ class CompatibilityStatusTests(unittest.TestCase):
         )
         self.assertIn("Status unavailable", dialog.core_label.text())
         self.assertIn("NTSYNC kernel interface: Status unavailable", dialog.ntsync_label.text())
+        self.assertIn("Windows VM host preflight: Status unavailable", dialog.windows_vm_label.text())
         self.assertIn("dpkg unavailable", dialog.detail_label.text())
         self.assertTrue(dialog.refresh_button.isEnabled())
         dialog.close()
