@@ -77,6 +77,44 @@ class WindowsAppRegistryTests(unittest.TestCase):
         with self.assertRaises(WindowsAppError):
             self.registry.add_application("Text file", unsupported, "desktop-apps", "win64")
 
+
+    def test_registry_persists_anti_cheat_profile_and_defaults_legacy_records_to_unknown(self) -> None:
+        app = self.registry.add_application(
+            "Protected Game", self.exe, "desktop-apps", "win64",
+            anti_cheat="easy_anti_cheat_linux_v2",
+        )
+        loaded = self.registry.get_application(app.app_id)
+        self.assertEqual(loaded.anti_cheat, "easy_anti_cheat_linux_v2")
+
+        database = self.root / "registry" / "applications.json"
+        records = json.loads(database.read_text(encoding="utf-8"))
+        records[0].pop("anti_cheat")
+        database.write_text(json.dumps(records), encoding="utf-8")
+        database.chmod(0o600)
+        legacy = self.registry.get_application(app.app_id)
+        self.assertEqual(legacy.anti_cheat, "unknown")
+
+    def test_registry_rejects_unknown_anti_cheat_profile_values(self) -> None:
+        with self.assertRaisesRegex(WindowsAppError, "anti-cheat"):
+            self.registry.add_application(
+                "Bad Profile", self.exe, "desktop-apps", "win64",
+                anti_cheat="execute_anything",
+            )
+
+    def test_registry_can_update_per_game_anti_cheat_profile(self) -> None:
+        app = self.registry.add_application(
+            "Protected Game", self.exe, "desktop-apps", "win64",
+            anti_cheat="unknown",
+        )
+        updated = self.registry.update_anti_cheat_profile(
+            app.app_id, "publisher_enablement_required"
+        )
+        self.assertEqual(updated.anti_cheat, "publisher_enablement_required")
+        self.assertEqual(
+            self.registry.get_application(app.app_id).anti_cheat,
+            "publisher_enablement_required",
+        )
+
     def test_rejects_invalid_names_prefixes_and_architectures(self) -> None:
         for name in ("", ".", "../outside", "bad/name", "x" * 65, "\\ninvalid"):
             with self.subTest(name=name), self.assertRaises(WindowsAppError):
@@ -151,9 +189,11 @@ class FakeCompatibilityClient:
         self.wine_executable = wine_executable
         self.calls: list[Path] = []
         self.graphics_calls: list[str] = []
+        self.anti_cheat_calls: list[str] = []
 
     def plan_windows_workload(self, *, anti_cheat: str, graphics: str = "none"):
         self.asserted_anti_cheat = anti_cheat
+        self.anti_cheat_calls.append(anti_cheat)
         self.graphics_calls.append(graphics)
         if self.wine_executable is not None:
             self.calls.append(self.wine_executable)
@@ -287,7 +327,11 @@ class WindowsAppRunnerTests(unittest.TestCase):
         )
         self.registry = WindowsAppRegistry(self.root / "registry")
         self.app = self.registry.add_application(
-            "Sample Editor", self.app_path, self.prefix.name, self.prefix.architecture
+            "Sample Editor",
+            self.app_path,
+            self.prefix.name,
+            self.prefix.architecture,
+            anti_cheat="not_required",
         )
 
     def tearDown(self) -> None:
@@ -818,6 +862,56 @@ class WindowsAppRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(WindowsAppError, "anti-cheat requirements"):
                 runner.launch_application(self.app, self.prefix)
         self.assertEqual(blocked_client.calls, [self.wine.resolve()])
+
+
+    def test_launch_uses_the_registered_game_anti_cheat_profile(self) -> None:
+        protected = self.registry.add_application(
+            "Protected Game", self.app_path, self.prefix.name, self.prefix.architecture,
+            anti_cheat="easy_anti_cheat_linux_v2",
+        )
+        blocked = FakeCompatibilityClient(
+            status="needs_eac_linux_v2_verification",
+            backend=None,
+            launch_permitted=False,
+            wine_executable=self.wine.resolve(),
+        )
+        runner = WindowsAppRunner(
+            self.wine,
+            launcher=lambda *_args, **_kwargs: self.fail("unverified anti-cheat title launched"),
+            compatibility_client=blocked,
+            runtime_manager=FakeRuntimeManager(),
+            app_inspector=FakeAppInspector(),
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "EAC Linux v2"):
+                runner.launch_application(protected, self.prefix)
+        self.assertEqual(blocked.anti_cheat_calls, ["easy_anti_cheat_linux_v2"])
+
+    def test_unknown_legacy_registry_profile_is_forwarded_and_blocks_launch(self) -> None:
+        app = WindowsApp(
+            app_id="a" * 32,
+            name="Legacy Game",
+            executable=str(self.app_path),
+            prefix_name=self.prefix.name,
+            architecture="win64",
+            created_at=self.prefix.created_at,
+            anti_cheat="unknown",
+        )
+        blocked = FakeCompatibilityClient(
+            status="needs_anti_cheat_verification",
+            launch_permitted=False,
+        )
+        runner = WindowsAppRunner(
+            self.wine,
+            launcher=lambda *_args, **_kwargs: self.fail("unknown anti-cheat title launched"),
+            compatibility_client=blocked,
+            runtime_manager=FakeRuntimeManager(),
+            app_inspector=FakeAppInspector(),
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "anti-cheat requirements"):
+                runner.launch_application(app, self.prefix)
+        self.assertEqual(blocked.anti_cheat_calls, ["unknown"])
 
     def test_static_direct3d12_import_requests_vkd3d_compatibility_plan(self) -> None:
         self.runner.app_inspector = FakeAppInspector(

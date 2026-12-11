@@ -54,6 +54,15 @@ _INSTALLER_EXTENSIONS = {".exe", ".msi"}
 _MAX_REGISTRY_BYTES = 256 * 1024
 _SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 
+ANTI_CHEAT_PROFILE_LABELS = {
+    "unknown": "Unknown — require verification",
+    "not_required": "Desktop application — no anti-cheat",
+    "publisher_enablement_required": "Legacy EAC/BattlEye — publisher enablement required",
+    "easy_anti_cheat_linux_v2": "Easy Anti-Cheat Linux v2 — vendor host checks required",
+    "kernel_mode_driver_required": "Windows kernel anti-cheat — unsupported",
+}
+ANTI_CHEAT_PROFILE_VALUES = tuple(ANTI_CHEAT_PROFILE_LABELS)
+
 # Fixed, reviewed Winetricks verbs for the Visual C++ import families
 # recognized by nexaos_app_inspector. No profile or executable can supply
 # a verb, URL, package name, or shell fragment.
@@ -121,6 +130,7 @@ class WindowsApp:
     prefix_name: str
     architecture: str
     created_at: str
+    anti_cheat: str = "unknown"
 
 
 class WindowsAppRegistry:
@@ -180,6 +190,9 @@ class WindowsAppRegistry:
         prefix_name = record.get("prefix_name")
         architecture = record.get("architecture")
         created_at = record.get("created_at")
+        anti_cheat = record.get("anti_cheat", "unknown")
+        if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
+            raise WindowsAppError("The Windows application registry contains an invalid anti-cheat profile.")
         if not isinstance(app_id, str) or not _ID_RE.fullmatch(app_id):
             raise WindowsAppError("The Windows application registry contains an invalid application ID.")
         name = WindowsAppRegistry.validate_name(name)
@@ -193,7 +206,7 @@ class WindowsAppRegistry:
             raise WindowsAppError("The Windows application registry contains an invalid architecture.")
         if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
             raise WindowsAppError("The Windows application registry contains an invalid timestamp.")
-        return WindowsApp(app_id, name, executable, prefix_name, architecture, created_at)
+        return WindowsApp(app_id, name, executable, prefix_name, architecture, created_at, anti_cheat)
 
     def list_applications(self) -> tuple[WindowsApp, ...]:
         if not self.root.exists():
@@ -297,8 +310,11 @@ class WindowsAppRegistry:
         executable: Path | str,
         prefix_name: str,
         architecture: str,
+        anti_cheat: str = "unknown",
     ) -> WindowsApp:
         normalized_name = self.validate_name(name)
+        if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
+            raise WindowsAppError("Choose a recognized anti-cheat compatibility profile.")
         normalized_prefix = self.validate_prefix_name(prefix_name)
         if architecture not in ("win32", "win64"):
             raise WindowsAppError("Choose a 32-bit or 64-bit Wine prefix.")
@@ -325,9 +341,30 @@ class WindowsAppRegistry:
             prefix_name=normalized_prefix,
             architecture=architecture,
             created_at=datetime.now(timezone.utc).isoformat(),
+            anti_cheat=anti_cheat,
         )
         self._write_applications((*applications, app))
         return app
+
+    def update_anti_cheat_profile(self, app_id: str, anti_cheat: str) -> WindowsApp:
+        if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
+            raise WindowsAppError("Choose a recognized anti-cheat compatibility profile.")
+        selected = self.get_application(app_id)
+        updated = WindowsApp(
+            app_id=selected.app_id,
+            name=selected.name,
+            executable=selected.executable,
+            prefix_name=selected.prefix_name,
+            architecture=selected.architecture,
+            created_at=selected.created_at,
+            anti_cheat=anti_cheat,
+        )
+        applications = self.list_applications()
+        self._write_applications(tuple(
+            updated if app.app_id == selected.app_id else app
+            for app in applications
+        ))
+        return updated
 
     def get_application(self, app_id: str) -> WindowsApp:
         if not isinstance(app_id, str) or not _ID_RE.fullmatch(app_id):
@@ -652,11 +689,15 @@ class WindowsAppRunner:
             raise WindowsAppError("The system Wine runtime is missing or not executable.")
         return resolved
 
-    def _ensure_compatibility_plan(self, graphics: str = "none"):
-        """Require one canonical workload plan for the detected graphics APIs."""
+    def _ensure_compatibility_plan(
+        self,
+        graphics: str = "none",
+        anti_cheat: str = "not_required",
+    ):
+        """Require one canonical workload plan for graphics and anti-cheat requirements."""
         try:
             plan = self.compatibility_client.plan_windows_workload(
-                anti_cheat="not_required",
+                anti_cheat=anti_cheat,
                 graphics=graphics,
             )
         except NexaCompatError as error:
@@ -671,6 +712,9 @@ class WindowsAppRunner:
                 "graphics_runtime_unavailable": "The selected application profile requires an unavailable graphics runtime.",
                 "needs_publisher_enablement": "The publisher has not enabled the required compatibility support.",
                 "needs_anti_cheat_verification": "The application's anti-cheat requirements have not been verified.",
+                "needs_eac_linux_v2_verification": "EAC Linux v2 still needs verified host security evidence and publisher approval for this exact game build.",
+                "needs_eac_linux_v2_service_setup": "The official EAC Linux v2 vendor service must be installed through the supported game setup.",
+                "blocked_eac_linux_v2_host": "This device does not meet one or more EAC Linux v2 host security requirements.",
                 "blocked_kernel_mode_anti_cheat": "This application requires an unsupported Windows kernel anti-cheat driver.",
             }.get(plan.status, "NexaCompat did not approve this application runtime plan.")
             raise WindowsAppError(reason)
@@ -913,7 +957,10 @@ class WindowsAppRunner:
                 "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
             )
 
-        plan = self._ensure_compatibility_plan(hints.graphics_requirement)
+        plan = self._ensure_compatibility_plan(
+            hints.graphics_requirement,
+            anti_cheat=app.anti_cheat,
+        )
         if plan.backend == "wine":
             wine = self._resolve_wine()
             try:
@@ -1322,8 +1369,10 @@ class WindowsAppManagerDialog(QDialog):
         prefix_row.addWidget(self.manage_prefixes_button)
         layout.addLayout(prefix_row)
 
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(("Application", "Prefix", "Architecture", "Executable"))
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(
+            ("Application", "Prefix", "Architecture", "Anti-cheat profile", "Executable")
+        )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1331,7 +1380,8 @@ class WindowsAppManagerDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.table, 1)
@@ -1346,6 +1396,7 @@ class WindowsAppManagerDialog(QDialog):
         self.add_button = QPushButton("Add installed app…")
         self.install_button = QPushButton("Install into selected prefix…")
         self.run_button = QPushButton("Launch")
+        self.anticheat_button = QPushButton("Set anti-cheat profile…")
         self.uninstall_button = QPushButton("Wine uninstaller…")
         self.configure_button = QPushButton("Wine configuration…")
         self.winetricks_button = QPushButton("Windows components (Winetricks)…")
@@ -1356,6 +1407,7 @@ class WindowsAppManagerDialog(QDialog):
         self.add_button.clicked.connect(self.add_application)
         self.install_button.clicked.connect(self.install_program)
         self.run_button.clicked.connect(self.launch_selected)
+        self.anticheat_button.clicked.connect(self.update_selected_anti_cheat_profile)
         self.uninstall_button.clicked.connect(self.open_uninstaller)
         self.configure_button.clicked.connect(self.open_wine_configuration)
         self.winetricks_button.clicked.connect(self.open_winetricks)
@@ -1364,7 +1416,8 @@ class WindowsAppManagerDialog(QDialog):
         self.close_button.clicked.connect(self.accept)
         actions.addWidget(self.auto_install_button)
         for button in (
-            self.add_button, self.install_button, self.run_button, self.remove_button,
+            self.add_button, self.install_button, self.run_button,
+            self.anticheat_button, self.remove_button,
         ):
             actions.addWidget(button)
         for button in (
@@ -1435,9 +1488,11 @@ class WindowsAppManagerDialog(QDialog):
             self.table.setItem(row, 0, name_item)
             self.table.setItem(row, 1, QTableWidgetItem(app.prefix_name))
             self.table.setItem(row, 2, QTableWidgetItem(app.architecture))
+            profile_label = ANTI_CHEAT_PROFILE_LABELS[app.anti_cheat]
+            self.table.setItem(row, 3, QTableWidgetItem(profile_label))
             path = Path(app.executable)
             path_text = str(path) if path.is_file() else f"{path} (missing)"
-            self.table.setItem(row, 3, QTableWidgetItem(path_text))
+            self.table.setItem(row, 4, QTableWidgetItem(path_text))
 
         self.status_label.setText(
             f"{len(applications)} registered app(s); {len(prefixes)} ready Wine prefix(es). "
@@ -1452,6 +1507,7 @@ class WindowsAppManagerDialog(QDialog):
         self.add_button.setEnabled(has_prefix)
         self.install_button.setEnabled(has_prefix)
         self.run_button.setEnabled(has_app)
+        self.anticheat_button.setEnabled(has_app)
         self.uninstall_button.setEnabled(has_prefix)
         self.configure_button.setEnabled(has_prefix)
         self.winetricks_button.setEnabled(has_prefix)
@@ -1577,10 +1633,29 @@ class WindowsAppManagerDialog(QDialog):
                 return
 
         candidate = result.candidates[options.index(selected_option)]
+        profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+        selected_profile, accepted = QInputDialog.getItem(
+            self,
+            "Set anti-cheat compatibility",
+            "Choose the known anti-cheat requirement for this application. Unknown is the safe default; community status does not prove publisher authorization.",
+            profile_labels,
+            0,
+            False,
+        )
+        if not accepted:
+            self.status_label.setText(
+                f"'{result.app_name}' is installed in '{result.prefix.name}', but registration was cancelled."
+            )
+            return
+        anti_cheat = next(
+            key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
+            if label == selected_profile
+        )
         try:
             app = self.registry.add_application(
                 result.app_name, candidate.executable,
                 result.prefix.name, result.prefix.architecture,
+                anti_cheat=anti_cheat,
             )
         except WindowsAppError as error:
             QMessageBox.warning(
@@ -1663,13 +1738,62 @@ class WindowsAppManagerDialog(QDialog):
         )
         if not accepted:
             return
+        profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+        selected_profile, accepted = QInputDialog.getItem(
+            self,
+            "Set anti-cheat compatibility",
+            "Choose the known anti-cheat requirement. Unknown is the safe default; do not select 'no anti-cheat' for a game unless that is verified.",
+            profile_labels,
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        anti_cheat = next(
+            key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
+            if label == selected_profile
+        )
         try:
-            app = self.registry.add_application(name, path, prefix.name, prefix.architecture)
+            app = self.registry.add_application(
+                name, path, prefix.name, prefix.architecture, anti_cheat=anti_cheat
+            )
         except WindowsAppError as error:
             QMessageBox.warning(self, "Could not add application", str(error))
             return
         self.refresh()
         QMessageBox.information(self, "Windows Applications", f"'{app.name}' was added.")
+
+    def update_selected_anti_cheat_profile(self) -> None:
+        app = self._selected_application()
+        if app is None:
+            return
+        options = list(ANTI_CHEAT_PROFILE_LABELS.values())
+        current_label = ANTI_CHEAT_PROFILE_LABELS[app.anti_cheat]
+        current_index = options.index(current_label)
+        selected_label, accepted = QInputDialog.getItem(
+            self,
+            "Anti-cheat compatibility profile",
+            "Set the requirement for this registered Windows title. This classifies the requirement; it does not create publisher approval.",
+            options,
+            current_index,
+            False,
+        )
+        if not accepted:
+            return
+        anti_cheat = next(
+            key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
+            if label == selected_label
+        )
+        try:
+            self.registry.update_anti_cheat_profile(app.app_id, anti_cheat)
+        except WindowsAppError as error:
+            QMessageBox.warning(self, "Could not update anti-cheat profile", str(error))
+            return
+        self.refresh()
+        self.status_label.setText(
+            f"Updated '{app.name}' anti-cheat profile: {selected_label}. "
+            "Launch permission is still decided by NexaCompat's evidence checks."
+        )
 
     def install_program(self) -> None:
         prefix = self._current_prefix()
