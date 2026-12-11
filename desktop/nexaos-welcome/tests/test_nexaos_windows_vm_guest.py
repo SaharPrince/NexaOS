@@ -340,6 +340,66 @@ class WindowsVmRemoteAppAdapterTests(unittest.TestCase):
         self.assertIn(b"/p:private password\n", self.process.stdin.data)
         self.assertTrue(self.process.stdin.closed)
 
+    def test_launch_windows_application_blocks_unknown_anticheat_before_authentication(self):
+        profile = SimpleNamespace(profile_id="office-main", rdp_port=43321)
+
+        class FakeGuestManager:
+            home = self.root
+
+            @staticmethod
+            def load_profile(_profile_id):
+                return profile
+
+            @staticmethod
+            def guest_state(_profile_id):
+                return "running"
+
+        client = SimpleNamespace(
+            plan_windows_workload=lambda **_kwargs: self.fail("Blocked policy must not reach the planner.")
+        )
+        with self.assertRaisesRegex(NexaCompatError, "not requiring anti-cheat"):
+            self.adapter.launch_windows_application(
+                client=client,
+                guest_manager=FakeGuestManager(),
+                profile_id="office-main",
+                app_alias="||OfficeWord",
+                username="user",
+                password="secret",
+                trust_on_first_use=True,
+            )
+        self.assertEqual(self.auth_calls, [])
+
+    def test_launch_windows_application_blocks_direct3d_before_authentication(self):
+        profile = SimpleNamespace(profile_id="office-main", rdp_port=43321)
+
+        class FakeGuestManager:
+            home = self.root
+
+            @staticmethod
+            def load_profile(_profile_id):
+                return profile
+
+            @staticmethod
+            def guest_state(_profile_id):
+                return "running"
+
+        client = SimpleNamespace(
+            plan_windows_workload=lambda **_kwargs: self.fail("Blocked graphics must not reach the planner.")
+        )
+        with self.assertRaisesRegex(NexaCompatError, "no verified Direct3D GPU path"):
+            self.adapter.launch_windows_application(
+                client=client,
+                guest_manager=FakeGuestManager(),
+                profile_id="office-main",
+                app_alias="||OfficeWord",
+                username="user",
+                password="secret",
+                trust_on_first_use=True,
+                anti_cheat="not_required",
+                graphics="direct3d12",
+            )
+        self.assertEqual(self.auth_calls, [])
+
     def test_rejects_non_vm_or_blocked_plans(self):
         profile = SimpleNamespace(profile_id="office-main", rdp_port=43321)
         auth = self.adapter.authenticate(

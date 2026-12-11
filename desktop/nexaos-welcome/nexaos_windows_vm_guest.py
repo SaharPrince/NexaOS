@@ -825,6 +825,24 @@ class WindowsVmRemoteAppAdapter:
     ):
         """Authenticate, plan through NexaCompat, then request the published app."""
         profile = guest_manager.load_profile(profile_id)
+        if anti_cheat != "not_required":
+            raise NexaCompatError(
+                "The Windows VM fallback is restricted to applications explicitly verified as not requiring anti-cheat."
+            )
+        if graphics != "none":
+            raise NexaCompatError(
+                "The Windows VM fallback has no verified Direct3D GPU path and cannot launch this graphics workload."
+            )
+        # Validate credentials and the published alias before making a network
+        # connection, so malformed requests never send credentials to the guest.
+        self._credential_arguments(
+            port=profile.rdp_port,
+            username=username,
+            password=password,
+            domain=domain,
+            trust_on_first_use=trust_on_first_use,
+            app_alias=app_alias,
+        )
         if guest_manager.guest_state(profile_id) != "running":
             raise NexaCompatError("The managed Windows guest is not running.")
         authentication = self.authenticate(
