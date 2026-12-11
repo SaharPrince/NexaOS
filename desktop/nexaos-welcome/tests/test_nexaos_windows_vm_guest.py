@@ -231,7 +231,7 @@ class WindowsVmGuestManagerTests(unittest.TestCase):
             self.commands.append((list(command), kwargs))
             or SimpleNamespace(
                 returncode=0,
-                stdout="shut off\\n" if "domstate" in command else "",
+                stdout="shut off\n" if "domstate" in command else "",
                 stderr="",
             )
         )
