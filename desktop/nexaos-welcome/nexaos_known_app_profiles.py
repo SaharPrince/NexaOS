@@ -19,7 +19,8 @@ class KnownApplicationProfile:
     anti_cheat_name: str | None
     anti_cheat_profile: str | None
     nexaos_state: str
-    launch_block_message: str
+    wine_allowed: bool
+    policy_message: str
     source_urls: tuple[str, ...]
 
 
@@ -32,7 +33,8 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name="Tencent Protect",
         anti_cheat_profile="unknown",
         nexaos_state="unverified",
-        launch_block_message=(
+        wine_allowed=False,
+        policy_message=(
             "GameLoop advertises Tencent Protect for its Android-emulator environment, "
             "but that does not establish Linux compatibility for the Windows emulator, "
             "its graphics/accelerator components, or any individual Android game. "
@@ -52,7 +54,8 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name="Riot Vanguard",
         anti_cheat_profile="kernel_mode_driver_required",
         nexaos_state="blocked",
-        launch_block_message=(
+        wine_allowed=False,
+        policy_message=(
             "VALORANT is blocked on NexaOS. Riot documents Vanguard as including "
             "a kernel-mode driver and lists Windows as the supported PC operating "
             "system. NexaOS will not emulate, spoof, inject, or bypass that driver. "
@@ -74,7 +77,8 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name="Hyperion",
         anti_cheat_profile="publisher_enablement_required",
         nexaos_state="publisher_enablement_required",
-        launch_block_message=(
+        wine_allowed=False,
+        policy_message=(
             "The Windows Roblox client is not an approved NexaOS/Wine workload. "
             "Roblox's published requirements say Linux is unsupported, and its "
             "anti-cheat guidance requires an official, unmodified client. NexaOS "
@@ -88,21 +92,24 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         ),
     ),
     KnownApplicationProfile(
-        key="google-chrome",
-        display_name="Google Chrome",
+        key="google-chrome-windows",
+        display_name="Google Chrome (Windows)",
         aliases=(
             "Chrome", "Google Chrome", "ChromeSetup",
+            "ChromeStandaloneSetup", "ChromeStandaloneSetup64", "ChromeStandaloneSetup32",
             "GoogleChromeStandaloneEnterprise", "GoogleChromeStandaloneEnterprise64",
         ),
-        runtime_target="native_linux",
+        runtime_target="windows_application",
         anti_cheat_name=None,
-        anti_cheat_profile=None,
-        nexaos_state="native_linux_package",
-        launch_block_message=(
-            "Google Chrome belongs on NexaOS's native Linux application path, "
-            "not inside a Windows Wine prefix. Google's Linux requirements include "
-            "64-bit Debian 10+ and compatible x86-64/ARM64 systems. Anti-cheat is "
-            "not applicable to the browser."
+        anti_cheat_profile="not_required",
+        nexaos_state="unverified",
+        wine_allowed=True,
+        policy_message=(
+            "Use Google's Windows Chrome installer (.exe) through the normal NexaOS "
+            "Windows-application/Wine workflow. Chrome has no game anti-cheat requirement. "
+            "Wine installation and browser operation are not yet verified by NexaOS; "
+            "validate installer completion, first launch, web rendering, media, profile "
+            "storage, updates, and sign-in before claiming compatibility."
         ),
         source_urls=("https://support.google.com/chrome/answer/95346",),
     ),

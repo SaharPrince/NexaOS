@@ -863,12 +863,11 @@ class WindowsAppRunnerTests(unittest.TestCase):
                 runner.launch_application(self.app, self.prefix)
         self.assertEqual(blocked_client.calls, [self.wine.resolve()])
 
-    def test_known_app_profiles_block_wine_launch_even_if_saved_profile_says_no_anticheat(self) -> None:
+    def test_known_unsupported_app_profiles_block_wine_launch_even_if_saved_profile_says_no_anticheat(self) -> None:
         cases = (
             ("GameLoop", "gameloop.exe", "Tencent Protect"),
             ("VALORANT", "valorant.exe", "Vanguard"),
             ("Roblox", "roblox.exe", "Linux is unsupported"),
-            ("Google Chrome", "chrome.exe", "native Linux application path"),
         )
         for name, filename, expected in cases:
             with self.subTest(name=name):
@@ -891,7 +890,6 @@ class WindowsAppRunnerTests(unittest.TestCase):
             ("GameLoop", "GameLoopInstaller.exe"),
             ("VALORANT", "VALORANT.exe"),
             ("Roblox", "RobloxPlayerInstaller.exe"),
-            ("Chrome", "ChromeSetup.exe"),
         )
         for name, filename in cases:
             with self.subTest(name=name):
@@ -901,10 +899,32 @@ class WindowsAppRunnerTests(unittest.TestCase):
                     self.runner.install_program(installer, self.prefix)
         self.assertEqual(self.runtime_manager.calls, 0)
 
+    def test_windows_chrome_exe_uses_normal_wine_install_and_launch_paths(self) -> None:
+        installer = self.root / "ChromeSetup.exe"
+        installer.write_bytes(b"Windows Chrome installer fixture")
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.install_program(installer, self.prefix)
+        install_command, _ = self.calls[-1]
+        self.assertEqual(install_command[0], str(self.wine.resolve()))
+        self.assertEqual(install_command[-1], str(installer.resolve()))
 
+        executable = self.root / "chrome.exe"
+        executable.write_bytes(b"Windows Chrome executable fixture")
+        app = self.registry.add_application(
+            "Google Chrome",
+            executable,
+            self.prefix.name,
+            self.prefix.architecture,
+            anti_cheat="not_required",
+        )
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            self.runner.launch_application(app, self.prefix)
+        launch_command, _ = self.calls[-1]
+        self.assertEqual(launch_command[0], str(self.wine.resolve()))
+        self.assertEqual(launch_command[-1], str(executable))
+        self.assertEqual(self.compatibility_client.anti_cheat_calls, ["not_required", "not_required"])
 
-    def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None:
-        protected_executable = self.root / "publisher-enabled-eac-game.exe"
+    def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None        protected_executable = self.root / "publisher-enabled-eac-game.exe"
         protected_executable.write_bytes(b"protected game fixture")
         protected = self.registry.add_application(
             "Publisher-enabled EAC Game",
