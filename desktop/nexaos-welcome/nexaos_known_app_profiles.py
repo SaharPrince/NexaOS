@@ -19,7 +19,7 @@ class KnownApplicationProfile:
     anti_cheat_name: str | None
     anti_cheat_profile: str | None
     nexaos_state: str
-    wine_allowed: bool
+    compatibility_path_allowed: bool
     policy_message: str
     source_urls: tuple[str, ...]
 
@@ -33,7 +33,7 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name="Tencent Protect",
         anti_cheat_profile="unknown",
         nexaos_state="unverified",
-        wine_allowed=False,
+        compatibility_path_allowed=False,
         policy_message=(
             "GameLoop advertises Tencent Protect for its Android-emulator environment, "
             "but that does not establish Linux compatibility for the Windows emulator, "
@@ -54,7 +54,7 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name="Riot Vanguard",
         anti_cheat_profile="kernel_mode_driver_required",
         nexaos_state="blocked",
-        wine_allowed=False,
+        compatibility_path_allowed=False,
         policy_message=(
             "VALORANT is blocked on NexaOS. Riot documents Vanguard as including "
             "a kernel-mode driver and lists Windows as the supported PC operating "
@@ -77,7 +77,7 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name="Hyperion",
         anti_cheat_profile="publisher_enablement_required",
         nexaos_state="publisher_enablement_required",
-        wine_allowed=False,
+        compatibility_path_allowed=False,
         policy_message=(
             "The Windows Roblox client is not an approved NexaOS/Wine workload. "
             "Roblox's published requirements say Linux is unsupported, and its "
@@ -103,7 +103,7 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name=None,
         anti_cheat_profile="not_required",
         nexaos_state="unverified",
-        wine_allowed=True,
+        compatibility_path_allowed=True,
         policy_message=(
             "Use Google's Windows Chrome installer (.exe) through the normal NexaOS "
             "Windows-application/Wine workflow. Chrome has no game anti-cheat requirement. "
@@ -128,7 +128,7 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name="Easy Anti-Cheat Linux v2",
         anti_cheat_profile="easy_anti_cheat_linux_v2",
         nexaos_state="official_linux_beta_host_gated",
-        wine_allowed=True,
+        compatibility_path_allowed=True,
         policy_message=(
             "Epic officially enabled the Windows Fortnite build on Linux through "
             "Proton in beta on December 2, 2026. NexaOS routes this profile through "
@@ -171,7 +171,7 @@ KNOWN_APPLICATION_PROFILES: tuple[KnownApplicationProfile, ...] = (
         anti_cheat_name=None,
         anti_cheat_profile="not_required",
         nexaos_state="unverified",
-        wine_allowed=True,
+        compatibility_path_allowed=True,
         policy_message=(
             "NexaOS recognizes legacy Microsoft Office releases, Office LTSC, "
             "and Microsoft 365 Apps as Windows desktop application workloads. "

@@ -41,7 +41,7 @@ class KnownApplicationProfileTests(unittest.TestCase):
         self.assertIsNone(profile.anti_cheat_name)
         self.assertEqual(profile.anti_cheat_profile, "not_required")
         self.assertEqual(profile.nexaos_state, "unverified")
-        self.assertTrue(profile.wine_allowed)
+        self.assertTrue(profile.compatibility_path_allowed)
         self.assertIn("Windows Chrome installer (.exe)", profile.policy_message)
         self.assertIn("not yet verified", profile.policy_message)
 
@@ -52,7 +52,7 @@ class KnownApplicationProfileTests(unittest.TestCase):
         self.assertEqual(profile.runtime_target, "umu_proton_eac_linux_v2")
         self.assertEqual(profile.anti_cheat_name, "Easy Anti-Cheat Linux v2")
         self.assertEqual(profile.anti_cheat_profile, "easy_anti_cheat_linux_v2")
-        self.assertTrue(profile.wine_allowed)
+        self.assertTrue(profile.compatibility_path_allowed)
         self.assertEqual(profile.nexaos_state, "official_linux_beta_host_gated")
         self.assertIn("December 2, 2026", profile.policy_message)
         self.assertIn("tournament play is not yet supported", profile.policy_message)
@@ -77,7 +77,7 @@ class KnownApplicationProfileTests(unittest.TestCase):
                 self.assertIsNotNone(profile)
                 self.assertEqual(profile.key, "microsoft-office-windows")
                 self.assertEqual(profile.anti_cheat_profile, "not_required")
-                self.assertTrue(profile.wine_allowed)
+                self.assertTrue(profile.compatibility_path_allowed)
                 self.assertEqual(profile.nexaos_state, "unverified")
         self.assertIsNone(lookup_known_app_profile("Office supply inventory"))
         self.assertIsNone(lookup_known_app_profile("UnrelatedOfficeWidget"))
@@ -96,7 +96,7 @@ class KnownApplicationProfileTests(unittest.TestCase):
                 self.assertTrue(all(url.startswith("https://") for url in profile.source_urls))
                 self.assertTrue(profile.policy_message)
                 self.assertEqual(
-                    profile.wine_allowed,
+                    profile.compatibility_path_allowed,
                     profile.key in {
                         "google-chrome-windows",
                         "fortnite",

@@ -913,7 +913,7 @@ class WindowsAppRunner:
 
     def launch_application(self, app: WindowsApp, prefix: WinePrefix):
         known_profile = lookup_known_app_profile(app.name)
-        if known_profile is not None and not known_profile.wine_allowed:
+        if known_profile is not None and not known_profile.compatibility_path_allowed:
             raise WindowsAppError(known_profile.policy_message)
         if app.prefix_name != prefix.name or app.architecture != prefix.architecture:
             raise WindowsAppError("This application shortcut belongs to a different Wine prefix.")
@@ -1020,7 +1020,7 @@ class WindowsAppRunner:
             raise WindowsAppError("Choose a non-empty installer file using an absolute path.")
         selected = selected.resolve(strict=True)
         known_profile = lookup_known_app_profile(selected.stem)
-        if known_profile is not None and not known_profile.wine_allowed:
+        if known_profile is not None and not known_profile.compatibility_path_allowed:
             raise WindowsAppError(known_profile.policy_message)
         self.ensure_runtime_ready()
         graphics = "none"
@@ -1564,7 +1564,7 @@ class WindowsAppManagerDialog(QDialog):
         if not accepted:
             return
         known_profile = lookup_known_app_profile(app_name) or lookup_known_app_profile(installer.stem)
-        if known_profile is not None and not known_profile.wine_allowed:
+        if known_profile is not None and not known_profile.compatibility_path_allowed:
             QMessageBox.warning(
                 self,
                 "Known application profile",
@@ -1641,7 +1641,7 @@ class WindowsAppManagerDialog(QDialog):
             self.prefix_combo.setCurrentIndex(prefix_index)
 
         known_profile = lookup_known_app_profile(result.app_name)
-        if known_profile is not None and not known_profile.wine_allowed:
+        if known_profile is not None and not known_profile.compatibility_path_allowed:
             self.status_label.setText(
                 f"{known_profile.display_name}: {known_profile.policy_message}"
             )
@@ -1682,7 +1682,7 @@ class WindowsAppManagerDialog(QDialog):
             or lookup_known_app_profile(candidate.name)
             or lookup_known_app_profile(Path(candidate.executable).stem)
         )
-        if known_profile is not None and known_profile.wine_allowed and known_profile.anti_cheat_profile:
+        if known_profile is not None and known_profile.compatibility_path_allowed and known_profile.anti_cheat_profile:
             anti_cheat = known_profile.anti_cheat_profile
         else:
             profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
@@ -1791,14 +1791,14 @@ class WindowsAppManagerDialog(QDialog):
         if not accepted:
             return
         known_profile = lookup_known_app_profile(name) or lookup_known_app_profile(path.stem)
-        if known_profile is not None and not known_profile.wine_allowed:
+        if known_profile is not None and not known_profile.compatibility_path_allowed:
             QMessageBox.warning(
                 self,
                 "Known application profile",
                 known_profile.policy_message,
             )
             return
-        if known_profile is not None and known_profile.wine_allowed and known_profile.anti_cheat_profile:
+        if known_profile is not None and known_profile.compatibility_path_allowed and known_profile.anti_cheat_profile:
             anti_cheat = known_profile.anti_cheat_profile
         else:
             profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
@@ -1838,7 +1838,7 @@ class WindowsAppManagerDialog(QDialog):
             lines.extend((
                 f"{profile.display_name} — {profile.nexaos_state.replace('_', ' ').title()}",
                 f"Execution route: {profile.runtime_target}",
-                f"Wine execution: {'allowed to test' if profile.wine_allowed else 'blocked'}",
+                f"Windows compatibility path: {'allowed to test' if profile.compatibility_path_allowed else 'blocked'}",
                 f"Anti-cheat: {anti_cheat}",
                 profile.policy_message,
                 "Evidence: " + "; ".join(profile.source_urls),
@@ -1954,7 +1954,7 @@ class WindowsAppManagerDialog(QDialog):
             QMessageBox.information(self, "Select an application", "Select a registered application first.")
             return
         known_profile = lookup_known_app_profile(app.name)
-        if known_profile is not None and not known_profile.wine_allowed:
+        if known_profile is not None and not known_profile.compatibility_path_allowed:
             QMessageBox.warning(
                 self,
                 "Known application profile",
