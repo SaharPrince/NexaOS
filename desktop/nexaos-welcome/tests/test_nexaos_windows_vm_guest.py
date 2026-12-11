@@ -122,6 +122,7 @@ class WindowsVmGuestManagerTests(unittest.TestCase):
         self.assertIn(f'start="{profile.rdp_port}"', self.xml)
         self.assertIn('to="3389"', self.xml)
         self.assertIn('readonly', self.xml)
+        self.assertLess(self.xml.index('dev="hd"'), self.xml.index('dev="cdrom"'))
         self.assertNotIn("filesystem", self.xml.lower())
         self.assertNotIn("hostdev", self.xml.lower())
         self.assertTrue(any("define" in command for command, _ in self.commands))
@@ -186,6 +187,61 @@ class WindowsVmGuestManagerTests(unittest.TestCase):
         metadata.chmod(0o644)
         with self.assertRaises(NexaCompatError):
             self.manager.load_profile("office-main")
+
+    def test_finish_installation_ejects_iso_live_and_persistently(self):
+        profile = self.manager.create_install_guest(
+            profile_id="office-main",
+            installation_iso=self.iso,
+            license_confirmed=True,
+        )
+        self.assertTrue(profile.install_media_attached)
+
+        self.manager.finish_installation("office-main")
+
+        eject_command = next(
+            command for command, _kwargs in self.commands
+            if "change-media" in command
+        )
+        self.assertIn("sdb", eject_command)
+        self.assertIn("--eject", eject_command)
+        self.assertIn("--config", eject_command)
+        self.assertIn("--live", eject_command)
+        self.assertFalse(self.manager.load_profile("office-main").install_media_attached)
+
+    def test_finish_installation_is_idempotent_after_media_was_ejected(self):
+        self.manager.create_install_guest(
+            profile_id="office-main",
+            installation_iso=self.iso,
+            license_confirmed=True,
+        )
+        self.manager.finish_installation("office-main")
+        commands_before = len(self.commands)
+
+        self.manager.finish_installation("office-main")
+
+        self.assertEqual(len(self.commands), commands_before)
+
+    def test_finish_installation_uses_config_only_for_a_shut_off_guest(self):
+        self.manager.create_install_guest(
+            profile_id="office-main",
+            installation_iso=self.iso,
+            license_confirmed=True,
+        )
+        self.manager._process_runner = lambda command, **kwargs: (
+            self.commands.append((list(command), kwargs))
+            or SimpleNamespace(
+                returncode=0,
+                stdout="shut off\\n" if "domstate" in command else "",
+                stderr="",
+            )
+        )
+        self.manager.finish_installation("office-main")
+        eject_command = next(
+            command for command, _kwargs in self.commands
+            if "change-media" in command
+        )
+        self.assertIn("--config", eject_command)
+        self.assertNotIn("--live", eject_command)
 
     def test_guest_status_and_lifecycle_use_only_session_scoped_virsh(self):
         self.manager.create_install_guest(

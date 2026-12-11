@@ -216,44 +216,76 @@ resource bounds, cannot create a managed guest. The host preflight reserves
 headroom. This is not a substitute for ongoing storage monitoring.
 
 
-NexaCompat now includes a read-only host preflight for a future, optional
-Windows guest backend. It checks for the KVM device, fixed-name QEMU/libvirt
-tools, an existing per-user libvirt socket, a FreeRDP client, available memory,
-free storage, and logical CPU capacity. The resource floors are conservative
-host-side screening values (6 GiB available memory, 32 GiB free storage, and
-four logical CPU threads), not universal Windows requirements or a guarantee
-that a particular guest will perform well.
+The read-only host preflight checks the KVM device, fixed-name QEMU/libvirt
+tools, an existing per-user libvirt socket, FreeRDP 3, available memory, free
+storage, and logical CPU capacity. The host thresholds are conservative
+screening values (6 GiB available memory, 88 GiB free storage, and four
+logical CPU threads); they are not universal Windows requirements or a
+performance guarantee. The optional host tools are not included in the
+default NexaOS image and are not installed automatically.
 
-This is deliberately **not** a Windows VM execution backend. Even when every
-host check passes, the state remains
-`host_ready_guest_not_configured`: NexaCompat has not created or started a VM,
-installed any package, configured an RDP listener, or launched a Windows app.
-The probe does not start libvirt through socket activation, does not run QEMU,
-does not grant device permissions, and does not install a Windows image. No VM
-packages are added to the default NexaOS image.
+The VM manager uses a user-provided ISO and records an explicit user
+attestation that the user has the right to install and use it. NexaOS does
+not verify Windows license entitlement or inspect the ISO to certify the
+edition. The guest is created with its disk first in the boot order and the
+installer ISO as fallback. After Windows setup, `finish_installation()`
+ejects the ISO from the live and persistent guest configuration so future
+reboots use the installed disk; the original ISO file is not deleted.
 
-Before this can become an eligible internal adapter, NexaOS must provide a
-managed guest setup and lifecycle, verify a genuine user-licensed Windows
-installation, establish an authenticated RemoteApp connection, validate the
-guest identity and application session, and enforce explicit CPU/memory/disk
-budgets. QEMU must run unprivileged with least-privilege device access and
-appropriate AppArmor/SELinux, namespaces, seccomp, and cgroup resource limits.
-Shared host folders and credentials require separate security boundaries.
-The QEMU security guide specifically warns that guest isolation includes
-resource limits and that the emulator should run with only the privileges and
-resources it needs.
+A published RemoteApp alias must actually exist in the guest's appropriately
+licensed Microsoft Remote Desktop Services/VDI deployment. Publishing a
+RemoteApp is a Windows-side deployment action; a regular desktop installation
+or successful RDP login alone does not create a published app. Microsoft
+documents RemoteApp publishing as part of an RDS collection and provides
+management commands to create and enumerate published applications. The guest
+must also accept incoming RDP connections, support Network Level
+Authentication, and present a certificate the user explicitly trusts.
+Windows Home cannot act as the incoming RDP host. NexaOS does not install
+Windows RDS roles, create RDS collections, issue RDS Client Access Licenses,
+or bypass Windows licensing.
 
-This fallback must not be used to evade publisher rules, anti-cheat checks,
-DRM, licensing, or virtualization restrictions. Kernel-mode anti-cheat remains
-blocked unless the publisher provides a legitimate supported implementation.
-A host preflight, a running guest, or an RDP connection alone is not
-application-compatibility evidence.
+The managed guest has bounded CPU/memory allocations, a fully preallocated
+qcow2 disk, UEFI Secure Boot, and a TPM 2.0 emulator. Its network is
+user-mode `passt` with an explicit RDP forwarding port bound to
+`127.0.0.1`; the RDP listener is not exposed to the LAN or public network.
+The installation console uses the same unprivileged `qemu:///session`
+connection. Host folder sharing, clipboard forwarding, USB passthrough, and
+host-device passthrough are absent by default. Guest credentials are not
+saved by NexaOS.
 
-Upstream design references:
+The RemoteApp client requires FreeRDP 3's `/args-from:stdin` channel.
+Username, password, and domain arguments go through the child process's
+private stdin channel rather than its process command line. NLA is mandatory
+and certificate trust requires explicit trust-on-first-use. Only a restricted
+published alias of the form `||Alias` is accepted; arbitrary command lines and
+paths are rejected. A launch plan is a prerequisite decision, not a claim that
+the requested remote app exists or that it has passed compatibility testing.
+
+The Rust policy planner exposes the VM as an internal backend only after the
+caller reports an authenticated guest session. It is eligible only for
+workloads with no declared Direct3D requirement and an explicit
+`not_required` anti-cheat policy. Unknown, publisher-enabled, EAC, and
+kernel-mode anti-cheat states are never routed to the VM. It cannot satisfy
+Direct3D 8–12 workloads, and no VM mode is used to evade publisher or
+virtualization restrictions. Per-title tests remain necessary.
+
+A successful host preflight does not attest that the VM backend will run on a
+particular machine. Guest creation also requires the full preallocated disk
+plus headroom, enough currently available memory, enough logical CPUs, and
+valid libvirt session support. This is not a substitute for an operating-system
+security review, ongoing storage monitoring, or publisher approval.
+
+Upstream references:
 - QEMU security and least-privilege guidance:
   https://www.qemu.org/docs/master/system/security.html
 - libvirt QEMU/KVM driver and per-user session connections:
-  https://github.com/libvirt/libvirt/blob/master/docs/drvqemu.rst
+  https://www.libvirt.org/drvqemu.html
+- Microsoft: create an RDS collection and publish RemoteApp programs:
+  https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/rds-create-collection
+- Microsoft: RemoteApp publication command:
+  https://learn.microsoft.com/en-us/powershell/module/rdmgmt/new-rdremoteapp
+- FreeRDP: stdin argument-channel documentation:
+  https://github.com/FreeRDP/FreeRDP/blob/master/client/common/cmdline.h
 
 ## Runtime selection policy
 

@@ -57,6 +57,7 @@ class WindowsVmGuestProfile:
     memory_mib: int
     vcpus: int
     disk_gib: int
+    install_media_attached: bool = True
 
 
 @dataclass(frozen=True)
@@ -309,6 +310,7 @@ class WindowsVmGuestManager:
             vcpus = payload["vcpus"]
             disk_gib = payload["disk_gib"]
             iso = Path(payload["iso_path"])
+            install_media_attached = payload.get("install_media_attached", True)
         except (KeyError, TypeError) as error:
             raise NexaCompatError("The Windows VM profile metadata is incomplete.") from error
         if (
@@ -317,6 +319,7 @@ class WindowsVmGuestManager:
             or type(vcpus) is not int or not MIN_GUEST_VCPUS <= vcpus <= MAX_GUEST_VCPUS
             or type(disk_gib) is not int or not MIN_GUEST_DISK_GIB <= disk_gib <= MAX_GUEST_DISK_GIB
             or not iso.is_absolute()
+            or type(install_media_attached) is not bool
         ):
             raise NexaCompatError("The Windows VM profile metadata contains invalid resource values.")
         disk_path = expected_disk
@@ -333,6 +336,7 @@ class WindowsVmGuestManager:
             memory_mib=memory,
             vcpus=vcpus,
             disk_gib=disk_gib,
+            install_media_attached=install_media_attached,
         )
 
     def _domain_xml(self, profile: WindowsVmGuestProfile) -> str:
@@ -347,8 +351,10 @@ class WindowsVmGuestManager:
         firmware = ET.SubElement(os_node, "firmware")
         ET.SubElement(firmware, "feature", {"enabled": "yes", "name": "secure-boot"})
         ET.SubElement(firmware, "feature", {"enabled": "yes", "name": "enrolled-keys"})
-        ET.SubElement(os_node, "boot", {"dev": "cdrom"})
+        # Boot the installed disk first after setup; the ISO remains a fallback
+        # only while the target disk is blank.
         ET.SubElement(os_node, "boot", {"dev": "hd"})
+        ET.SubElement(os_node, "boot", {"dev": "cdrom"})
 
         features = ET.SubElement(root, "features")
         ET.SubElement(features, "acpi")
@@ -498,6 +504,7 @@ class WindowsVmGuestManager:
                 "memory_mib": profile.memory_mib,
                 "vcpus": profile.vcpus,
                 "disk_gib": profile.disk_gib,
+                "install_media_attached": True,
                 "license_attested": True,
             })
             metadata_written = True
@@ -578,6 +585,39 @@ class WindowsVmGuestManager:
             str(self._tools["virsh"]), "--connect", LIBVIRT_SESSION_URI,
             "shutdown", profile.domain_name,
         ], timeout=60.0)
+
+    def finish_installation(self, profile_id: str) -> None:
+        """Eject the Windows installer ISO from the persistent and live guest."""
+        profile = self.load_profile(profile_id)
+        if not profile.install_media_attached:
+            return
+        state = self.guest_state(profile_id)
+        if state not in {"running", "shut off", "shutoff"}:
+            raise NexaCompatError(
+                "The Windows guest must be running or shut off before installation media can be ejected."
+            )
+        command = [
+            str(self._tools["virsh"]), "--connect", LIBVIRT_SESSION_URI,
+            "change-media", profile.domain_name, "sdb", "--eject", "--config",
+        ]
+        if state == "running":
+            command.append("--live")
+        self._run(command, timeout=60.0)
+
+        # Record the media state only after libvirt confirms the eject operation.
+        self._write_metadata({
+            "schema_version": 1,
+            "profile_id": profile.profile_id,
+            "domain_name": profile.domain_name,
+            "disk_path": str(profile.disk_path),
+            "iso_path": str(profile.iso_path),
+            "rdp_port": profile.rdp_port,
+            "memory_mib": profile.memory_mib,
+            "vcpus": profile.vcpus,
+            "disk_gib": profile.disk_gib,
+            "install_media_attached": False,
+            "license_attested": True,
+        })
 
     def open_install_console(self, profile_id: str):
         profile = self.load_profile(profile_id)
