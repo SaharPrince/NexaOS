@@ -525,6 +525,57 @@ record_optional_skip() {
 }
 
 
+run_wine_with_prefix_watchdog() {
+    local prefix="$1"
+    local limit_seconds="$2"
+    shift 2
+
+    local timeout_marker
+    timeout_marker="$(mktemp "${TMPDIR:-/tmp}/nexaos-wine-timeout.XXXXXX")"
+    rm -f -- "$timeout_marker"
+
+    # Wine applications can outlive the initial wine client through wineserver.
+    # A timeout around only the client PID can leave descendants holding the
+    # captured output pipe open. The watchdog therefore terminates this
+    # disposable prefix as a unit when the per-app deadline expires.
+    (
+        sleep "$limit_seconds" &
+        local sleeper_pid=$!
+        trap 'kill "$sleeper_pid" 2>/dev/null || true; exit 0' TERM INT
+        wait "$sleeper_pid"
+        printf 'timeout\n' > "$timeout_marker"
+        WINEPREFIX="$prefix" timeout 10s wineserver -k >/dev/null 2>&1 || true
+    ) >/dev/null 2>&1 &
+    local watchdog_pid=$!
+
+    local command_status=0
+    "$@" || command_status=$?
+
+    kill -TERM "$watchdog_pid" >/dev/null 2>&1 || true
+    wait "$watchdog_pid" 2>/dev/null || true
+
+    if [[ -f "$timeout_marker" ]]; then
+        rm -f -- "$timeout_marker"
+        printf 'NEXAOS_WINE_PROCESS_TIMEOUT: per-application limit of %ss reached; terminated processes in disposable prefix %s.\n' \
+            "$limit_seconds" "$prefix" >&2
+        return 124
+    fi
+
+    rm -f -- "$timeout_marker"
+    return "$command_status"
+}
+
+run_real_app_stage() {
+    local stage="$1"
+    shift
+    local status=0
+
+    printf 'START: %s\n' "$stage"
+    "$@" || status=$?
+    printf 'END: %s (exit=%s)\n' "$stage" "$status"
+    return "$status"
+}
+
 run_real_app_7zip() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     local installer app_path work_dir output
@@ -534,7 +585,7 @@ run_real_app_7zip() {
         printf 'FAIL: %s 7-Zip installer missing or invalid\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 90s wine "$installer" /S 2>&1)"; then
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 90 wine "$installer" /S 2>&1)"; then
         printf 'FAIL: %s 7-Zip installation\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -546,7 +597,7 @@ run_real_app_7zip() {
     work_dir="$prefix/drive_c/NexaOSCompat/real-apps/7zip-$suffix"
     mkdir -p -- "$work_dir"
     printf 'NexaOS real-app archive round-trip %s\n' "$suffix" > "$work_dir/input.txt"
-    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$app_path" a -t7z app-smoke.7z input.txt 2>&1)"; then
+    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 45 wine "$app_path" a -t7z app-smoke.7z input.txt 2>&1)"; then
         printf 'FAIL: %s 7-Zip archive creation\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -554,12 +605,12 @@ run_real_app_7zip() {
         printf 'FAIL: %s 7-Zip archive not created\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$app_path" t app-smoke.7z 2>&1)"; then
+    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 45 wine "$app_path" t app-smoke.7z 2>&1)"; then
         printf 'FAIL: %s 7-Zip integrity test\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
     mkdir -p -- "$work_dir/extracted"
-    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$app_path" x app-smoke.7z -oextracted -y 2>&1)"; then
+    if ! output="$(cd "$work_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 45 wine "$app_path" x app-smoke.7z -oextracted -y 2>&1)"; then
         printf 'FAIL: %s 7-Zip extraction\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -590,7 +641,7 @@ run_real_app_notepadpp() {
         FAILED=$((FAILED + 1)); return 1
     fi
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 90s wine "$installer" /S "/D=C:\NexaOSCompat\real-apps\notepadpp-$suffix" 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 90 wine "$installer" /S "/D=C:\NexaOSCompat\real-apps\notepadpp-$suffix" 2>&1)"; then
         printf 'FAIL: %s Notepad++ 8.9.9.1 silent installation\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -814,7 +865,7 @@ run_real_app_chrome() {
     # switches are the documented silent installer path; verbose logging helps
     # distinguish extraction, updater and browser-install failures.
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 240s wine "$installer" /silent /install --verbose-logging 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 240 wine "$installer" /silent /install --verbose-logging 2>&1)"; then
         install_status=0
     else
         install_status=$?
@@ -871,7 +922,7 @@ HTML
     # It is not injected into normal NexaOS browser launches and means this
     # smoke does not certify Chrome's production sandbox integration on Wine.
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 90s wine "$app_path" \
+        run_wine_with_prefix_watchdog "$prefix" 90 wine "$app_path" \
         --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
         --disable-background-networking --disable-extensions --disable-component-update \
         --no-first-run --no-default-browser-check \
@@ -920,7 +971,7 @@ run_real_app_firefox() {
     fi
     mkdir -p -- "$work_dir"
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 240s wine msiexec /i "$installer" /qn /norestart /l*v "$msi_log_win_path" 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 240 wine msiexec /i "$installer" /qn /norestart /l*v "$msi_log_win_path" 2>&1)"; then
         install_status=0
     else
         install_status=$?
@@ -954,7 +1005,7 @@ document.getElementById("result").textContent =
 </html>
 HTML
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 120s wine "$app_path" -headless -no-remote -profile "$profile_win_path" \
+        run_wine_with_prefix_watchdog "$prefix" 120 wine "$app_path" -headless -no-remote -profile "$profile_win_path" \
         --screenshot "$screenshot_win_path" 'file:///C:/NexaOSCompat/firefox-smoke.html' 2>&1)"; then
         printf 'FAIL: %s Firefox headless local-page render\n%s\n' "$label" "$output" >&2
         if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/firefox-headless-$suffix.log"; fi
@@ -990,7 +1041,7 @@ run_real_app_libreoffice() {
     fi
     mkdir -p -- "$work_dir" "$output_dir" "$calc_output_dir"
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 420s wine msiexec /i "$installer" /qn /norestart /l*v 'C:\NexaOSCompat\libreoffice-install.log' 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 420 wine msiexec /i "$installer" /qn /norestart /l*v 'C:\NexaOSCompat\libreoffice-install.log' 2>&1)"; then
         :
     else
         local lo_install_status=$?
@@ -1012,7 +1063,7 @@ run_real_app_libreoffice() {
     printf 'NexaCompat Writer workflow: text import and PDF export.\n' > "$work_dir/writer-smoke.txt"
     printf 'Name,Value\nNexaCompat,42\nWindows,32/64-bit\n' > "$work_dir/calc-smoke.csv"
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 180s wine "$app_path" --headless --nologo --nodefault --norestore --nolockcheck \
+        run_wine_with_prefix_watchdog "$prefix" 180 wine "$app_path" --headless --nologo --nodefault --norestore --nolockcheck \
         --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-writer \
         --convert-to pdf --outdir 'C:\NexaOSCompat\libreoffice-output' \
         'C:\NexaOSCompat\writer-smoke.txt' 2>&1)"; then
@@ -1028,7 +1079,7 @@ run_real_app_libreoffice() {
 
     local calc_status=0
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 180s wine "$app_path" --headless --nologo --nodefault --norestore --nolockcheck \
+        run_wine_with_prefix_watchdog "$prefix" 180 wine "$app_path" --headless --nologo --nodefault --norestore --nolockcheck \
         --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc \
         --convert-to xlsx --outdir 'C:\NexaOSCompat\libreoffice-calc-output' \
         'C:\NexaOSCompat\calc-smoke.csv' 2>&1)"; then
@@ -1124,7 +1175,7 @@ run_real_app_openttd() {
     local sentinel='C:\NexaOSCompat\OpenTTD-window-smoke'
     local game_args='-I OpenGFX -g -v win32 -s null -m null -x'
     if ! output="$(cd "$app_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
-        timeout 90s wine "$window_helper" "$app_win_path" "$sentinel" "$game_args" 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 90 wine "$window_helper" "$app_win_path" "$sentinel" "$game_args" 2>&1)"; then
         printf 'FAIL: %s OpenTTD 15.3 Windows new-game GUI startup/shutdown\n%s\n' "$label" "$output" >&2
         printf '%s\n' "$output" > "$log_path"
         FAILED=$((FAILED + 1)); return 1
@@ -1186,7 +1237,7 @@ run_real_app_vscode() {
         gui_log="$target_dir/vscode-gui.log"
     fi
     if ! version_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
-        timeout 90s wine "$app_path" --no-sandbox --disable-gpu --disable-extensions \
+        run_wine_with_prefix_watchdog "$prefix" 90 wine "$app_path" --no-sandbox --disable-gpu --disable-extensions \
         --user-data-dir='C:\NexaOSCompat\vscode-profile' --version 2>&1)"; then
         printf 'FAIL: %s Visual Studio Code CLI/bootstrap startup\n%s\n' "$label" "$version_output" >&2
         printf '%s\n' "$version_output" > "$version_log"
@@ -1200,7 +1251,7 @@ run_real_app_vscode() {
     window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
     local vscode_args='--disable-gpu --no-sandbox --disable-extensions --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
-        timeout 90s wine "$window_helper" "$app_win_path" "$doc_win_path" "$vscode_args" 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 90 wine "$window_helper" "$app_win_path" "$doc_win_path" "$vscode_args" 2>&1)"; then
         printf 'FAIL: %s Visual Studio Code editor GUI/document startup/shutdown\n%s\n' "$label" "$output" >&2
         printf '%s\n' "$output" > "$gui_log"
         FAILED=$((FAILED + 1)); return 1
@@ -1240,14 +1291,14 @@ run_real_app_suite() {
         fi
         return 0
     fi
-    run_real_app_7zip "$label" "$prefix" "$architecture" "$suffix" || true
-    run_real_app_notepadpp "$label" "$prefix" "$architecture" "$suffix" || true
-    run_real_app_sumatra "$label" "$prefix" "$architecture" "$suffix" || true
-    run_real_app_chrome "$label" "$prefix" "$architecture" "$suffix" || true
-    run_real_app_firefox "$label" "$prefix" "$architecture" "$suffix" || true
-    run_real_app_libreoffice "$label" "$prefix" "$architecture" "$suffix" || true
-    run_real_app_openttd "$label" "$prefix" "$architecture" "$suffix" || true
-    run_real_app_vscode "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label 7-Zip" run_real_app_7zip "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label Notepad++" run_real_app_notepadpp "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label SumatraPDF" run_real_app_sumatra "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label Google Chrome" run_real_app_chrome "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label Firefox" run_real_app_firefox "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label LibreOffice" run_real_app_libreoffice "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label OpenTTD" run_real_app_openttd "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_stage "$label Visual Studio Code" run_real_app_vscode "$label" "$prefix" "$architecture" "$suffix" || true
 }
 
 run_dxvk_program() {
@@ -1596,7 +1647,7 @@ run_architecture() {
     if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
         run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
         if [[ -n "$DOTNET_MONO_MSI" ]]; then
-            run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
+            run_real_app_stage "$label KeePass" run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
         fi
         return 0
     fi
@@ -1711,7 +1762,7 @@ run_architecture() {
                 "NEXAOS_DOTNET_FRAMEWORK_UNAVAILABLE" "$prefix" "$architecture" || true
         fi
         if [[ "$(printenv NEXAOS_SKIP_REAL_APPS 2>/dev/null || true)" != "1" ]]; then
-            run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
+            run_real_app_stage "$label KeePass" run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
         fi
     else
         TOTAL=$((TOTAL + 1))
