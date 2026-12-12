@@ -126,6 +126,32 @@ class NexaAppInspectorTests(unittest.TestCase):
         # any API family is implemented or that dynamic imports are absent.
         self.assertEqual(hints.graphics_requirement, "direct3d12")
 
+    def test_detects_gdiplus_and_msxml_native_runtime_families(self) -> None:
+        output = self.report(
+            imports=[
+                {"name": "GDIPlus.dll", "symbols": []},
+                {"name": "MSXML3.dll", "symbols": []},
+                {"name": "MSXML6.dll", "symbols": []},
+            ],
+            delay_imports=[
+                {"name": "MSXML4.dll", "symbols": []},
+            ],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        requirements = {
+            item.runtime_id: item.imported_libraries
+            for item in hints.native_runtime_requirements
+        }
+        self.assertEqual(requirements["gdi_plus"], ("gdiplus.dll",))
+        self.assertEqual(requirements["msxml3"], ("msxml3.dll",))
+        self.assertEqual(requirements["msxml4"], ("msxml4.dll",))
+        self.assertEqual(requirements["msxml6"], ("msxml6.dll",))
+
     def test_detects_dynamic_module_and_api_lookup_imports(self) -> None:
         output = self.report(
             imports=[

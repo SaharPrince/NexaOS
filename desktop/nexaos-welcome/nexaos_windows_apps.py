@@ -76,10 +76,14 @@ ANTI_CHEAT_PROFILE_LABELS = {
 }
 ANTI_CHEAT_PROFILE_VALUES = tuple(ANTI_CHEAT_PROFILE_LABELS)
 
-# Fixed, reviewed Winetricks verbs for the Visual C++ import families
+# Fixed, reviewed Winetricks verbs for the native runtime import families
 # recognized by nexaos_app_inspector. No profile or executable can supply
 # a verb, URL, package name, or shell fragment.
 NATIVE_RUNTIME_WINETRICKS_VERBS = {
+    "gdi_plus": "gdiplus",
+    "msxml3": "msxml3",
+    "msxml4": "msxml4",
+    "msxml6": "msxml6",
     "vc_redist_2005": "vcrun2005",
     "vc_redist_2008": "vcrun2008",
     "vc_redist_2010": "vcrun2010",
@@ -519,7 +523,7 @@ class WindowsAppRunner:
     def native_runtime_repair_verbs(
         self, executable: Path | str, prefix: WinePrefix
     ) -> tuple[str, ...]:
-        """Return reviewed verbs for missing VC++ and legacy DirectX imports.
+        """Return reviewed verbs for missing GDI+, MSXML, VC++, and DirectX imports.
 
         This is a read-only preflight. It never trusts executable metadata to
         provide commands, and it offers repair only for the Wine adapter;

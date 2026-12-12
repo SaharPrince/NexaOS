@@ -350,6 +350,10 @@ class NexaAppInspector:
         Provisioning separately checks the selected prefix and a reviewed verb.
         """
         families = {
+            "gdi_plus": {"gdiplus.dll"},
+            "msxml3": {"msxml3.dll"},
+            "msxml4": {"msxml4.dll"},
+            "msxml6": {"msxml6.dll"},
             "vc_redist_2005": {"msvcp80.dll", "msvcr80.dll"},
             "vc_redist_2008": {"msvcp90.dll", "msvcr90.dll"},
             "vc_redist_2010": {"msvcp100.dll", "msvcr100.dll"},

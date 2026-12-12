@@ -73,17 +73,22 @@ a general runtime trace of arbitrary applications or individual API calls.
 Exact support still requires running the program and collecting versioned test
 evidence on relevant hardware.
 
-The same read-only inspector maps known Visual C++ redistributable DLL imports
-to runtime families and checks whether each imported DLL is present in the
-application directory or the architecture-correct selected Wine prefix
-directory. It uses bounded, case-insensitive directory lookup and rejects
-symlinked or unsafe prefix/file paths. The result is attached to the launch
-diagnostics, not treated as a guarantee or automatic install instruction.
-Missing DLL imports do not yet trigger provisioning: app-local dependencies,
-dynamic loading, package provenance, and post-install behavior require separate
-verification. Runtime installers must not be guessed from import names; the
-future resolver needs a reviewed publisher-sourced manifest, pinned hashes,
-architecture mapping, explicit authorization, and rollback.
+The same read-only inspector maps known native runtime imports—including
+GDI+, MSXML 3/4/6, Visual C++ redistributables, and legacy DirectX helper
+libraries—to bounded runtime families. It checks whether each exact imported
+DLL exists in the application directory or the architecture-correct selected
+Wine prefix directory, using bounded case-insensitive lookup and rejecting
+symlinked or unsafe prefix/file paths. For missing GDI+, MSXML, VC++, and
+legacy DirectX imports, the Wine-only repair path maps only fixed, reviewed
+runtime identifiers to Winetricks verbs, verifies each requested verb against
+the installed Winetricks catalogue, and leaves the install interactive so
+publisher prompts and user consent are preserved. It does not apply these
+Winetricks repairs to UMU/Proton prefixes. Import evidence is a diagnostic
+hint, not proof that a DLL is executed or that installing it will fix the app.
+Unknown dependencies remain unresolved rather than becoming caller-provided
+commands. WebView2Loader and Media Foundation imports remain diagnostic only:
+the loader DLL is not the WebView2 runtime, and their dependencies require
+separate versioned, source- and size-reviewed provisioning work.
 
 
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned

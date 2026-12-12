@@ -323,6 +323,7 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.calls: list[tuple[list[str], dict]] = []
         self.runtime_initializations: list[tuple[list[str], dict]] = []
         self.available_winetricks_verbs = {
+            "gdiplus", "msxml3", "msxml4", "msxml6",
             "vcrun2022", "vcrun2013", "dotnet48", "dotnetdesktop10", "dotnet8",
             "d3dx9", "d3dx10_43", "d3dx11_43", "d3dcompiler_42",
             "d3dcompiler_43", "d3dcompiler_46", "d3dcompiler_47",
@@ -572,6 +573,52 @@ class WindowsAppRunnerTests(unittest.TestCase):
             self.app_inspector.native_assessment_calls[-1],
             (self.app_path, self.prefix_path, "win64"),
         )
+
+    def test_maps_missing_gdiplus_and_msxml_to_fixed_winetricks_verbs(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(runtime_id="gdi_plus", missing_libraries=("gdiplus.dll",)),
+                SimpleNamespace(runtime_id="msxml3", missing_libraries=("msxml3.dll",)),
+                SimpleNamespace(runtime_id="msxml4", missing_libraries=("msxml4.dll",)),
+                SimpleNamespace(runtime_id="msxml6", missing_libraries=("msxml6.dll",)),
+            ),
+        )
+
+        self.assertEqual(
+            self.runner.native_runtime_repair_verbs(self.app.executable, self.prefix),
+            ("gdiplus", "msxml3", "msxml4", "msxml6"),
+        )
+
+    def test_starts_gdiplus_and_msxml_repairs_only_after_catalogue_verification(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(runtime_id="gdi_plus", missing_libraries=("gdiplus.dll",)),
+                SimpleNamespace(runtime_id="msxml3", missing_libraries=("msxml3.dll",)),
+                SimpleNamespace(runtime_id="msxml4", missing_libraries=("msxml4.dll",)),
+                SimpleNamespace(runtime_id="msxml6", missing_libraries=("msxml6.dll",)),
+            ),
+        )
+
+        process = self.runner.start_native_runtime_repair(
+            self.app.executable, self.prefix
+        )
+
+        self.assertEqual(process.pid, 1234)
+        self.assertEqual(
+            self.runtime_initializations[-1][0],
+            [str(self.winetricks.resolve()), "list-all"],
+        )
+        command, options = self.calls[-1]
+        self.assertEqual(
+            command,
+            [str(self.winetricks.resolve()), "gdiplus", "msxml3", "msxml4", "msxml6"],
+        )
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["WINEARCH"], "win64")
+        self.assertNotIn("-q", command)
+        self.assertNotIn("--force", command)
 
     def test_starts_native_runtime_repair_without_shell_or_quiet_license_bypass(self) -> None:
         self.app_inspector.native_assessment = SimpleNamespace(
