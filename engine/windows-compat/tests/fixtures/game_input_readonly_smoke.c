@@ -16,6 +16,7 @@ typedef DWORD (WINAPI *XINPUT_GET_CAPABILITIES)(DWORD, DWORD, XINPUT_CAPABILITIE
 
 typedef struct input_counts {
     DWORD direct_input_devices;
+    BOOL overflow;
 } INPUT_COUNTS;
 
 static BOOL CALLBACK count_directinput_device(
@@ -25,9 +26,11 @@ static BOOL CALLBACK count_directinput_device(
     INPUT_COUNTS *counts = (INPUT_COUNTS *)context;
     if (device == NULL || device->dwSize != sizeof(*device)
         || IsEqualGUID(&device->guidInstance, &GUID_NULL)) {
+        counts->overflow = TRUE;
         return DIENUM_STOP;
     }
     if (counts->direct_input_devices >= MAX_DIRECTINPUT_DEVICES) {
+        counts->overflow = TRUE;
         return DIENUM_STOP;
     }
     counts->direct_input_devices++;
@@ -36,7 +39,7 @@ static BOOL CALLBACK count_directinput_device(
 
 static int test_directinput(void) {
     IDirectInput8W *input = NULL;
-    INPUT_COUNTS counts = {0};
+    INPUT_COUNTS counts = {0, FALSE};
     HRESULT hr;
     int result = 0;
 
@@ -60,7 +63,7 @@ static int test_directinput(void) {
         &counts,
         DIEDFL_ATTACHEDONLY
     );
-    if (hr != DI_OK || counts.direct_input_devices > MAX_DIRECTINPUT_DEVICES) {
+    if (hr != DI_OK || counts.overflow) {
         fprintf(stderr,
                 "IDirectInput8::EnumDevices failed or exceeded the bound (HRESULT 0x%08lx, count %lu)\n",
                 (unsigned long)hr, (unsigned long)counts.direct_input_devices);
@@ -89,7 +92,7 @@ static int test_raw_input(void) {
                 (unsigned long)GetLastError());
         return 0;
     }
-    if (actual != 0 || count > MAX_RAW_DEVICES) {
+    if (actual == (UINT)-1 || actual != count || count > MAX_RAW_DEVICES) {
         fprintf(stderr,
                 "GetRawInputDeviceList(size) returned inconsistent/bounded count (return %u, count %u)\n",
                 actual, count);
@@ -120,6 +123,7 @@ static int test_raw_input(void) {
         RID_DEVICE_INFO info;
         UINT size = sizeof(info);
         UINT name_chars = 0;
+        UINT allocated_name_chars;
         UINT name_result;
         WCHAR *name = NULL;
 
@@ -154,9 +158,10 @@ static int test_raw_input(void) {
             goto cleanup;
         }
 
+        allocated_name_chars = name_chars;
         name = (WCHAR *)HeapAlloc(
             GetProcessHeap(), HEAP_ZERO_MEMORY,
-            (SIZE_T)name_chars * sizeof(WCHAR)
+            (SIZE_T)allocated_name_chars * sizeof(WCHAR)
         );
         if (name == NULL) {
             fprintf(stderr, "HeapAlloc for Raw Input device name failed\n");
@@ -167,8 +172,8 @@ static int test_raw_input(void) {
         );
         if (name_result == (UINT)-1
             || name_result == 0
-            || name_result >= MAX_DEVICE_NAME_CHARS
-            || name[name_result - 1] != L'\0') {
+            || name_result > allocated_name_chars
+            || wmemchr(name, L'\0', allocated_name_chars) == NULL) {
             fprintf(stderr,
                     "GetRawInputDeviceInfoW(RIDI_DEVICENAME data) returned an invalid path (error %lu)\n",
                     (unsigned long)GetLastError());
