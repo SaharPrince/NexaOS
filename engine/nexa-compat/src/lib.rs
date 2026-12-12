@@ -10,6 +10,7 @@
 
 pub mod anti_cheat;
 pub mod capabilities;
+pub mod windows_system;
 
 use serde::{Deserialize, Serialize};
 
