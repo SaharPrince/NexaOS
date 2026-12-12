@@ -43,7 +43,7 @@ jobs:
     name: Wine 32-bit and 64-bit execution smoke
     runs-on: ubuntu-24.04
     container: debian:trixie-slim
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -97,10 +97,26 @@ jobs:
 
       - name: Run project-owned and real application smoke tests as an unprivileged CI user
         run: |
+          set -o pipefail
           useradd --create-home --uid 1001 nexaos-compat
           chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
-          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_REAL_APPS=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
-            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh"
+          mkdir -p "$RUNNER_TEMP/nexaos-compat-app-logs"
+          chown -R nexaos-compat:nexaos-compat "$RUNNER_TEMP/nexaos-compat-app-logs"
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$RUNNER_TEMP/nexaos-compat-app-logs" \
+            NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_REAL_APPS=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee "$RUNNER_TEMP/nexaos-compatibility.log"
+
+      - name: Upload Windows compatibility diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-windows-compatibility-logs-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/nexaos-compatibility.log
+            ${{ runner.temp }}/nexaos-compat-app-logs/
+          if-no-files-found: warn
+          retention-days: 14
 
   umu-proton-smoke:
     name: UMU-managed Proton execution smoke
