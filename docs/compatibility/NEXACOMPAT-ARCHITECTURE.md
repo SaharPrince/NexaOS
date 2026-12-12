@@ -112,10 +112,12 @@ Legacy workload strings deserialize to that same type during migration.
 
 The read-only PE inspector also derives an API-family dependency profile from
 ordinary and delay-load DLL imports. Recognized families include the NT and
-Win32 bases, GUI/GDI/GDI+, shell and COM, XML services (MSXML), WebView2 loader,
-Direct3D/DXGI, Media Foundation, sockets and HTTP, CryptoAPI, CNG, DPAPI,
-Schannel, Windows Installer, .NET, audio, services, registry, printing, and
-accessibility. The profile records the imported DLLs behind each family; it is
+Win32 bases, GUI/GDI/GDI+, common controls and dialogs, shell and COM, XML
+services (MSXML), WebView2 loader, Direct3D/DXGI, Media Foundation, sockets and
+HTTP, IP Helper, process status, device setup, file-version resources,
+signature-trust verification, CryptoAPI, CNG, DPAPI, Schannel, Windows
+Installer, .NET, audio, services, registry, printing, and accessibility. The
+profile records the imported DLLs behind each family; it is
 an import-table hint, not proof that an API is called. In particular,
 WebView2Loader.dll is the application-side loader library, not proof that the
 Edge WebView2 runtime is installed in the prefix. These new subsystem labels

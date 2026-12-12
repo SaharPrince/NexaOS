@@ -89,6 +89,13 @@ class NexaAppInspectorTests(unittest.TestCase):
                 {"name": "msxml6.dll", "symbols": []},
                 {"name": "mfplat.dll", "symbols": []},
                 {"name": "d3dcompiler_43.dll", "symbols": []},
+                {"name": "comctl32.dll", "symbols": []},
+                {"name": "comdlg32.dll", "symbols": []},
+                {"name": "psapi.dll", "symbols": []},
+                {"name": "setupapi.dll", "symbols": []},
+                {"name": "wintrust.dll", "symbols": []},
+                {"name": "iphlpapi.dll", "symbols": []},
+                {"name": "version.dll", "symbols": []},
                 {"name": "unknown-vendor.dll", "symbols": []},
             ],
             delay_imports=[
@@ -109,6 +116,13 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(profile["kernel32"], ("kernel32.dll",))
         self.assertEqual(profile["file_system"], ("kernel32.dll",))
         self.assertEqual(profile["user32"], ("user32.dll",))
+        self.assertEqual(profile["common_controls"], ("comctl32.dll",))
+        self.assertEqual(profile["common_dialogs"], ("comdlg32.dll",))
+        self.assertEqual(profile["process_status"], ("psapi.dll",))
+        self.assertEqual(profile["device_setup"], ("setupapi.dll",))
+        self.assertEqual(profile["trust_verification"], ("wintrust.dll",))
+        self.assertEqual(profile["ip_helper"], ("iphlpapi.dll",))
+        self.assertEqual(profile["version_info"], ("version.dll",))
         self.assertEqual(profile["cng"], ("bcrypt.dll",))
         self.assertEqual(profile["directx_shader_compiler"], ("d3dcompiler_43.dll",))
         self.assertEqual(profile["direct3d12"], ("d3d12.dll",))
