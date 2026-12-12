@@ -92,6 +92,8 @@ for fixture in \
     schannel-client-hello-x64.exe schannel-client-hello-x86.exe \
     schannel-full-handshake-x64.exe schannel-full-handshake-x86.exe \
     scm-readonly-x64.exe scm-readonly-x86.exe \
+    wmi-readonly-x64.exe wmi-readonly-x86.exe \
+    setupapi-device-enum-x64.exe setupapi-device-enum-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
@@ -1628,6 +1630,10 @@ run_architecture() {
         "$prefix" "$architecture" || true
     run_program "$label read-only Service Control Manager enumeration/status" "$FIXTURE_DIR/scm-readonly-$suffix.exe" \
         "NEXAOS_SCM_READONLY_ENUMERATION_OK" "$prefix" "$architecture" || true
+    run_program "$label read-only WMI OS and process inventory queries" "$FIXTURE_DIR/wmi-readonly-$suffix.exe" \
+        "NEXAOS_WMI_READONLY_INVENTORY_OK" "$prefix" "$architecture" || true
+    run_program "$label read-only SetupAPI present-device enumeration" "$FIXTURE_DIR/setupapi-device-enum-$suffix.exe" \
+        "NEXAOS_SETUPAPI_DEVICE_ENUMERATION_OK" "$prefix" "$architecture" || true
     run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
         "$FIXTURE_DIR/winsock-loopback-$suffix.exe" "NEXAOS_WINSOCK_LOOPBACK_OK" \
         "$prefix" "$architecture" || true
