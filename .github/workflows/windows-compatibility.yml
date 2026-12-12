@@ -93,10 +93,7 @@ jobs:
       - name: Build the fixed NexaOS-owned fixture payload
         run: bash "$GITHUB_WORKSPACE/scripts/build-wine-compatibility-fixtures.sh" /usr/share/nexaos/compat-tests
 
-      - name: Fetch checksum-pinned real Windows applications for CI only
-        run: bash "$GITHUB_WORKSPACE/scripts/fetch-real-app-compatibility-fixtures.sh" /usr/share/nexaos/real-apps
-
-      - name: Run project-owned and real application smoke tests as an unprivileged CI user
+      - name: Run project-owned compatibility fixtures before external app downloads
         run: |
           set -o pipefail
           useradd --create-home --uid 1001 nexaos-compat
@@ -105,8 +102,19 @@ jobs:
           chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE/artifacts"
           runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
             NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
-            NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_REAL_APPS=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
+            NEXAOS_SKIP_REAL_APPS=1 NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
             bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
+
+      - name: Fetch checksum-pinned real Windows applications for CI only
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-real-app-compatibility-fixtures.sh" /usr/share/nexaos/real-apps
+
+      - name: Run checksum-pinned real applications in the same unprivileged Wine prefixes
+        run: |
+          set -o pipefail
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
+            NEXAOS_REAL_APPS_ONLY=1 NEXAOS_REQUIRE_REAL_APPS=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee -a "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
 
       - name: Upload Windows compatibility diagnostic logs
         if: always()
