@@ -20,6 +20,9 @@ pub enum WindowsApiFamily {
     Gdi32,
     Shell,
     Com,
+    DirectInput,
+    RawInput,
+    XInput,
     Direct3d9,
     Direct3d10,
     Direct3d11,
@@ -335,6 +338,9 @@ mod tests {
             WindowsApiFamily::PowerManagement,
             WindowsApiFamily::BootIntegrity,
             WindowsApiFamily::KernelDriverAndCodeIntegrity,
+            WindowsApiFamily::DirectInput,
+            WindowsApiFamily::RawInput,
+            WindowsApiFamily::XInput,
         ];
         let report = profile(required.clone()).assess(&[]);
         assert_eq!(report.state, ApiCoverageState::Unverified);
