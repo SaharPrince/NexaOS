@@ -1,22 +1,45 @@
 #define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0600
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
 
 typedef struct window_search {
     DWORD process_id;
+    DWORD owner_process_id;
     const char *window_text;
+    const char *expected_process_path;
     HWND result;
 } window_search;
+
+static BOOL process_image_matches(DWORD process_id, const char *expected_path) {
+    HANDLE process_handle;
+    char image_path[MAX_PATH];
+    DWORD image_path_length = (DWORD)sizeof(image_path);
+    BOOL matches = FALSE;
+
+    if (expected_path == NULL) return FALSE;
+    process_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
+    if (process_handle == NULL) return FALSE;
+    if (QueryFullProcessImageNameA(process_handle, 0, image_path, &image_path_length)) {
+        matches = (lstrcmpiA(image_path, expected_path) == 0);
+    }
+    CloseHandle(process_handle);
+    return matches;
+}
 
 static BOOL CALLBACK find_target_window(HWND hwnd, LPARAM parameter) {
     window_search *search = (window_search *)parameter;
     DWORD process_id = 0;
     char title[1024];
+
     GetWindowThreadProcessId(hwnd, &process_id);
-    if (process_id != search->process_id || !IsWindowVisible(hwnd)) return TRUE;
-    if (GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0) return TRUE;
-    if (strstr(title, search->window_text) == NULL) return TRUE;
+    if (process_id == 0 || !IsWindowVisible(hwnd)) return TRUE;
+    if (GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0 ||
+        strstr(title, search->window_text) == NULL) return TRUE;
+    if (process_id != search->process_id &&
+        !process_image_matches(process_id, search->expected_process_path)) return TRUE;
+    search->owner_process_id = process_id;
     search->result = hwnd;
     return FALSE;
 }
@@ -27,16 +50,21 @@ int main(int argc, char **argv) {
     window_search search;
     char command_line[32768];
     char application_directory[MAX_PATH];
+    char expected_process_path[MAX_PATH];
     const char *document_name;
     const char *application_arguments;
     const char *application_basename;
+    const char *expected_image = NULL;
     char *last_separator;
     static const char application_root[] = "C:\\NexaOSCompat\\real-apps\\";
     static const char document_root[] = "C:\\NexaOSCompat\\";
+    static const char libreoffice_app_path[] = "C:\\Program Files\\LibreOffice\\program\\soffice.com";
     int command_length;
     DWORD wait_result, exit_code = 1;
     unsigned int attempt;
     BOOL openttd_mode = FALSE;
+    HANDLE owner_process = NULL;
+    BOOL close_owner_handle = FALSE;
 
     if (argc != 4 || argv[1][0] == '\0' || argv[2][0] == '\0') {
         fprintf(stderr, "Usage: real-app-window-smoke.exe <fixed application> <document-or-window-token> <fixed application-arguments>\n");
@@ -49,7 +77,8 @@ int main(int argc, char **argv) {
     application_basename = strrchr(argv[1], '\\');
     application_basename = application_basename ? application_basename + 1 : argv[1];
 
-    if (strncmp(argv[1], application_root, sizeof(application_root) - 1) != 0 ||
+    if ((strncmp(argv[1], application_root, sizeof(application_root) - 1) != 0 &&
+         strcmp(argv[1], libreoffice_app_path) != 0) ||
         strncmp(argv[2], document_root, sizeof(document_root) - 1) != 0 ||
         strstr(argv[1], "..") != NULL || strstr(argv[2], "..") != NULL ||
         strchr(argv[1], '"') != NULL || strchr(argv[2], '"') != NULL) {
@@ -67,12 +96,21 @@ int main(int argc, char **argv) {
             "--user-data-dir=C:\\NexaOSCompat\\vscode-profile "
             "--extensions-dir=C:\\NexaOSCompat\\vscode-extensions --new-window";
         if (strcmp(application_arguments, expected) != 0) return 2;
+        expected_image = argv[1];
+    } else if (strcmp(application_basename, "soffice.com") == 0) {
+        static const char expected[] =
+            "--calc --nologo --nodefault --norestore --nolockcheck "
+            "--nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui";
+        if (strcmp(argv[1], libreoffice_app_path) != 0 ||
+            strcmp(application_arguments, expected) != 0) return 2;
+        strcpy(expected_process_path, "C:\\Program Files\\LibreOffice\\program\\soffice.exe");
+        expected_image = expected_process_path;
     } else if (strcmp(application_basename, "openttd.exe") == 0) {
         static const char expected[] = "-I OpenGFX -g -v win32 -s null -m null -x";
         if (strcmp(application_arguments, expected) != 0) return 2;
         openttd_mode = TRUE;
     } else {
-        fprintf(stderr, "Only fixed Notepad++, SumatraPDF, Visual Studio Code and OpenTTD workflows are accepted\n");
+        fprintf(stderr, "Only fixed Notepad++, SumatraPDF, Visual Studio Code, LibreOffice Calc and OpenTTD workflows are accepted\n");
         return 2;
     }
 
@@ -105,23 +143,40 @@ int main(int argc, char **argv) {
     }
 
     search.process_id = process.dwProcessId;
+    search.owner_process_id = process.dwProcessId;
+    search.expected_process_path = expected_image;
     search.result = NULL;
     (void)WaitForInputIdle(process.hProcess, 15000);
-    for (attempt = 0; attempt < 100; ++attempt) {
+    for (attempt = 0; attempt < (expected_image == NULL ? 100U : 200U); ++attempt) {
         search.result = NULL;
         EnumWindows(find_target_window, (LPARAM)&search);
         if (search.result != NULL) break;
-        if (WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0) break;
+        if (expected_image == NULL && WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0) break;
         Sleep(250);
     }
     if (search.result == NULL) {
         fprintf(stderr, "No visible target application window was found (expected title text: %s)\n",
                 search.window_text);
-        TerminateProcess(process.hProcess, 1);
+        if (WaitForSingleObject(process.hProcess, 0) != WAIT_OBJECT_0) {
+            TerminateProcess(process.hProcess, 1);
+        }
         WaitForSingleObject(process.hProcess, 5000);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         return 1;
+    }
+
+    owner_process = process.hProcess;
+    if (search.owner_process_id != process.dwProcessId) {
+        owner_process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                                    FALSE, search.owner_process_id);
+        if (owner_process == NULL) {
+            fprintf(stderr, "Could not open the verified application window process: %lu\n", GetLastError());
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+            return 1;
+        }
+        close_owner_handle = TRUE;
     }
 
     {
@@ -129,6 +184,35 @@ int main(int argc, char **argv) {
         if (!SendMessageTimeoutA(search.result, WM_CLOSE, 0, 0,
                                  SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &message_result)) {
             fprintf(stderr, "Application window did not accept WM_CLOSE: %lu\n", GetLastError());
+            TerminateProcess(owner_process, 1);
+            WaitForSingleObject(owner_process, 5000);
+            if (close_owner_handle) CloseHandle(owner_process);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+            return 1;
+        }
+    }
+
+    wait_result = WaitForSingleObject(owner_process, 15000);
+    if (wait_result != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(owner_process, &exit_code) || exit_code != 0) {
+        fprintf(stderr, "Application window process did not close cleanly (wait=%lu, exit=%lu)\n",
+                wait_result, exit_code);
+        TerminateProcess(owner_process, 1);
+        WaitForSingleObject(owner_process, 5000);
+        if (close_owner_handle) CloseHandle(owner_process);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 1;
+    }
+
+    if (close_owner_handle) {
+        CloseHandle(owner_process);
+        wait_result = WaitForSingleObject(process.hProcess, 15000);
+        if (wait_result != WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(process.hProcess, &exit_code) || exit_code != 0) {
+            fprintf(stderr, "Application launcher did not close cleanly (wait=%lu, exit=%lu)\n",
+                    wait_result, exit_code);
             TerminateProcess(process.hProcess, 1);
             WaitForSingleObject(process.hProcess, 5000);
             CloseHandle(process.hThread);
@@ -136,18 +220,9 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    wait_result = WaitForSingleObject(process.hProcess, 15000);
-    if (wait_result != WAIT_OBJECT_0 ||
-        !GetExitCodeProcess(process.hProcess, &exit_code) || exit_code != 0) {
-        fprintf(stderr, "Application did not close cleanly (wait=%lu, exit=%lu)\n", wait_result, exit_code);
-        TerminateProcess(process.hProcess, 1);
-        WaitForSingleObject(process.hProcess, 5000);
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-        return 1;
-    }
+
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    printf("NEXAOS_REAL_APP_WINDOW_OK: visible application window was detected and closed cleanly\n");
+    printf("NEXAOS_REAL_APP_WINDOW_OK: verified application window was detected and closed cleanly\n");
     return 0;
 }
