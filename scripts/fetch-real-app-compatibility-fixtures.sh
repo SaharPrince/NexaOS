@@ -103,4 +103,55 @@ download_verified "openttd-15.3-windows-winx86.zip" \
     "https://cdn.openttd.org/openttd-releases/15.3/openttd-15.3-windows-win32.zip" \
     "3f092edc8f381c3d2d3a59458703899da6f876345b3850a3c76c0dffe68f0e74"
 
-printf 'Prepared checksum-verified 7-Zip, Notepad++, SumatraPDF, KeePass, LibreOffice and OpenTTD fixtures plus Authenticode-verified Chrome and Firefox installers in %s\n' "$OUTPUT_DIR"
+# OpenGFX 8.0 is the official open-source base graphics set needed
+# for a reproducible, offline OpenTTD new-game smoke test.
+download_verified "opengfx-8.0-all.zip" \
+    "https://cdn.openttd.org/opengfx-releases/8.0/opengfx-8.0-all.zip" \
+    "43a0c1dabf39cb865394f3a6cc36d4da5c10ecfaaf55652043104806810903be"
+
+# VS Code's official stable Windows x64 archive is a moving channel URL.
+# Check archive structure, then verify Code.exe's Authenticode signer before
+# staging it. Record the exact archive and executable hashes in CI output.
+VSCODE_ARCHIVE="$TEMP_DIR/vscode-win32-x64-stable.zip"
+curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+    --connect-timeout 20 --max-time 900 \
+    "https://update.code.visualstudio.com/latest/win32-x64-archive/stable" \
+    --output "$VSCODE_ARCHIVE"
+if [[ ! -s "$VSCODE_ARCHIVE" ]] || ! unzip -tqq "$VSCODE_ARCHIVE" >/dev/null 2>&1; then
+    printf 'Visual Studio Code stable x64 archive is missing or invalid.\n' >&2
+    exit 1
+fi
+if ! unzip -Z1 "$VSCODE_ARCHIVE" | awk '
+    BEGIN { valid = 1 }
+    /^\// || /^[A-Za-z]:/ { valid = 0 }
+    {
+        path = $0
+        gsub(/\\/, "/", path)
+        if (path ~ /(^|\/)\.\.(\/|$)/) valid = 0
+    }
+    END { if (!valid) exit 1 }
+'; then
+    printf 'Visual Studio Code archive contains an unsafe path.\n' >&2
+    exit 1
+fi
+mkdir -p "$TEMP_DIR/vscode-verify"
+unzip -q "$VSCODE_ARCHIVE" -d "$TEMP_DIR/vscode-verify"
+VSCODE_EXE="$(find "$TEMP_DIR/vscode-verify" -type f -iname Code.exe -print -quit)"
+if [[ -z "$VSCODE_EXE" || ! -s "$VSCODE_EXE" || -L "$VSCODE_EXE" ]]; then
+    printf 'Visual Studio Code archive did not contain a valid Code.exe.\n' >&2
+    exit 1
+fi
+VSCODE_SIGNATURE_OUTPUT="$(osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$VSCODE_EXE" 2>&1)" || {
+    printf 'Visual Studio Code Code.exe Authenticode verification failed.\n%s\n' "$VSCODE_SIGNATURE_OUTPUT" >&2
+    exit 1
+}
+if ! grep -Fq "Microsoft Corporation" <<< "$VSCODE_SIGNATURE_OUTPUT"; then
+    printf 'Visual Studio Code Code.exe signer is not Microsoft Corporation.\n%s\n' "$VSCODE_SIGNATURE_OUTPUT" >&2
+    exit 1
+fi
+install -m 0644 -- "$VSCODE_ARCHIVE" "$OUTPUT_DIR/vscode-win32-x64-stable.zip"
+printf 'Verified Microsoft-signed Visual Studio Code stable x64: archive SHA-256 %s; Code.exe SHA-256 %s\n' \
+    "$(sha256sum "$OUTPUT_DIR/vscode-win32-x64-stable.zip" | awk '{print $1}')" \
+    "$(sha256sum "$VSCODE_EXE" | awk '{print $1}')"
+
+printf 'Prepared checksum-verified 7-Zip, Notepad++, SumatraPDF, KeePass, LibreOffice, OpenTTD and OpenGFX fixtures plus Authenticode-verified Chrome, Firefox and Visual Studio Code in %s\n' "$OUTPUT_DIR"

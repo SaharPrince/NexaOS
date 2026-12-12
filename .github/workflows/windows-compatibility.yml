@@ -100,12 +100,12 @@ jobs:
           set -o pipefail
           useradd --create-home --uid 1001 nexaos-compat
           chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
-          mkdir -p "$RUNNER_TEMP/nexaos-compat-app-logs"
-          chown -R nexaos-compat:nexaos-compat "$RUNNER_TEMP/nexaos-compat-app-logs"
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs"
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE/artifacts"
           runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
-            NEXAOS_COMPAT_LOG_DIR="$RUNNER_TEMP/nexaos-compat-app-logs" \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
             NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_REAL_APPS=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
-            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee "$RUNNER_TEMP/nexaos-compatibility.log"
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
 
       - name: Upload Windows compatibility diagnostic logs
         if: always()
@@ -113,8 +113,8 @@ jobs:
         with:
           name: nexaos-windows-compatibility-logs-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/nexaos-compatibility.log
-            ${{ runner.temp }}/nexaos-compat-app-logs/
+            artifacts/nexaos-windows-compatibility.log
+            artifacts/nexaos-windows-compatibility-logs/
           if-no-files-found: warn
           retention-days: 14
 

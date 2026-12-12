@@ -148,10 +148,14 @@ if [[ -n "$LOG_DIR" ]]; then
         *) printf 'NEXAOS_COMPAT_LOG_DIR must be an absolute path.\n' >&2; exit 2 ;;
     esac
     mkdir -p -- "$LOG_DIR"
-    if [[ -L "$LOG_DIR" ]]; then
-        printf 'NEXAOS_COMPAT_LOG_DIR must not be a symbolic link.\n' >&2
+    if [[ -L "$LOG_DIR" || ! -d "$LOG_DIR" || ! -w "$LOG_DIR" ]]; then
+        printf 'NEXAOS_COMPAT_LOG_DIR must be a writable, non-symlink directory.\n' >&2
         exit 2
     fi
+    printf 'Compatibility diagnostic directory: %s\n' "$LOG_DIR"
+    probe="$LOG_DIR/.write-probe-$$"
+    : > "$probe"
+    rm -f -- "$probe"
 fi
 
 # Keep Wine prefixes in /tmp like the already-validated CI runner.
@@ -788,11 +792,7 @@ run_real_app_chrome() {
     local msi_log_win_path='C:\NexaOSCompat\chrome-install.log'
     local output
     local install_status=0
-
-    if [[ -n "$LOG_DIR" ]]; then
-        msi_log="$LOG_DIR/chrome-install-$suffix.log"
-        msi_log_win_path="Z:$(printf '%s' "$LOG_DIR" | sed 's#/#\\#g')\chrome-install-$suffix.log"
-    fi
+    local install_action_ok=0
 
     # The official Enterprise MSI is x64-only here. Do not attempt to put it
     # into a 32-bit prefix or silently substitute the native Linux browser.
@@ -818,16 +818,21 @@ run_real_app_chrome() {
     else
         install_status=$?
     fi
-    if [[ "$install_status" -ne 0 ]]; then
-        if [[ -s "$msi_log" ]] && grep -Eq 'MainEngineThread is returning 0|Installation success or error status: 0' "$msi_log"; then
-            printf 'NOTE: %s Wine msiexec returned %s, but the verbose MSI log reports engine success; verifying the installed payload.\n' "$label" "$install_status"
-        else
-            printf 'FAIL: %s Google Chrome Enterprise MSI installation (exit=%s; no successful MSI engine result)\n' "$label" "$install_status" >&2
-            if [[ -f "$msi_log" && ! -L "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
-            printf '%s\n' "$output" >&2
-            FAILED=$((FAILED + 1))
-            return 1
-        fi
+    if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/chrome-msiexec-$suffix.log"; fi
+    if [[ -s "$msi_log" && ! -L "$msi_log" ]]; then
+        if [[ -n "$LOG_DIR" ]]; then cp -- "$msi_log" "$LOG_DIR/chrome-msi-verbose-$suffix.log"; fi
+        if grep -Eq 'Action ended .*: INSTALL\. Return value 0\.' "$msi_log"; then install_action_ok=1; fi
+    elif grep -Eq 'Action ended .*: INSTALL\. Return value 0\.' <<< "$output"; then
+        install_action_ok=1
+    fi
+    if [[ "$install_status" -ne 0 && "$install_action_ok" -eq 1 ]]; then
+        printf 'NOTE: %s Wine msiexec wrapper returned %s, but the MSI INSTALL action completed; checking the installed browser and its execution.\n' "$label" "$install_status"
+    elif [[ "$install_status" -ne 0 ]]; then
+        printf 'FAIL: %s Chrome MSI installation did not prove a successful INSTALL action (Wine exit=%s)\n' "$label" "$install_status" >&2
+        if [[ -s "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
+        printf '%s\n' "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
     fi
 
     if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
@@ -854,14 +859,18 @@ HTML
     # --no-sandbox is confined to this disposable, unprivileged CI prefix.
     # It is not injected into normal NexaOS browser launches and means this
     # smoke does not certify Chrome's production sandbox integration on Wine.
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         timeout 90s wine "$app_path" \
         --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
         --disable-background-networking --disable-extensions --disable-component-update \
         --no-first-run --no-default-browser-check \
         --user-data-dir='C:\NexaOSCompat\chrome-profile' \
         --dump-dom 'file:///C:/NexaOSCompat/chrome-smoke.html' 2>&1)"; then
-        printf 'FAIL: %s Chrome headless page/JavaScript execution\n%s\n' "$label" "$output" >&2
+        :
+    else
+        local chrome_status=$?
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/chrome-headless-$suffix.log"; fi
+        printf 'FAIL: %s Chrome headless page/JavaScript execution (Wine exit=%s)\n%s\n' "$label" "$chrome_status" "$output" >&2
         FAILED=$((FAILED + 1))
         return 1
     fi
@@ -889,6 +898,7 @@ run_real_app_firefox() {
     local msi_log="$work_dir/firefox-install.log"
     local msi_log_win_path='C:\NexaOSCompat\firefox-install.log'
     local output
+    local install_status=0
 
     # The Mozilla stable MSI fixture is x64-only.
     if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then return 0; fi
@@ -898,13 +908,18 @@ run_real_app_firefox() {
         FAILED=$((FAILED + 1)); return 1
     fi
     mkdir -p -- "$work_dir"
-    if [[ -n "$LOG_DIR" ]]; then
-        msi_log="$LOG_DIR/firefox-install-$suffix.log"
-        msi_log_win_path="Z:$(printf '%s' "$LOG_DIR" | sed 's#/#\\#g')\firefox-install-$suffix.log"
-    fi
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         timeout 240s wine msiexec /i "$installer" /qn /norestart /l*v "$msi_log_win_path" 2>&1)"; then
-        printf 'FAIL: %s Firefox stable MSI installation\n%s\n' "$label" "$output" >&2
+        install_status=0
+    else
+        install_status=$?
+    fi
+    if [[ -n "$LOG_DIR" ]]; then
+        printf '%s\n' "$output" > "$LOG_DIR/firefox-msiexec-$suffix.log"
+        if [[ -s "$msi_log" ]]; then cp -- "$msi_log" "$LOG_DIR/firefox-msi-verbose-$suffix.log"; fi
+    fi
+    if [[ "$install_status" -ne 0 ]]; then
+        printf 'FAIL: %s Firefox stable MSI installation (Wine exit=%s)\n%s\n' "$label" "$install_status" "$output" >&2
         if [[ -s "$msi_log" ]]; then tail -n 100 "$msi_log" >&2; fi
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -950,6 +965,7 @@ run_real_app_libreoffice() {
     local app_path="$prefix/drive_c/Program Files/LibreOffice/program/soffice.exe"
     local work_dir="$prefix/drive_c/NexaOSCompat"
     local output_dir="$work_dir/libreoffice-output"
+    local calc_output_dir="$work_dir/libreoffice-calc-output"
     local msi_log="$work_dir/libreoffice-install.log"
     local msi_log_win_path='C:\NexaOSCompat\libreoffice-install.log'
     local output
@@ -961,16 +977,20 @@ run_real_app_libreoffice() {
         printf 'FAIL: %s LibreOffice 26.8.3 MSI is missing or invalid\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    mkdir -p -- "$work_dir" "$output_dir"
-    if [[ -n "$LOG_DIR" ]]; then
-        msi_log="$LOG_DIR/libreoffice-install-$suffix.log"
-        msi_log_win_path="Z:$(printf '%s' "$LOG_DIR" | sed 's#/#\\#g')\libreoffice-install-$suffix.log"
-    fi
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 420s wine msiexec /i "$installer" /qn /norestart /l*v "$msi_log_win_path" 2>&1)"; then
-        printf 'FAIL: %s LibreOffice 26.8.3 MSI installation\n%s\n' "$label" "$output" >&2
+    mkdir -p -- "$work_dir" "$output_dir" "$calc_output_dir"
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 420s wine msiexec /i "$installer" /qn /norestart /l*v 'C:\NexaOSCompat\libreoffice-install.log' 2>&1)"; then
+        :
+    else
+        local lo_install_status=$?
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/libreoffice-msiexec-$suffix.log"; fi
+        printf 'FAIL: %s LibreOffice 26.8.3 MSI installation (Wine exit=%s)\n%s\n' "$label" "$lo_install_status" "$output" >&2
         if [[ -s "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
         FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ -n "$LOG_DIR" ]]; then
+        printf '%s\n' "$output" > "$LOG_DIR/libreoffice-msiexec-$suffix.log"
+        if [[ -s "$msi_log" ]]; then cp -- "$msi_log" "$LOG_DIR/libreoffice-msi-verbose-$suffix.log"; fi
     fi
     if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
         printf 'FAIL: %s LibreOffice MSI completed but soffice.exe is missing\n' "$label" >&2
@@ -995,19 +1015,30 @@ run_real_app_libreoffice() {
         FAILED=$((FAILED + 1)); return 1
     fi
 
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+    local calc_status=0
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         timeout 180s wine "$app_path" --headless --nologo --nodefault --norestore --nolockcheck \
         --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc \
-        --convert-to 'xlsx:Calc MS Excel 2007 XML' --outdir 'C:\NexaOSCompat\libreoffice-output' \
+        --convert-to xlsx --outdir 'C:\NexaOSCompat\libreoffice-calc-output' \
         'C:\NexaOSCompat\calc-smoke.csv' 2>&1)"; then
-        printf 'FAIL: %s LibreOffice Calc CSV-to-XLSX workflow\n%s\n' "$label" "$output" >&2
-        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/libreoffice-calc-$suffix.log"; fi
-        FAILED=$((FAILED + 1)); return 1
+        calc_status=0
+    else
+        calc_status=$?
     fi
     if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/libreoffice-calc-$suffix.log"; fi
-    if [[ ! -s "$output_dir/calc-smoke.xlsx" ]] || ! unzip -tqq "$output_dir/calc-smoke.xlsx" >/dev/null 2>&1 \
-        || ! unzip -Z1 "$output_dir/calc-smoke.xlsx" | grep -Fxq 'xl/worksheets/sheet1.xml'; then
-        printf 'FAIL: %s LibreOffice Calc did not produce a valid XLSX worksheet package\n' "$label" >&2
+    if [[ "$calc_status" -ne 0 ]]; then
+        printf 'NOTE: LibreOffice Calc process returned %s; validating the actual XLSX output and worksheet contents before classifying the workflow.\n' "$calc_status"
+        printf '%s\n' "$output" >&2
+    fi
+    local calc_xlsx="$calc_output_dir/calc-smoke.xlsx"
+    if [[ ! -s "$calc_xlsx" ]] || ! unzip -tqq "$calc_xlsx" >/dev/null 2>&1 \
+        || ! unzip -Z1 "$calc_xlsx" | grep -Fxq 'xl/worksheets/sheet1.xml'; then
+        printf 'FAIL: %s LibreOffice Calc did not produce a valid XLSX worksheet package (process exit=%s)\n' "$label" "$calc_status" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if ! unzip -p "$calc_xlsx" xl/worksheets/sheet1.xml | grep -Eq '42|NexaCompat' \
+        && ! unzip -p "$calc_xlsx" xl/sharedStrings.xml 2>/dev/null | grep -Fq 'NexaCompat'; then
+        printf 'FAIL: %s LibreOffice Calc XLSX package did not preserve the smoke worksheet content\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
     PASSED=$((PASSED + 1))
@@ -1016,6 +1047,90 @@ run_real_app_libreoffice() {
 }
 
 run_real_app_openttd() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local archive="$REAL_APP_DIR/openttd-15.3-windows-winx$suffix.zip"
+    local graphics_archive="$REAL_APP_DIR/opengfx-8.0-all.zip"
+    local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/openttd-15.3-$suffix"
+    local app_path app_win_path window_helper output log_path graphics_unpack
+    TOTAL=$((TOTAL + 1))
+    if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" \
+        || ! -f "$graphics_archive" || -L "$graphics_archive" || ! -s "$graphics_archive" ]]; then
+        printf 'FAIL: %s OpenTTD 15.3 or OpenGFX 8.0 fixture is missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if ! unzip -tqq "$archive" >/dev/null 2>&1 || ! unzip -Z1 "$archive" | awk '
+        BEGIN { valid = 1 }
+        /^\// || /^[A-Za-z]:/ { valid = 0 }
+        { path = $0; gsub(/\\/, "/", path); if (path ~ /(^|\/)\.\.(\/|$)/) valid = 0 }
+        END { if (!valid) exit 1 }
+    ' || ! unzip -tqq "$graphics_archive" >/dev/null 2>&1 || ! unzip -Z1 "$graphics_archive" | awk '
+        BEGIN { valid = 1 }
+        /^\// || /^[A-Za-z]:/ { valid = 0 }
+        { path = $0; gsub(/\\/, "/", path); if (path ~ /(^|\/)\.\.(\/|$)/) valid = 0 }
+        END { if (!valid) exit 1 }
+    '; then
+        printf 'FAIL: %s OpenTTD/OpenGFX archive integrity or path validation failed\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    mkdir -p -- "$target_dir" "$target_dir/baseset"
+    if ! unzip -q "$archive" -d "$target_dir"; then
+        printf 'FAIL: %s OpenTTD archive extraction failed\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    graphics_unpack="$target_dir/opengfx-unpack"
+    mkdir -p -- "$graphics_unpack"
+    if ! unzip -q "$graphics_archive" -d "$graphics_unpack"; then
+        printf 'FAIL: %s OpenGFX archive extraction failed\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    while IFS= read -r -d '' file; do
+        install -m 0644 -- "$file" "$target_dir/baseset/$(basename "$file")"
+    done < <(find "$graphics_unpack" -type f \( -iname '*.grf' -o -iname '*.obg' \) -print0)
+    if ! find "$target_dir/baseset" -maxdepth 1 -type f -iname '*.obg' -print -quit | grep -q . \
+        || ! find "$target_dir/baseset" -maxdepth 1 -type f -iname '*.grf' -print -quit | grep -q .; then
+        printf 'FAIL: %s OpenGFX payload did not contain a base-set descriptor and GRF assets\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    app_path="$(find "$target_dir" -maxdepth 3 -type f -iname 'openttd.exe' -print -quit)"
+    if [[ -z "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s OpenTTD archive did not contain a valid openttd.exe\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$suffix" == "x64" ]]; then window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"; else window_helper="$FIXTURE_DIR/real-app-window-smoke-x86.exe"; fi
+    app_win_path="C:\\NexaOSCompat\\real-apps\\openttd-15.3-$suffix\\openttd.exe"
+    if [[ -n "$LOG_DIR" ]]; then log_path="$LOG_DIR/openttd-$suffix-game-startup.log"; else log_path="$target_dir/openttd-game-startup.log"; fi
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 60s wine "$app_path" -h 2>&1)"; then
+        printf 'FAIL: %s OpenTTD 15.3 Windows command-line startup\n%s\n' "$label" "$output" >&2
+        printf '%s\n' "$output" > "$log_path"
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if ! grep -Eiq -- 'OpenTTD|command options|graphics sets|video drivers' <<< "$output"; then
+        printf 'FAIL: %s OpenTTD did not produce its documented command-line help output\n%s\n' "$label" "$output" >&2
+        printf '%s\n' "$output" > "$log_path"
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    printf '%s\n' "$output" > "$log_path"
+    local sentinel='C:\NexaOSCompat\OpenTTD-window-smoke'
+    local game_args='-I OpenGFX -g -v win32 -s null -m null -x'
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 60s wine "$window_helper" "$app_win_path" "$sentinel" "$game_args" 2>&1)"; then
+        printf 'FAIL: %s OpenTTD 15.3 Windows new-game GUI startup/shutdown\n%s\n' "$label" "$output" >&2
+        printf '%s\n' "$output" >> "$log_path"
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
+        printf 'FAIL: %s OpenTTD did not confirm its main game window and clean close\n%s\n' "$label" "$output" >&2
+        printf '%s\n' "$output" >> "$log_path"
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    printf '%s\n' "$output" >> "$log_path"
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s OpenTTD 15.3 Windows %s-bit command help and OpenGFX-backed new-game GUI startup/shutdown\n' "$label" "$suffix"
+    return 0
+}
+
+
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     local archive="$REAL_APP_DIR/openttd-15.3-windows-win$suffix.zip"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/openttd-15.3-$suffix"
@@ -1065,13 +1180,87 @@ run_real_app_openttd() {
     return 0
 }
 
+
+run_real_app_vscode() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local archive="$REAL_APP_DIR/vscode-win32-x64-stable.zip"
+    local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/vscode-stable-x64"
+    local app_path app_win_path doc_path doc_win_path window_helper output version_output version_log gui_log
+    if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then return 0; fi
+    TOTAL=$((TOTAL + 1))
+    if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" ]]; then
+        printf 'FAIL: %s Visual Studio Code stable x64 archive is missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if ! unzip -tqq "$archive" >/dev/null 2>&1 || ! unzip -Z1 "$archive" | awk '
+        BEGIN { valid = 1 }
+        /^\// || /^[A-Za-z]:/ { valid = 0 }
+        { path = $0; gsub(/\\/, "/", path); if (path ~ /(^|\/)\.\.(\/|$)/) valid = 0 }
+        END { if (!valid) exit 1 }
+    '; then
+        printf 'FAIL: %s Visual Studio Code archive integrity/path validation failed\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    mkdir -p -- "$target_dir"
+    if ! unzip -q "$archive" -d "$target_dir"; then
+        printf 'FAIL: %s Visual Studio Code archive extraction failed\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    app_path="$(find "$target_dir" -maxdepth 3 -type f -iname Code.exe -print -quit)"
+    if [[ -z "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s Visual Studio Code archive did not contain Code.exe\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    app_win_path='C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
+    doc_path="$prefix/drive_c/NexaOSCompat/vscode-smoke.txt"
+    doc_win_path='C:\NexaOSCompat\vscode-smoke.txt'
+    mkdir -p -- "$(dirname "$doc_path")" "$prefix/drive_c/NexaOSCompat/vscode-profile" "$prefix/drive_c/NexaOSCompat/vscode-extensions"
+    printf 'NexaCompat Windows editor smoke: text buffer, UTF-8 and newline handling.\n' > "$doc_path"
+    printf 'Unicode check: Greek pi and Japanese kana are handled as UTF-8.\n' >> "$doc_path"
+    if [[ -n "$LOG_DIR" ]]; then
+        version_log="$LOG_DIR/vscode-version-$suffix.log"
+        gui_log="$LOG_DIR/vscode-gui-$suffix.log"
+    else
+        version_log="$target_dir/vscode-version.log"
+        gui_log="$target_dir/vscode-gui.log"
+    fi
+    if ! version_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 90s wine "$app_path" --version 2>&1)"; then
+        printf 'FAIL: %s Visual Studio Code CLI/bootstrap startup\n%s\n' "$label" "$version_output" >&2
+        printf '%s\n' "$version_output" > "$version_log"
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    printf '%s\n' "$version_output" > "$version_log"
+    if ! head -n 1 "$version_log" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; then
+        printf 'FAIL: %s Visual Studio Code did not return a recognizable version\n%s\n' "$label" "$version_output" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$suffix" == "x64" ]]; then window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"; else window_helper="$FIXTURE_DIR/real-app-window-smoke-x86.exe"; fi
+    local vscode_args='--disable-gpu --no-sandbox --disable-extensions --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 90s wine "$window_helper" "$app_win_path" "$doc_win_path" "$vscode_args" 2>&1)"; then
+        printf 'FAIL: %s Visual Studio Code editor GUI/document startup/shutdown\n%s\n' "$label" "$output" >&2
+        printf '%s\n' "$output" > "$gui_log"
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
+        printf 'FAIL: %s Visual Studio Code did not confirm its editor window and clean close\n%s\n' "$label" "$output" >&2
+        printf '%s\n' "$output" > "$gui_log"
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    printf '%s\n' "$output" > "$gui_log"
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s Visual Studio Code stable x64 version/bootstrap and GUI text-editor workflow\n' "$label"
+    return 0
+}
+
 run_real_app_suite() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     if [[ ! -d "$REAL_APP_DIR" || -L "$REAL_APP_DIR" ]]; then
         if [[ "$(printenv NEXAOS_REQUIRE_REAL_APPS 2>/dev/null || true)" == "1" ]]; then
             printf 'FAIL: required checksum-pinned real applications are not staged\n' >&2
             if [[ "$suffix" == "x64" ]]; then
-                TOTAL=$((TOTAL + 7)); FAILED=$((FAILED + 7))
+                TOTAL=$((TOTAL + 8)); FAILED=$((FAILED + 8))
             else
                 TOTAL=$((TOTAL + 4)); FAILED=$((FAILED + 4))
             fi
@@ -1083,8 +1272,9 @@ run_real_app_suite() {
                 record_optional_skip "$label Google Chrome headless workflow" "CI-only app payload is not staged in the desktop image"
                 record_optional_skip "$label Firefox headless workflow" "CI-only app payload is not staged in the desktop image"
                 record_optional_skip "$label LibreOffice Writer/Calc workflow" "CI-only app payload is not staged in the desktop image"
+                record_optional_skip "$label Visual Studio Code editor workflow" "CI-only app payload is not staged in the desktop image"
             fi
-            record_optional_skip "$label OpenTTD Windows executable smoke" "CI-only app payload is not staged in the desktop image"
+            record_optional_skip "$label OpenTTD Windows executable/game smoke" "CI-only app payload is not staged in the desktop image"
         fi
         return 0
     fi
@@ -1095,6 +1285,7 @@ run_real_app_suite() {
     run_real_app_firefox "$label" "$prefix" "$architecture" "$suffix" || true
     run_real_app_libreoffice "$label" "$prefix" "$architecture" "$suffix" || true
     run_real_app_openttd "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_vscode "$label" "$prefix" "$architecture" "$suffix" || true
 }
 
 run_dxvk_program() {
@@ -1551,7 +1742,7 @@ printf 'NexaOS Compatibility Test Lab\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Scope: project-owned Win32/graphics fixtures plus real-app workflows for 7-Zip, Notepad++, SumatraPDF, KeePass, Chrome, Firefox, LibreOffice and OpenTTD; no user-selected EXE/MSI files\n'
+printf 'Scope: project-owned Win32/graphics fixtures plus real-app workflows for 7-Zip, Notepad++, SumatraPDF, KeePass, Chrome, Firefox, LibreOffice, OpenTTD with OpenGFX, and Visual Studio Code; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"

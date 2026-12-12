@@ -15,7 +15,8 @@
 | Google Chrome stable | Google Enterprise MSI, Authenticode signer checked | x64 MSI install, local headless DOM and JavaScript marker | Uses `--no-sandbox` only in an unprivileged disposable CI prefix; this does not certify Chrome's production sandbox on Wine |
 | Mozilla Firefox stable | Mozilla stable MSI, Authenticode signer checked; resolved version/hash printed in CI | x64 MSI install and headless local-page screenshot | Does not certify online sign-in, extensions, DRM or production sandbox behaviour |
 | LibreOffice 26.8.3 | Document Foundation stable Windows x64 MSI, SHA-256 pinned | MSI install, Writer text-to-PDF and Calc CSV-to-XLSX workflows | This is LibreOffice, **not Microsoft Office**; it does not establish Office MSI or Click-to-Run compatibility |
-| OpenTTD 15.3 | Official Windows x86/x64 archives, SHA-256 pinned | Archive validation and Windows executable command-line/help startup | Game rendering, gameplay, audio, multiplayer and game assets are not tested |
+| OpenTTD 15.3 + OpenGFX 8.0 | Official Windows x86/x64 game archives and official open-source graphics set, all SHA-256 pinned | Windows command-line startup, offline OpenGFX-backed new-game window startup and clean close | No long gameplay session, audio or multiplayer certification | 
+| Visual Studio Code stable | Official Microsoft Windows x64 archive; Code.exe Authenticode signer verified | Version/bootstrap query and opens a local UTF-8 text file in its Windows editor window | Uses `--no-sandbox` and disables extensions only in an unprivileged disposable CI prefix; no extensions, sign-in or updates are certified |
 
 ## Microsoft Office and commercial games
 
@@ -25,7 +26,7 @@ Commercial games with store entitlements or publisher-controlled anti-cheat cann
 
 ## Diagnostic evidence
 
-The existing Wine compatibility job now writes its complete console output and application-specific MSI/browser/game logs to a GitHub Actions artifact named `nexaos-windows-compatibility-logs-<run-id>`. Artifacts are retained for 14 days. The report includes the exact Firefox stable MSI SHA-256; fixed releases are checksum-verified before execution.
+The existing Wine compatibility job now writes its complete console output and application-specific MSI/browser/game logs to a GitHub Actions artifact named `nexaos-windows-compatibility-logs-<run-id>`. Artifacts are retained for 14 days. CI checks that the log directory is writable, stores it inside the workspace volume, and copies MSI verbose logs out of disposable prefixes before cleanup. Moving-channel Firefox, Chrome and VS Code binaries are checked by Authenticode signer; fixed releases and OpenGFX assets are checksum-verified before execution.
 
 All application tests run as an unprivileged CI user in disposable x86/x64 Wine prefixes under a private Xvfb display. Test inputs are fixed and project-controlled. The fixture downloader does not accept caller-provided executable paths or arbitrary installer URLs.
 
