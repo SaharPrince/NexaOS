@@ -30,6 +30,9 @@ The Wine compatibility fixture suite builds owned Windows executables for both
 | Certificate and SSL policy | Test-only root in an in-memory exclusive trust store, offline two-certificate chain construction, server-auth EKU, matching hostname acceptance, and exact `CERT_E_CN_NO_MATCH` rejection for a mismatched hostname; no TLS handshake |
 | Schannel SSPI | Full in-process TLS 1.2 client/server SSPI handshake, server certificate validation against a private in-memory root, wrong-hostname rejection, and bidirectional encrypted application-data round-trips (x86/x64 Wine CI passed on commit 2e942b709e079101fa42b89ddbf6cb65501684cc) |
 | Service Control Manager | Read-only SCM open, bounded service enumeration, and query of a returned service status; no service creation, configuration changes, start/stop, or deletion (x86/x64 Wine CI passed) |
+| WMI / CIM inventory | New x86/x64 read-only fixture connects to `ROOT\\CIMV2`, queries `Win32_OperatingSystem` and `Win32_Process`, and checks required string properties; CI result pending |
+| SetupAPI device inventory | New x86/x64 fixture enumerates present device records and reads bounded device-description properties; no driver install or device mutation; CI result pending |
+| Process token identity and privileges | New x86/x64 fixture reads the process SID, group SIDs, privilege inventory, and actual Administrators-group membership; no privilege mutation or elevation; CI result pending |
 | WinHTTP | HTTP GET/200 response and bounded body read through a local loopback server with proxy disabled |
 | GUI and controls | Window creation, edit/button/list-view controls, events and message-loop shutdown |
 | GDI | Drawing, fonts, text and pixel readback |
