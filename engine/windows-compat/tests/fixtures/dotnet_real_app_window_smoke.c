@@ -6,17 +6,31 @@
 typedef struct keepass_window_search {
     DWORD process_id;
     HWND result;
+    unsigned int visible_window_count;
+    unsigned int titled_window_count;
+    BOOL diagnostic;
 } keepass_window_search;
 
 static BOOL CALLBACK find_keepass_window(HWND hwnd, LPARAM parameter) {
     keepass_window_search *search = (keepass_window_search *)parameter;
     DWORD process_id = 0;
     char title[1024];
+    char class_name[256];
+    int title_length;
 
     GetWindowThreadProcessId(hwnd, &process_id);
     if (process_id != search->process_id || !IsWindowVisible(hwnd)) return TRUE;
-    if (GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0) return TRUE;
-    if (strstr(title, "KeePass") == NULL) return TRUE;
+    search->visible_window_count++;
+    title[0] = '\0';
+    class_name[0] = '\0';
+    title_length = GetWindowTextA(hwnd, title, (int)sizeof(title));
+    (void)GetClassNameA(hwnd, class_name, (int)sizeof(class_name));
+    if (title_length > 0) search->titled_window_count++;
+    if (search->diagnostic) {
+        fprintf(stderr, "KeePass window diagnostic: hwnd=%p class='%s' title='%s'\\n",
+                (void *)hwnd, class_name, title);
+    }
+    if (title_length <= 0 || strstr(title, "KeePass") == NULL) return TRUE;
     search->result = hwnd;
     return FALSE;
 }
@@ -107,6 +121,9 @@ int main(int argc, char **argv) {
 
     search.process_id = process.dwProcessId;
     search.result = NULL;
+    search.visible_window_count = 0;
+    search.titled_window_count = 0;
+    search.diagnostic = FALSE;
     (void)WaitForInputIdle(process.hProcess, 20000);
     Sleep(2500);
 
@@ -119,11 +136,21 @@ int main(int argc, char **argv) {
     }
 
     if (search.result == NULL) {
-        fprintf(stderr, "KeePass 2.62 did not create a visible main window\n");
+        DWORD process_wait = WaitForSingleObject(process.hProcess, 0);
+        DWORD process_exit_code = STILL_ACTIVE;
+        search.diagnostic = TRUE;
+        (void)EnumWindows(find_keepass_window, (LPARAM)&search);
+        if (process_wait == WAIT_OBJECT_0) {
+            (void)GetExitCodeProcess(process.hProcess, &process_exit_code);
+        }
+        fprintf(stderr,
+                "KeePass 2.62 did not create a visible main window "
+                "(process wait=%lu, exit=%lu, visible windows=%u, titled windows=%u)\\n",
+                (unsigned long)process_wait, (unsigned long)process_exit_code,
+                search.visible_window_count, search.titled_window_count);
         stop_process(&process);
         return 1;
     }
-
     {
         DWORD_PTR message_result = 0;
         if (!SendMessageTimeoutA(search.result, WM_CLOSE, 0, 0,
