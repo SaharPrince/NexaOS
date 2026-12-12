@@ -102,22 +102,19 @@ jobs:
           git -C "$source_dir" checkout --detach FETCH_HEAD
           actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
           if [[ "$actual_commit" != "$source_commit" ]]; then
-            printf 'osslsigncode source commit mismatch: expected %s, got %s\\n' \\
-              "$source_commit" "$actual_commit" >&2
+            printf 'osslsigncode source commit mismatch: expected %s, got %s\n' "$source_commit" "$actual_commit" >&2
             exit 1
           fi
 
-          cmake -S "$source_dir" -B "$build_dir" \\
-            -DCMAKE_BUILD_TYPE=Release \\
-            -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake -S "$source_dir" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
           cmake --build "$build_dir" --parallel 2
           test -x "$build_dir/osslsigncode"
           install -D -m 0755 "$build_dir/osslsigncode" /usr/local/bin/osslsigncode
 
           verifier_version="$(/usr/local/bin/osslsigncode --version 2>&1)"
-          printf '%s\\n' "$verifier_version"
+          printf '%s\n' "$verifier_version"
           if ! grep -Fq '2.16' <<< "$verifier_version"; then
-            printf 'Pinned osslsigncode verifier version mismatch.\\n' >&2
+            printf 'Pinned osslsigncode verifier version mismatch.\n' >&2
             exit 1
           fi
           test "$(command -v osslsigncode)" = "/usr/local/bin/osslsigncode"
