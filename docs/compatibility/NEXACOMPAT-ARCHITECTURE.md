@@ -446,3 +446,8 @@ compatibility and real-world validation stages.
   https://wiki.debian.org/Wine/NtsyncHowto
 - Wine and NTSYNC integration notes:
   https://wiki.archlinux.org/title/Wine
+
+
+## Windows system compatibility minimum
+
+The deliberately limited registry, local Group Policy, Service Control Manager, and host-protection scope is documented in [WINDOWS-SYSTEM-COMPATIBILITY.md](WINDOWS-SYSTEM-COMPATIBILITY.md). The first policy planner and truthful host-security capability contract live in `engine/nexa-compat/src/windows_system.rs`; they do not yet apply registry mutations to a Wine prefix or bridge Windows Security Center status.
