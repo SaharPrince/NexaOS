@@ -27,7 +27,7 @@ static BOOL CALLBACK find_keepass_window(HWND hwnd, LPARAM parameter) {
     (void)GetClassNameA(hwnd, class_name, (int)sizeof(class_name));
     if (title_length > 0) search->titled_window_count++;
     if (search->diagnostic) {
-        fprintf(stderr, "KeePass window diagnostic: hwnd=%p class='%s' title='%s'\\n",
+        fprintf(stderr, "KeePass window diagnostic: hwnd=%p class='%s' title='%s'\n",
                 (void *)hwnd, class_name, title);
     }
     if (title_length <= 0 || strstr(title, "KeePass") == NULL) return TRUE;
@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
         }
         fprintf(stderr,
                 "KeePass 2.62 did not create a visible main window "
-                "(process wait=%lu, exit=%lu, visible windows=%u, titled windows=%u)\\n",
+                "(process wait=%lu, exit=%lu, visible windows=%u, titled windows=%u)\n",
                 (unsigned long)process_wait, (unsigned long)process_exit_code,
                 search.visible_window_count, search.titled_window_count);
         stop_process(&process);
