@@ -110,3 +110,6 @@ The minimum milestone is not complete until:
 
 A passing fixture is evidence for that tested behavior only. It is not a claim that every Windows
 registry extension, Group Policy feature, service or Defender feature is supported.
+
+
+For the wider administration surface—including Task Scheduler, WMI, Event Log, performance counters, device enumeration, firewall status, security provider status, tokens, power state, and boot-integrity evidence—see [WINDOWS-ADMIN-API-COVERAGE.md](WINDOWS-ADMIN-API-COVERAGE.md). That catalogue separates upstream API implementation from host integration and security attestation.
