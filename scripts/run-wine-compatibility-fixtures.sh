@@ -788,69 +788,66 @@ EOF
 
 run_real_app_chrome() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
-    local installer="$REAL_APP_DIR/googlechromestandaloneenterprise64.msi"
-    local app_path="$prefix/drive_c/Program Files/Google/Chrome/Application/chrome.exe"
+    local installer="$REAL_APP_DIR/ChromeStandaloneSetup64.exe"
+    local app_path=""
     local work_dir="$prefix/drive_c/NexaOSCompat"
     local smoke_page="$work_dir/chrome-smoke.html"
-    local msi_log="$work_dir/chrome-install.log"
-    local msi_log_win_path='C:\NexaOSCompat\chrome-install.log'
-    local output
+    local output=""
     local install_status=0
-    local install_action_ok=0
+    local installer_log=""
 
-    # The official Enterprise MSI is x64-only here. Do not attempt to put it
-    # into a 32-bit prefix or silently substitute the native Linux browser.
+    # The signed standalone installer is x64-only here. Do not attempt to put
+    # it into a 32-bit prefix or silently substitute the native Linux browser.
     if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then
         return 0
     fi
 
     TOTAL=$((TOTAL + 1))
     if [[ ! -f "$installer" || -L "$installer" || ! -s "$installer" ]]; then
-        printf 'FAIL: %s Google Chrome Enterprise MSI is missing or invalid\n' "$label" >&2
+        printf 'FAIL: %s Google Chrome standalone installer is missing or invalid\n' "$label" >&2
         FAILED=$((FAILED + 1))
         return 1
     fi
 
     mkdir -p -- "$work_dir"
-    # Google documents NOGOOGLEUPDATEPING for installations where the
-    # installer cannot reach the update service. Keep the full verbose MSI
-    # log inside the disposable prefix so failures are diagnosable.
+    # Install per-user into this disposable Wine prefix. The command-line
+    # switches are the documented silent installer path; verbose logging helps
+    # distinguish extraction, updater and browser-install failures.
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 240s wine msiexec /i "$installer" NOGOOGLEUPDATEPING=1 /qn /norestart \
-        /l*v "$msi_log_win_path" 2>&1)"; then
+        timeout 240s wine "$installer" /silent /install --verbose-logging 2>&1)"; then
         install_status=0
     else
         install_status=$?
     fi
-    if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/chrome-msiexec-$suffix.log"; fi
-    if [[ -s "$msi_log" && ! -L "$msi_log" ]]; then
-        if [[ -n "$LOG_DIR" ]]; then cp -- "$msi_log" "$LOG_DIR/chrome-msi-verbose-$suffix.log"; fi
-        if grep -Eq 'Action ended .*: INSTALL\. Return value 0\.' "$msi_log"; then install_action_ok=1; fi
-    elif grep -Eq 'Action ended .*: INSTALL\. Return value 0\.' <<< "$output"; then
-        install_action_ok=1
+    if [[ -n "$LOG_DIR" ]]; then
+        printf '%s\n' "$output" > "$LOG_DIR/chrome-installer-$suffix.log"
     fi
-    if [[ "$install_status" -ne 0 && "$install_action_ok" -eq 1 ]]; then
-        printf 'NOTE: %s Wine msiexec wrapper returned %s, but the MSI INSTALL action completed; checking the installed browser and its execution.\n' "$label" "$install_status"
-    elif [[ "$install_status" -ne 0 ]]; then
-        printf 'FAIL: %s Chrome MSI installation did not prove a successful INSTALL action (Wine exit=%s)\n' "$label" "$install_status" >&2
-        if [[ -s "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
-        printf '%s\n' "$output" >&2
+
+    installer_log="$(find "$prefix/drive_c" -type f -iname chrome_installer.log -print -quit 2>/dev/null || true)"
+    if [[ -n "$installer_log" && -f "$installer_log" && ! -L "$installer_log" && -n "$LOG_DIR" ]]; then
+        cp -- "$installer_log" "$LOG_DIR/chrome-verbose-installer-$suffix.log"
+    fi
+    if [[ "$install_status" -ne 0 ]]; then
+        printf 'FAIL: %s Google Chrome standalone installation failed (Wine exit=%s)\n%s\n' \
+            "$label" "$install_status" "$output" >&2
+        if [[ -n "$installer_log" && -s "$installer_log" && ! -L "$installer_log" ]]; then
+            tail -n 120 "$installer_log" >&2
+        fi
         FAILED=$((FAILED + 1))
         return 1
     fi
 
-    # Google may place the stable executable under a versioned Application
-    # directory. Prefer the conventional path, then resolve only a regular
-    # chrome.exe within this disposable Wine prefix.
-    if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
-        app_path="$(find "$prefix/drive_c" -type f -iname chrome.exe -print -quit 2>/dev/null || true)"
-    fi
+    # A zero installer exit is not enough: require the browser executable in
+    # the Wine prefix before testing its actual headless browser functionality.
+    app_path="$(find "$prefix/drive_c" -type f -iname chrome.exe -print -quit 2>/dev/null || true)"
     if [[ -z "$app_path" || ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
-        printf 'FAIL: %s Chrome MSI completed but no regular chrome.exe was found in the Wine prefix\n' "$label" >&2
-        printf 'Chrome-related files under Program Files:\n' >&2
-        find "$prefix/drive_c/Program Files" "$prefix/drive_c/Program Files (x86)" -maxdepth 7 -type f \
-            \( -iname '*chrome*' -o -iname '*google*setup*' \) -print 2>/dev/null | head -80 >&2 || true
-        if [[ -f "$msi_log" && ! -L "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
+        printf 'FAIL: %s Chrome standalone installer returned success but no regular chrome.exe was found in the Wine prefix\n' "$label" >&2
+        printf 'Chrome-related files in the disposable prefix:\n' >&2
+        find "$prefix/drive_c" -maxdepth 10 -type f \
+            \( -iname '*chrome*' -o -iname '*google*setup*' \) -print 2>/dev/null | head -100 >&2 || true
+        if [[ -n "$installer_log" && -s "$installer_log" && ! -L "$installer_log" ]]; then
+            tail -n 120 "$installer_log" >&2
+        fi
         FAILED=$((FAILED + 1))
         return 1
     fi
@@ -896,7 +893,7 @@ HTML
     fi
 
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s Google Chrome stable x64 MSI install/headless DOM/JavaScript smoke\n' "$label"
+    printf 'PASS: %s Google Chrome stable x64 standalone install/headless DOM/JavaScript smoke\n' "$label"
     return 0
 }
 

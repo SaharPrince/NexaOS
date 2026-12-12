@@ -122,21 +122,30 @@ if [[ "$(stat -c '%s' "$OUTPUT_DIR/KeePass-2.62.zip")" != "2903148" ]]; then
     exit 1
 fi
 
-# The stable Windows Chrome Enterprise MSI is served directly by Google.
-# It is versioned by Google's stable channel, so verify its Authenticode
-# signature and signer identity rather than pinning a moving-file checksum.
-CHROME_MSI="$TEMP_DIR/googlechromestandaloneenterprise64.msi"
+# Use Google's self-contained stable-channel installer rather than the
+# Enterprise MSI wrapper, which can complete its MSI action after delegating
+# the actual browser download/install to Google Updater. The standalone EXE
+# carries the browser payload. Verify its moving-channel signature and reject
+# small bootstrapper responses before staging it for the isolated Wine test.
+CHROME_SETUP="$TEMP_DIR/ChromeStandaloneSetup64.exe"
 curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
     --connect-timeout 20 --max-time 300 \
-    "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi" \
-    --output "$CHROME_MSI"
-if [[ ! -s "$CHROME_MSI" ]]; then
-    printf 'Google Chrome Enterprise MSI download is empty.\n' >&2
+    "https://dl.google.com/chrome/install/ChromeStandaloneSetup64.exe" \
+    --output "$CHROME_SETUP"
+if [[ ! -s "$CHROME_SETUP" ]]; then
+    printf 'Google Chrome standalone installer download is empty.\n' >&2
     exit 1
 fi
-CHROME_SIGNATURE_OUTPUT="$(verify_authenticode "$CHROME_MSI" "Google LLC" "Google Chrome Enterprise MSI")" || exit 1
-install -m 0644 -- "$CHROME_MSI" "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi"
-printf 'Verified Google Chrome Enterprise MSI: SHA-256 %s\n' "$(sha256sum "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi" | awk '{print $1}')"
+CHROME_SETUP_SIZE="$(stat -c '%s' "$CHROME_SETUP")"
+if (( CHROME_SETUP_SIZE < 64 * 1024 * 1024 )); then
+    printf 'Google Chrome standalone installer is unexpectedly small (%s bytes); refusing a bootstrapper or incomplete payload.\n' "$CHROME_SETUP_SIZE" >&2
+    exit 1
+fi
+CHROME_SIGNATURE_OUTPUT="$(verify_authenticode "$CHROME_SETUP" "Google LLC" "Google Chrome standalone installer")" || exit 1
+install -m 0644 -- "$CHROME_SETUP" "$OUTPUT_DIR/ChromeStandaloneSetup64.exe"
+printf 'Verified Google Chrome standalone installer: %s bytes; SHA-256 %s\n' \
+    "$CHROME_SETUP_SIZE" "$(sha256sum "$OUTPUT_DIR/ChromeStandaloneSetup64.exe" | awk '{print $1}')"
+
 
 # Mozilla's official stable-channel x64 MSI is a moving release URL.
 # Verify Authenticode signer identity and record the exact SHA-256 per run.
@@ -211,4 +220,4 @@ printf 'Verified Microsoft-signed Visual Studio Code stable x64: archive SHA-256
     "$(sha256sum "$OUTPUT_DIR/vscode-win32-x64-stable.zip" | awk '{print $1}')" \
     "$(sha256sum "$VSCODE_EXE" | awk '{print $1}')"
 
-printf 'Prepared checksum-verified 7-Zip, Notepad++, SumatraPDF, KeePass, LibreOffice, OpenTTD and OpenGFX fixtures plus Authenticode-verified Chrome, Firefox and Visual Studio Code in %s\n' "$OUTPUT_DIR"
+printf 'Prepared checksum-verified 7-Zip, Notepad++, SumatraPDF, KeePass, LibreOffice, OpenTTD and OpenGFX fixtures plus Authenticode-verified Chrome standalone installer, Firefox and Visual Studio Code in %s\n' "$OUTPUT_DIR"
