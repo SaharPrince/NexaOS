@@ -1017,7 +1017,7 @@ run_real_app_libreoffice() {
 
 run_real_app_openttd() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
-    local archive="$REAL_APP_DIR/openttd-15.3-windows-winx$suffix.zip"
+    local archive="$REAL_APP_DIR/openttd-15.3-windows-win$suffix.zip"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/openttd-15.3-$suffix"
     local app_path output log_path
     TOTAL=$((TOTAL + 1))
