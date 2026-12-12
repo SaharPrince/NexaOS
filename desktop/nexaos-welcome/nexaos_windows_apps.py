@@ -78,12 +78,21 @@ ANTI_CHEAT_PROFILE_VALUES = tuple(ANTI_CHEAT_PROFILE_LABELS)
 
 # Fixed, reviewed Winetricks verbs for the native runtime import families
 # recognized by nexaos_app_inspector. No profile or executable can supply
-# a verb, URL, package name, or shell fragment.
+# a verb, URL, package name, or shell fragment. The resolver proposes these
+# only for exact missing imports in the chosen Wine prefix; user consent and
+# the installed verb-catalogue check remain mandatory.
 NATIVE_RUNTIME_WINETRICKS_VERBS = {
     "gdi_plus": "gdiplus",
     "msxml3": "msxml3",
     "msxml4": "msxml4",
     "msxml6": "msxml6",
+    "xml_lite": "xmllite",
+    "rich_edit_20": "riched20",
+    "rich_edit_41": "msftedit",
+    "line_services": "msls31",
+    "visual_basic_6": "vb6run",
+    "vc_redist_6": "vcrun6sp6",
+    "vc_redist_2003": "vcrun2003",
     "vc_redist_2005": "vcrun2005",
     "vc_redist_2008": "vcrun2008",
     "vc_redist_2010": "vcrun2010",

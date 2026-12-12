@@ -152,6 +152,44 @@ class NexaAppInspectorTests(unittest.TestCase):
         self.assertEqual(requirements["msxml4"], ("msxml4.dll",))
         self.assertEqual(requirements["msxml6"], ("msxml6.dll",))
 
+    def test_detects_legacy_cpp_vb_xml_and_rich_edit_runtime_families(self) -> None:
+        output = self.report(
+            imports=[
+                {"name": "MFC42.DLL", "symbols": []},
+                {"name": "MFC71.DLL", "symbols": []},
+                {"name": "MFC80U.DLL", "symbols": []},
+                {"name": "MFC110U.DLL", "symbols": []},
+                {"name": "MFC140U.DLL", "symbols": []},
+                {"name": "MSVBVM60.DLL", "symbols": []},
+                {"name": "XMlLite.DLL", "symbols": []},
+                {"name": "RichEd20.DLL", "symbols": []},
+                {"name": "MSFTEDIT.DLL", "symbols": []},
+            ],
+            delay_imports=[
+                {"name": "MSLS31.DLL", "symbols": []},
+            ],
+        )
+        hints = self.inspector(
+            lambda *_args, **_kwargs: SimpleNamespace(
+                returncode=0, stdout=output, stderr=""
+            )
+        ).inspect(self.executable)
+
+        requirements = {
+            item.runtime_id: item.imported_libraries
+            for item in hints.native_runtime_requirements
+        }
+        self.assertEqual(requirements["vc_redist_6"], ("mfc42.dll",))
+        self.assertEqual(requirements["vc_redist_2003"], ("mfc71.dll",))
+        self.assertEqual(requirements["vc_redist_2005"], ("mfc80u.dll",))
+        self.assertEqual(requirements["vc_redist_2012"], ("mfc110u.dll",))
+        self.assertEqual(requirements["vc_redist_v14"], ("mfc140u.dll",))
+        self.assertEqual(requirements["visual_basic_6"], ("msvbvm60.dll",))
+        self.assertEqual(requirements["xml_lite"], ("xmllite.dll",))
+        self.assertEqual(requirements["rich_edit_20"], ("riched20.dll",))
+        self.assertEqual(requirements["rich_edit_41"], ("msftedit.dll",))
+        self.assertEqual(requirements["line_services"], ("msls31.dll",))
+
     def test_detects_dynamic_module_and_api_lookup_imports(self) -> None:
         output = self.report(
             imports=[

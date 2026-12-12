@@ -354,15 +354,37 @@ class NexaAppInspector:
             "msxml3": {"msxml3.dll"},
             "msxml4": {"msxml4.dll"},
             "msxml6": {"msxml6.dll"},
-            "vc_redist_2005": {"msvcp80.dll", "msvcr80.dll"},
-            "vc_redist_2008": {"msvcp90.dll", "msvcr90.dll"},
-            "vc_redist_2010": {"msvcp100.dll", "msvcr100.dll"},
-            "vc_redist_2012": {"msvcp110.dll", "msvcr110.dll"},
-            "vc_redist_2013": {"msvcp120.dll", "msvcr120.dll"},
+            "xml_lite": {"xmllite.dll"},
+            "rich_edit_20": {"riched20.dll"},
+            "rich_edit_41": {"msftedit.dll"},
+            "line_services": {"msls31.dll"},
+            "visual_basic_6": {"msvbvm60.dll"},
+            "vc_redist_6": {"mfc42.dll", "msvcp60.dll", "msvcirt.dll"},
+            "vc_redist_2003": {"mfc71.dll", "mfc71u.dll", "msvcp71.dll", "msvcr71.dll"},
+            "vc_redist_2005": {
+                "mfc80.dll", "mfc80u.dll", "msvcp80.dll", "msvcr80.dll",
+            },
+            "vc_redist_2008": {
+                "mfc90.dll", "mfc90u.dll", "msvcp90.dll", "msvcr90.dll",
+            },
+            "vc_redist_2010": {
+                "mfc100.dll", "mfc100u.dll", "msvcp100.dll", "msvcr100.dll",
+            },
+            "vc_redist_2012": {
+                "atl110.dll", "mfc110.dll", "mfc110u.dll",
+                "msvcp110.dll", "msvcr110.dll", "vcomp110.dll",
+            },
+            "vc_redist_2013": {
+                "mfc120.dll", "mfc120u.dll", "msvcp120.dll",
+                "msvcr120.dll", "vcomp120.dll",
+            },
             "vc_redist_v14": {
-                "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
-                "concrt140.dll", "vcomp140.dll", "vcamp140.dll",
-                "vccorlib140.dll", "msvcp140_atomic_wait.dll",
+                "concrt140.dll", "mfc140.dll", "mfc140u.dll",
+                "mfcm140.dll", "mfcm140u.dll", "msvcp140.dll",
+                "msvcp140_1.dll", "msvcp140_2.dll",
+                "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+                "vcomp140.dll", "vcamp140.dll", "vccorlib140.dll",
+                "vcruntime140.dll", "vcruntime140_1.dll",
             },
             "directx_d3dx9": {
                 f"d3dx9_{version}.dll" for version in range(24, 44)

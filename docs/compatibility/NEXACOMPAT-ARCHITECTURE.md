@@ -74,12 +74,13 @@ Exact support still requires running the program and collecting versioned test
 evidence on relevant hardware.
 
 The same read-only inspector maps known native runtime imports—including
-GDI+, MSXML 3/4/6, Visual C++ redistributables, and legacy DirectX helper
-libraries—to bounded runtime families. It checks whether each exact imported
-DLL exists in the application directory or the architecture-correct selected
-Wine prefix directory, using bounded case-insensitive lookup and rejecting
-symlinked or unsafe prefix/file paths. For missing GDI+, MSXML, VC++, and
-legacy DirectX imports, the Wine-only repair path maps only fixed, reviewed
+GDI+, MSXML 3/4/6, XML Lite, RichEdit, line services, Visual Basic 6,
+Visual C++ 6/2003/2005/2008/2010/2012/2013/2015+ redistributables, and legacy
+DirectX helper libraries—to bounded runtime families. It checks whether each
+exact imported DLL exists in the application directory or the
+architecture-correct selected Wine prefix directory, using bounded
+case-insensitive lookup and rejecting symlinked or unsafe prefix/file paths.
+For missing dependencies, the Wine-only repair path maps only fixed, reviewed
 runtime identifiers to Winetricks verbs, verifies each requested verb against
 the installed Winetricks catalogue, and leaves the install interactive so
 publisher prompts and user consent are preserved. It does not apply these

@@ -324,6 +324,8 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.runtime_initializations: list[tuple[list[str], dict]] = []
         self.available_winetricks_verbs = {
             "gdiplus", "msxml3", "msxml4", "msxml6",
+            "xmllite", "riched20", "msftedit", "msls31", "vb6run",
+            "vcrun6sp6", "vcrun2003",
             "vcrun2022", "vcrun2013", "dotnet48", "dotnetdesktop10", "dotnet8",
             "d3dx9", "d3dx10_43", "d3dx11_43", "d3dcompiler_42",
             "d3dcompiler_43", "d3dcompiler_46", "d3dcompiler_47",
@@ -588,6 +590,32 @@ class WindowsAppRunnerTests(unittest.TestCase):
         self.assertEqual(
             self.runner.native_runtime_repair_verbs(self.app.executable, self.prefix),
             ("gdiplus", "msxml3", "msxml4", "msxml6"),
+        )
+
+    def test_maps_legacy_cpp_vb_xml_and_rich_edit_repairs(self) -> None:
+        self.app_inspector.native_assessment = SimpleNamespace(
+            status="missing_imports",
+            runtimes=(
+                SimpleNamespace(runtime_id="vc_redist_6", missing_libraries=("mfc42.dll",)),
+                SimpleNamespace(runtime_id="vc_redist_2003", missing_libraries=("mfc71.dll",)),
+                SimpleNamespace(runtime_id="vc_redist_2005", missing_libraries=("mfc80u.dll",)),
+                SimpleNamespace(runtime_id="vc_redist_2012", missing_libraries=("mfc110u.dll",)),
+                SimpleNamespace(runtime_id="vc_redist_v14", missing_libraries=("mfc140u.dll",)),
+                SimpleNamespace(runtime_id="visual_basic_6", missing_libraries=("msvbvm60.dll",)),
+                SimpleNamespace(runtime_id="xml_lite", missing_libraries=("xmllite.dll",)),
+                SimpleNamespace(runtime_id="rich_edit_20", missing_libraries=("riched20.dll",)),
+                SimpleNamespace(runtime_id="rich_edit_41", missing_libraries=("msftedit.dll",)),
+                SimpleNamespace(runtime_id="line_services", missing_libraries=("msls31.dll",)),
+            ),
+        )
+
+        self.assertEqual(
+            self.runner.native_runtime_repair_verbs(self.app.executable, self.prefix),
+            (
+                "vcrun6sp6", "vcrun2003", "vcrun2005", "vcrun2012",
+                "vcrun2022", "vb6run", "xmllite", "riched20",
+                "msftedit", "msls31",
+            ),
         )
 
     def test_starts_gdiplus_and_msxml_repairs_only_after_catalogue_verification(self) -> None:
