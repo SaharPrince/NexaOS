@@ -846,15 +846,15 @@ run_real_app_chrome() {
         app_path="$(find "$prefix/drive_c" -type f -iname chrome.exe -print -quit 2>/dev/null || true)"
     fi
     if [[ -z "$app_path" || ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
-        printf 'FAIL: %s Chrome MSI completed but no regular chrome.exe was found in the Wine prefix\\n' "$label" >&2
-        printf 'Chrome-related files under Program Files:\\n' >&2
+        printf 'FAIL: %s Chrome MSI completed but no regular chrome.exe was found in the Wine prefix\n' "$label" >&2
+        printf 'Chrome-related files under Program Files:\n' >&2
         find "$prefix/drive_c/Program Files" "$prefix/drive_c/Program Files (x86)" -maxdepth 7 -type f \\
             \\( -iname '*chrome*' -o -iname '*google*setup*' \\) -print 2>/dev/null | head -80 >&2 || true
         if [[ -f "$msi_log" && ! -L "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
         FAILED=$((FAILED + 1))
         return 1
     fi
-    printf 'Chrome executable located: %s\\n' "$app_path"
+    printf 'Chrome executable located: %s\n' "$app_path"
 
     cat > "$smoke_page" <<'HTML'
 <!doctype html>
@@ -1190,7 +1190,7 @@ run_real_app_vscode() {
     fi
     if ! version_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
         timeout 90s wine "$app_path" --no-sandbox --disable-gpu --disable-extensions \
-        --user-data-dir='C:\\NexaOSCompat\\vscode-profile' --version 2>&1)"; then
+        --user-data-dir='C:\NexaOSCompat\vscode-profile' --version 2>&1)"; then
         printf 'FAIL: %s Visual Studio Code CLI/bootstrap startup\n%s\n' "$label" "$version_output" >&2
         printf '%s\n' "$version_output" > "$version_log"
         FAILED=$((FAILED + 1)); return 1
