@@ -95,6 +95,7 @@ for fixture in \
     wmi-readonly-x64.exe wmi-readonly-x86.exe \
     setupapi-device-enum-x64.exe setupapi-device-enum-x86.exe \
     token-identity-readonly-x64.exe token-identity-readonly-x86.exe \
+    game-input-readonly-x64.exe game-input-readonly-x86.exe \
     win32-gui-x64.exe win32-gui-x86.exe \
     win32-gdi-x64.exe win32-gdi-x86.exe \
     win32-shell-x64.exe win32-shell-x86.exe \
@@ -1637,6 +1638,9 @@ run_architecture() {
         "NEXAOS_SETUPAPI_DEVICE_ENUMERATION_OK" "$prefix" "$architecture" || true
     run_program "$label read-only process token SID/group/privilege query and real Administrators membership" \
         "$FIXTURE_DIR/token-identity-readonly-$suffix.exe" "NEXAOS_WINDOWS_TOKEN_QUERY_OK" \
+        "$prefix" "$architecture" || true
+    run_program "$label DirectInput8, Raw Input device inventory, and XInput controller discovery" \
+        "$FIXTURE_DIR/game-input-readonly-$suffix.exe" "NEXAOS_GAME_INPUT_DISCOVERY_OK" \
         "$prefix" "$architecture" || true
     run_program "$label WinSock 2.2 loopback TCP client/server round-trip" \
         "$FIXTURE_DIR/winsock-loopback-$suffix.exe" "NEXAOS_WINSOCK_LOOPBACK_OK" \
