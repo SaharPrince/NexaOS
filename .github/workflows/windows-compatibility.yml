@@ -55,11 +55,15 @@ jobs:
           dpkg --add-architecture i386
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            build-essential \
             ca-certificates \
+            cmake \
             curl \
+            git \
+            libssl-dev \
             openssl \
-            osslsigncode \
             passwd \
+            zlib1g-dev \
             util-linux \
             wine \
             wine64 \
@@ -83,6 +87,40 @@ jobs:
             mesa-vulkan-drivers:i386 \
             vulkan-tools \
             zstd
+
+      - name: Build pinned upstream osslsigncode 2.16 verifier
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/osslsigncode-source"
+          build_dir="$RUNNER_TEMP/osslsigncode-build"
+          source_commit="04c9aa7e50a6f7d0ccf0bfc1c657aa1054c6c798"
+
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/mtrojnar/osslsigncode.git
+          git -C "$source_dir" fetch --depth 1 origin "$source_commit"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
+          if [[ "$actual_commit" != "$source_commit" ]]; then
+            printf 'osslsigncode source commit mismatch: expected %s, got %s\\n' \\
+              "$source_commit" "$actual_commit" >&2
+            exit 1
+          fi
+
+          cmake -S "$source_dir" -B "$build_dir" \\
+            -DCMAKE_BUILD_TYPE=Release \\
+            -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build "$build_dir" --parallel 2
+          test -x "$build_dir/osslsigncode"
+          install -D -m 0755 "$build_dir/osslsigncode" /usr/local/bin/osslsigncode
+
+          verifier_version="$(/usr/local/bin/osslsigncode --version 2>&1)"
+          printf '%s\\n' "$verifier_version"
+          if ! grep -Fq '2.16' <<< "$verifier_version"; then
+            printf 'Pinned osslsigncode verifier version mismatch.\\n' >&2
+            exit 1
+          fi
+          test "$(command -v osslsigncode)" = "/usr/local/bin/osslsigncode"
 
       - name: Fetch pinned Wine Mono 10.4.1 runtime
         run: bash "$GITHUB_WORKSPACE/scripts/fetch-wine-mono-runtime.sh" /usr/share/wine/mono
