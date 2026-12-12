@@ -1585,9 +1585,18 @@ run_architecture() {
         return 0
     fi
 
+    if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
+        run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
+        return 0
+    fi
+
     run_msi_installer_suite "$label" "$FIXTURE_DIR/nexaos-msi-smoke-$suffix.msi" \
         "$prefix" "$architecture" || true
-    run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
+    if [[ "$(printenv NEXAOS_SKIP_REAL_APPS 2>/dev/null || true)" != "1" ]]; then
+        run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
+    else
+        printf 'Deferred external real-app tests for %s until the independently verified application payload is staged.\n' "$label"
+    fi
     run_program "$label basic process startup" "$FIXTURE_DIR/hello-$suffix.exe" \
         "NEXAOS_WINE_COMPAT_OK" "$prefix" "$architecture" || true
     run_dynamic_module_load_trace "$label runtime LoadLibraryW/GetProcAddress trace" \
