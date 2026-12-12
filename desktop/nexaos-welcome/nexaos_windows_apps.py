@@ -28,7 +28,6 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -57,11 +56,6 @@ from nexaos_umu_database import (
     UmuGameEntry,
     validate_umu_game_profile,
     validate_umu_game_selection,
-)
-from nexaos_windows_vm import inspect_windows_vm_host
-from nexaos_windows_vm_guest import (
-    WindowsVmGuestManager,
-    WindowsVmRemoteAppAdapter,
 )
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\Z")
@@ -1463,7 +1457,6 @@ class WindowsAppManagerDialog(QDialog):
         self.umu_database_client = UmuGameDatabaseClient()
         self._automatic_install_worker: _AutomaticInstallWorker | None = None
         self._active_processes: list[subprocess.Popen] = []
-        self._windows_vm_guest_manager: WindowsVmGuestManager | None = None
         self.setWindowTitle("Windows Applications")
         self.setMinimumSize(820, 500)
         self.resize(980, 620)
@@ -1530,7 +1523,6 @@ class WindowsAppManagerDialog(QDialog):
         self.refresh_button = QPushButton("Refresh")
         self.anticheat_readiness_button = QPushButton("Anti-cheat readiness…")
         self.known_profiles_button = QPushButton("Known app profiles…")
-        self.windows_vm_button = QPushButton("Windows VM / RemoteApp…")
         self.close_button = QPushButton("Close")
         self.auto_install_button.clicked.connect(self.install_automatically)
         self.add_button.clicked.connect(self.add_application)
@@ -1545,7 +1537,6 @@ class WindowsAppManagerDialog(QDialog):
         self.refresh_button.clicked.connect(self.refresh)
         self.anticheat_readiness_button.clicked.connect(self.show_anticheat_readiness)
         self.known_profiles_button.clicked.connect(self.show_known_app_profiles)
-        self.windows_vm_button.clicked.connect(self.manage_windows_vm)
         self.close_button.clicked.connect(self.accept)
         actions.addWidget(self.auto_install_button)
         for button in (
@@ -1556,7 +1547,7 @@ class WindowsAppManagerDialog(QDialog):
         for button in (
             self.uninstall_button, self.configure_button, self.winetricks_button,
             self.anticheat_readiness_button, self.known_profiles_button,
-            self.windows_vm_button, self.refresh_button, self.close_button,
+            self.refresh_button, self.close_button,
         ):
             tools.addWidget(button)
         layout.addLayout(actions)
@@ -2272,256 +2263,6 @@ class WindowsAppManagerDialog(QDialog):
             QMessageBox.warning(self, "Application could not start", str(error))
             return
         self.status_label.setText(self._launch_status_text(app, prefix))
-
-    def _windows_vm_manager(self) -> WindowsVmGuestManager | None:
-        """Return the optional guest manager only when its host preflight is ready."""
-        try:
-            host = inspect_windows_vm_host()
-        except (OSError, ValueError, RuntimeError) as error:
-            QMessageBox.warning(
-                self,
-                "Windows VM host check failed",
-                f"NexaOS could not inspect the optional VM host: {error}",
-            )
-            return None
-        if not host.host_ready:
-            QMessageBox.information(
-                self,
-                "Windows VM fallback unavailable",
-                f"{host.status_label}\n\n{host.detail}",
-            )
-            return None
-        try:
-            self._windows_vm_guest_manager = WindowsVmGuestManager(host_status=host)
-        except (NexaCompatError, OSError, ValueError) as error:
-            QMessageBox.warning(self, "Windows VM unavailable", str(error)[:1600])
-            return None
-        return self._windows_vm_guest_manager
-
-    def _ask_windows_vm_profile_id(self, title: str) -> str | None:
-        profile_id, accepted = QInputDialog.getText(
-            self,
-            title,
-            "Windows guest profile ID:",
-            text="windows-main",
-        )
-        if not accepted:
-            return None
-        return profile_id.strip()
-
-    def manage_windows_vm(self) -> None:
-        """Manage an optional Windows VM from the single Windows Applications workflow."""
-        manager = self._windows_vm_manager()
-        if manager is None:
-            return
-
-        actions = (
-            "Create a Windows guest from my ISO…",
-            "Open Windows installation console…",
-            "Finish Windows setup and eject ISO…",
-            "Start an existing Windows guest…",
-            "Shut down an existing Windows guest…",
-            "Launch a published RemoteApp…",
-        )
-        selected, accepted = QInputDialog.getItem(
-            self,
-            "NexaCompat Windows VM",
-            "This optional fallback requires a licensed Windows guest and a capable KVM host. Individual-app RemoteApp requires a supported Windows Server RDS deployment, a published app, and valid RDS CALs; Windows 10/11 Pro/Enterprise can accept full-desktop RDP connections but are not listed as supported RemoteApp hosts. Anti-cheat and Direct3D workloads are blocked. NexaOS does not supply Windows or RDS licenses.",
-            list(actions),
-            0,
-            False,
-        )
-        if not accepted:
-            return
-
-        if selected == actions[0]:
-            installation_iso, _ = QFileDialog.getOpenFileName(
-                self,
-                "Choose your licensed Windows installation ISO",
-                str(Path.home()),
-                "Windows installation media (*.iso);;All files (*)",
-            )
-            if not installation_iso:
-                return
-            profile_id = self._ask_windows_vm_profile_id("Create Windows guest")
-            if profile_id is None:
-                return
-            answer = QMessageBox.warning(
-                self,
-                "Windows license confirmation",
-                "Confirm that you have the right to install and use this Windows media and that your Windows license covers this virtual machine. NexaOS records your confirmation but cannot verify Microsoft's license entitlement. To publish individual app windows, the guest must be a supported Windows Server RDS host with the required RDS deployment and CALs; a normal Windows 10/11 Pro/Enterprise guest is not a supported RemoteApp host. The guest will reserve at least 4 GiB RAM and an 80 GiB preallocated disk.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-            try:
-                profile = manager.create_install_guest(
-                    profile_id=profile_id,
-                    installation_iso=Path(installation_iso),
-                    license_confirmed=True,
-                )
-                process = manager.open_install_console(profile.profile_id)
-                if process is not None:
-                    self._record_process(process)
-            except (NexaCompatError, OSError, ValueError) as error:
-                QMessageBox.warning(
-                    self,
-                    "Windows guest setup could not start",
-                    f"{error}\n\nIf libvirt accepted the guest before the failure, inspect the existing profile before trying again.",
-                )
-                return
-            self.status_label.setText(
-                f"Windows guest '{profile.profile_id}' is running. Complete Windows installation in the opened console, then use this menu to eject the ISO after setup finishes."
-            )
-            return
-
-        if selected in actions[1:5]:
-            profile_id = self._ask_windows_vm_profile_id("Select Windows guest")
-            if profile_id is None:
-                return
-            try:
-                if selected == actions[1]:
-                    process = manager.open_install_console(profile_id)
-                    if process is not None:
-                        self._record_process(process)
-                    self.status_label.setText(
-                        f"Opened the installation console for '{profile_id}'."
-                    )
-                elif selected == actions[2]:
-                    answer = QMessageBox.question(
-                        self,
-                        "Finish Windows installation",
-                        "Only continue after Windows Setup has completed and the installed system boots from its virtual disk. NexaOS will eject the ISO from the guest's live and persistent configuration.",
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                        QMessageBox.StandardButton.Cancel,
-                    )
-                    if answer != QMessageBox.StandardButton.Yes:
-                        return
-                    manager.finish_installation(profile_id)
-                    self.status_label.setText(
-                        f"Installation media was ejected from '{profile_id}'. The next restart will prefer the installed virtual disk."
-                    )
-                elif selected == actions[3]:
-                    manager.start_guest(profile_id)
-                    self.status_label.setText(f"Start requested for Windows guest '{profile_id}'.")
-                else:
-                    manager.shutdown_guest(profile_id)
-                    self.status_label.setText(f"Graceful shutdown requested for Windows guest '{profile_id}'.")
-            except (NexaCompatError, OSError, ValueError) as error:
-                QMessageBox.warning(self, "Windows guest operation failed", str(error)[:1600])
-            return
-
-        if selected == actions[5]:
-            self._launch_published_windows_remote_app(manager)
-            return
-
-    def _launch_published_windows_remote_app(
-        self,
-        manager: WindowsVmGuestManager,
-    ) -> None:
-        """Launch a server-published RemoteApp only for a verified plain desktop app."""
-        app = self._selected_application()
-        if app is None:
-            QMessageBox.information(
-                self,
-                "Select an application",
-                "Select a registered Windows application before requesting its published RemoteApp.",
-            )
-            return
-        known_profile = lookup_known_app_profile(app.name) or lookup_known_app_profile(
-            Path(app.executable).stem
-        )
-        if known_profile is not None and (
-            not known_profile.compatibility_path_allowed
-            or known_profile.anti_cheat_profile not in (None, "not_required")
-        ):
-            QMessageBox.warning(self, "Known application profile blocks VM fallback", known_profile.policy_message)
-            return
-        if app.anti_cheat != "not_required":
-            QMessageBox.warning(
-                self,
-                "Windows VM fallback blocked",
-                "This application's anti-cheat profile must be explicitly verified as 'not required'. Unknown or publisher-controlled anti-cheat workloads cannot use the VM fallback.",
-            )
-            return
-
-        try:
-            hints = self.runner.app_inspector.inspect(Path(app.executable))
-        except (PeInspectionError, OSError, WindowsAppError) as error:
-            QMessageBox.warning(self, "Application inspection failed", str(error)[:1600])
-            return
-        if hints.graphics_requirement != "none":
-            QMessageBox.warning(
-                self,
-                "Windows VM graphics path unavailable",
-                "The Windows VM fallback has no verified Direct3D 8–12 GPU path. This application declares a graphics requirement, so NexaCompat will not launch it through the VM.",
-            )
-            return
-        dynamic_hints = getattr(hints, "dynamic_import_hints", None)
-        dynamic_note = (
-            "The PE imports dynamic loader APIs, so static inspection cannot see every runtime DLL or graphics dependency. RemoteApp testing is still required."
-            if getattr(dynamic_hints, "has_dynamic_dependency_indicators", False)
-            else "Static PE inspection found no declared Direct3D 8–12 requirement. This is not a compatibility certification."
-        )
-        profile_id = self._ask_windows_vm_profile_id("Launch published RemoteApp")
-        if profile_id is None:
-            return
-        alias, accepted = QInputDialog.getText(
-            self,
-            "Published RemoteApp alias",
-            "Enter the exact alias published by your supported Windows Server RDS deployment (for example, ||OfficeWord). The alias must already be published and licensed; NexaOS does not create it:",
-        )
-        if not accepted:
-            return
-        username, accepted = QInputDialog.getText(
-            self,
-            "Windows guest sign-in",
-            "Windows guest username:",
-        )
-        if not accepted:
-            return
-        password, accepted = QInputDialog.getText(
-            self,
-            "Windows guest sign-in",
-            "Windows guest password (used only for this connection):",
-            QLineEdit.EchoMode.Password,
-        )
-        if not accepted:
-            return
-        trust = QMessageBox.question(
-            self,
-            "Trust the Windows guest certificate",
-            "The first connection uses trust-on-first-use for the guest RDP certificate. Continue only if you expect this certificate for your own managed local guest. A changed certificate must not be blindly trusted.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if trust != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            adapter = WindowsVmRemoteAppAdapter()
-            process = adapter.launch_windows_application(
-                client=self.runner.compatibility_client,
-                guest_manager=manager,
-                profile_id=profile_id,
-                app_alias=alias.strip(),
-                username=username,
-                password=password,
-                trust_on_first_use=True,
-                anti_cheat=app.anti_cheat,
-                graphics="none",
-            )
-            self._record_process(process)
-        except (NexaCompatError, OSError, ValueError) as error:
-            QMessageBox.warning(
-                self,
-                "Published RemoteApp could not launch",
-                f"{error}\n\n{dynamic_note}",
-            )
-            return
-        self.status_label.setText(
-            f"RemoteApp request for '{app.name}' was started from guest '{profile_id}'. {dynamic_note} The RDS host must publish the requested alias and permit the account to access it."
-        )
 
     def open_uninstaller(self) -> None:
         prefix = self._current_prefix()

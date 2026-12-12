@@ -202,7 +202,6 @@ class NexaCompatClient:
         anti_cheat: str,
         backends: list[dict[str, object]],
         eac_linux_v2: dict[str, object] | None = None,
-        prefer_windows_vm: bool = False,
     ) -> CompatibilityPlan:
         legacy_workloads = {"desktop_application", "steam_game", "non_steam_game"}
         if workload in legacy_workloads:
@@ -220,8 +219,6 @@ class NexaCompatClient:
             raise NexaCompatError("The requested NexaCompat workload or graphics requirement is invalid.")
         if anti_cheat not in allowed_anti_cheat:
             raise NexaCompatError("The requested anti-cheat requirement is invalid.")
-        if type(prefer_windows_vm) is not bool:
-            raise NexaCompatError("The Windows VM preference must be a boolean.")
 
         payload = {
             "protocol_version": 1,
@@ -229,7 +226,6 @@ class NexaCompatClient:
                 "workload": workload,
                 "graphics": graphics,
                 "anti_cheat": anti_cheat,
-                "prefer_windows_vm": prefer_windows_vm,
             },
             "inventory": {"backends": backends},
         }
@@ -296,8 +292,6 @@ class NexaCompatClient:
         runtime_manager: NexaRuntimeManager | None = None,
         eac_linux_v2_host: dict[str, str] | None = None,
         publisher_evidence: dict[str, object] | None = None,
-        windows_vm_session_authenticated: bool = False,
-        prefer_windows_vm: bool = False,
     ) -> CompatibilityPlan:
         """Plan any Windows executable through the common direct-execution policy.
 
@@ -308,22 +302,6 @@ class NexaCompatClient:
         UMU uses the selected NexaOS prefix via its documented WINEPREFIX
         interface and initializes Proton before the first workload launch.
         """
-        if type(windows_vm_session_authenticated) is not bool:
-            raise NexaCompatError("The Windows VM session authentication flag must be a boolean.")
-        if type(prefer_windows_vm) is not bool:
-            raise NexaCompatError("The Windows VM preference must be a boolean.")
-        if prefer_windows_vm and not windows_vm_session_authenticated:
-            raise NexaCompatError(
-                "Preferring the Windows VM requires an authenticated managed guest session."
-            )
-        if windows_vm_session_authenticated and anti_cheat != "not_required":
-            raise NexaCompatError(
-                "The Windows VM backend is available only for workloads explicitly verified as not requiring anti-cheat."
-            )
-        if prefer_windows_vm and anti_cheat != "not_required":
-            raise NexaCompatError(
-                "The Windows VM backend cannot be preferred for an anti-cheat-protected or unverified workload."
-            )
         inventory = self.detect_runtime_inventory(
             home, system_path, runtime_components, runtime_manager
         )
@@ -331,14 +309,6 @@ class NexaCompatClient:
             backend for backend in inventory
             if backend["kind"] in {"wine", "umu_proton"}
         ]
-        if windows_vm_session_authenticated:
-            direct_backends.append({
-                "kind": "windows_vm",
-                "wine_d3d_available": False,
-                "dxvk_available": False,
-                "vkd3d_proton_available": False,
-                "windows_vm_session_authenticated": True,
-            })
         eac_profile = None
         if anti_cheat == "easy_anti_cheat_linux_v2":
             if eac_linux_v2_host is None:
@@ -396,7 +366,6 @@ class NexaCompatClient:
             anti_cheat,
             direct_backends,
             eac_linux_v2=eac_profile,
-            prefer_windows_vm=prefer_windows_vm,
         )
 
     def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:

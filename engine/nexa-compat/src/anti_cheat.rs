@@ -293,7 +293,6 @@ mod tests {
             workload: WorkloadKind::WindowsApplication,
             graphics: GraphicsRequirement::Direct3d12,
             anti_cheat: AntiCheatRequirement::EasyAntiCheatLinuxV2,
-            prefer_windows_vm: false,
         }
     }
 

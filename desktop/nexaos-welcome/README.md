@@ -62,32 +62,6 @@ The NexaOS Task Manager is an on-demand Qt application opened from NexaOS Welcom
 
 NexaOS creates and manages its application prefixes automatically as part of Windows program setup. Prefixes are stored in the logged-in user's private data directory and identified by a validated ownership marker. Wine initializes the normal prefix with system `wineboot`; when graphics policy selects UMU/Proton, UMU initializes Proton's runtime state against that same explicit `WINEPREFIX` before the application is started. Prefix data is not a security sandbox. Advanced prefix recovery remains available inside the Windows Applications manager.
 
-## Optional Windows VM fallback
-
-The Windows Applications window also exposes a single optional **Windows VM /
-RemoteApp** workflow. It uses only a user-supplied Windows ISO with an explicit
-license attestation; NexaOS does not download, bundle, or validate a Windows
-license. The host needs KVM, QEMU, libvirt session support, `qemu-img`,
-`passt`, `swtpm`, FreeRDP 3, and `virt-viewer`. The conservative host gate
-requires at least 6 GiB currently available RAM, 88 GiB free storage, and four
-logical CPU threads. These tools are not installed in the default image.
-The default 4 GiB guest allocation and 80 GiB fully preallocated disk are
-intended for capable hardware, not low-memory laptops.
-
-The VM path uses UEFI Secure Boot, TPM 2.0, a private per-user disk, and
-loopback-only RDP forwarding. RemoteApp requires an appropriately licensed
-Windows RDS/VDI host that has actually published the selected alias. The UI
-does not configure RDS roles or licensing. NLA and certificate
-trust-on-first-use are required; passwords travel through FreeRDP's stdin
-argument channel and are not stored by NexaOS. Clipboard redirection is off
-by default.
-
-This fallback is for ordinary desktop applications with no declared
-Direct3D 8–12 or anti-cheat requirement. Unknown anti-cheat, publisher-gated
-games, kernel-mode anti-cheat, and declared Direct3D workloads are blocked
-before the RDP login. A successful host check or remote login is not proof
-that the selected app works.
-
 ## Wine and Proton compatibility
 
 The desktop image includes Debian Wine with 32-bit support, Winetricks, the required i386 graphics userspace packages, and the pinned UMU launcher package. Wine Mono and VKD3D-Proton are staged from checksum-pinned upstream releases. NexaCompat verifies the staged Mono MSI, VKD3D-Proton payload, and installed UMU package version. UMU provisions its managed Proton/Steam Linux Runtime distribution as required; its active runtime build is not currently pinned by NexaOS, so runtime build identity must be recorded in compatibility evidence. Steam remains an upstream account/entitlement dependency for Steam-owned software, not a separate NexaOS game launcher. Lutris is not packaged or exposed.

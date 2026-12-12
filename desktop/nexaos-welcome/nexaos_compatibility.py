@@ -14,11 +14,6 @@ from nexaos_runtime_manager import (
     UpstreamRuntimeComponents,
 )
 from nexaos_ntsync import NtsyncHostStatus, inspect_ntsync_host
-from nexaos_windows_vm import (
-    WindowsVmHostStatus,
-    failed_windows_vm_host_status,
-    inspect_windows_vm_host,
-)
 
 
 @dataclass(frozen=True)
@@ -32,7 +27,6 @@ class CompatibilitySnapshot:
     vkd3d_proton_version: str | None
     umu_version: str | None
     ntsync: NtsyncHostStatus
-    windows_vm: WindowsVmHostStatus
 
     @property
     def core_ready(self) -> bool:
@@ -42,7 +36,6 @@ class CompatibilitySnapshot:
 def detect_compatibility(
     runtime_manager: NexaRuntimeManager | None = None,
     ntsync_detector=inspect_ntsync_host,
-    vm_detector=inspect_windows_vm_host,
 ) -> CompatibilitySnapshot:
     """Inspect only NexaCompat-managed runtime components; launch nothing."""
     manager = runtime_manager or NexaRuntimeManager()
@@ -68,10 +61,6 @@ def detect_compatibility(
             False,
             f"Could not inspect the optional NTSYNC host interface: {error}",
         )
-    try:
-        windows_vm = vm_detector()
-    except (OSError, ValueError, RuntimeError) as error:
-        windows_vm = failed_windows_vm_host_status(str(error))
     return CompatibilitySnapshot(
         missing_packages=packages.missing,
         wine_available=wine_available,
@@ -80,7 +69,6 @@ def detect_compatibility(
         vkd3d_proton_version=upstream.vkd3d_proton_version,
         umu_version=upstream.umu_version,
         ntsync=ntsync,
-        windows_vm=windows_vm,
     )
 
 
@@ -92,12 +80,10 @@ class CompatibilityDialog(QDialog):
         parent=None,
         runtime_manager: NexaRuntimeManager | None = None,
         ntsync_detector=inspect_ntsync_host,
-        vm_detector=inspect_windows_vm_host,
     ) -> None:
         super().__init__(parent)
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
         self.ntsync_detector = ntsync_detector
-        self.vm_detector = vm_detector
         self.setWindowTitle("NexaCompat Runtime")
         self.setMinimumWidth(620)
         layout = QVBoxLayout(self)
@@ -120,7 +106,6 @@ class CompatibilityDialog(QDialog):
         self.vkd3d_label = QLabel()
         self.umu_label = QLabel()
         self.ntsync_label = QLabel()
-        self.windows_vm_label = QLabel()
         self.detail_label = QLabel()
         self.detail_label.setWordWrap(True)
         for label in (
@@ -131,7 +116,6 @@ class CompatibilityDialog(QDialog):
             self.vkd3d_label,
             self.umu_label,
             self.ntsync_label,
-            self.windows_vm_label,
             self.detail_label,
         ):
             layout.addWidget(label)
@@ -151,7 +135,7 @@ class CompatibilityDialog(QDialog):
         self.refresh_button.setEnabled(False)
         try:
             snapshot = detect_compatibility(
-                self.runtime_manager, self.ntsync_detector, self.vm_detector
+                self.runtime_manager, self.ntsync_detector
             )
         except RuntimeProvisionError as error:
             self.core_label.setText("Core runtime: Status unavailable")
@@ -161,11 +145,9 @@ class CompatibilityDialog(QDialog):
                 self.mono_label,
                 self.vkd3d_label,
                 self.umu_label,
-                self.windows_vm_label,
             ):
                 label.setText("")
             self.ntsync_label.setText("NTSYNC kernel interface: Status unavailable")
-            self.windows_vm_label.setText("Windows VM host preflight: Status unavailable")
             self.detail_label.setText(str(error)[:1200])
             self.refresh_button.setEnabled(True)
             return
@@ -203,9 +185,6 @@ class CompatibilityDialog(QDialog):
         self.ntsync_label.setText(
             f"NTSYNC kernel interface: {snapshot.ntsync.status_label}"
         )
-        self.windows_vm_label.setText(
-            f"Windows VM host preflight: {snapshot.windows_vm.status_label}"
-        )
 
         if snapshot.missing_packages:
             shown = ", ".join(snapshot.missing_packages[:8])
@@ -225,6 +204,6 @@ class CompatibilityDialog(QDialog):
                 "does not by itself prove Direct3D 12 is enabled in an application prefix."
             )
         self.detail_label.setText(
-            f"{self.detail_label.text()}\n{snapshot.ntsync.detail}\n{snapshot.windows_vm.detail}"
+            f"{self.detail_label.text()}\n{snapshot.ntsync.detail}"
         )
         self.refresh_button.setEnabled(True)
