@@ -97,8 +97,12 @@ int main(void) {
         goto cleanup;
     }
     if (groups->GroupCount > MAX_TOKEN_ENTRIES
-        || privileges->PrivilegeCount > MAX_TOKEN_ENTRIES) {
-        fprintf(stderr, "Token group or privilege count exceeded the fixture bound\n");
+        || privileges->PrivilegeCount > MAX_TOKEN_ENTRIES
+        || FIELD_OFFSET(TOKEN_GROUPS, Groups)
+            + groups->GroupCount * sizeof(SID_AND_ATTRIBUTES) > groups_size
+        || FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges)
+            + privileges->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES) > privileges_size) {
+        fprintf(stderr, "Token group or privilege data exceeded the fixture bounds\n");
         goto cleanup;
     }
 
@@ -120,7 +124,7 @@ int main(void) {
         goto cleanup;
     }
 
-    if (!CheckTokenMembership(token, administrators_sid, &is_administrator)) {
+    if (!CheckTokenMembership(NULL, administrators_sid, &is_administrator)) {
         fprintf(stderr, "CheckTokenMembership failed (error %lu)\n",
                 (unsigned long)GetLastError());
         goto cleanup;
