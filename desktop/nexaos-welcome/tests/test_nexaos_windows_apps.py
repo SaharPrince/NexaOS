@@ -326,7 +326,11 @@ class WindowsAppRunnerTests(unittest.TestCase):
             "gdiplus", "msxml3", "msxml4", "msxml6",
             "xmllite", "riched20", "msftedit", "msls31", "vb6run",
             "vcrun6sp6", "vcrun2003",
-            "vcrun2022", "vcrun2013", "dotnet48", "dotnetdesktop10", "dotnet8",
+            "vcrun2022", "vcrun2013", "dotnet48",
+            "dotnetcore2", "dotnetcore3", "dotnet6", "dotnet7", "dotnet8",
+            "dotnet9", "dotnet10", "dotnetcoredesktop3",
+            "dotnetdesktop6", "dotnetdesktop7", "dotnetdesktop8",
+            "dotnetdesktop9", "dotnetdesktop10",
             "d3dx9", "d3dx10_43", "d3dx11_43", "d3dcompiler_42",
             "d3dcompiler_43", "d3dcompiler_46", "d3dcompiler_47",
             "dinput8", "xinput", "xact", "xact_x64", "xaudio29",
@@ -882,10 +886,57 @@ class WindowsAppRunnerTests(unittest.TestCase):
 
         self.assertEqual(verbs, ("dotnet8",))
 
+    def test_maps_supported_modern_core_and_desktop_framework_majors(self) -> None:
+        cases = (
+            ("Microsoft.NETCore.App", "2.1.30", "dotnetcore2"),
+            ("Microsoft.NETCore.App", "3.1.32", "dotnetcore3"),
+            ("Microsoft.NETCore.App", "6.0.36", "dotnet6"),
+            ("Microsoft.NETCore.App", "7.0.20", "dotnet7"),
+            ("Microsoft.NETCore.App", "8.0.5", "dotnet8"),
+            ("Microsoft.NETCore.App", "9.0.1", "dotnet9"),
+            ("Microsoft.NETCore.App", "10.0.1", "dotnet10"),
+            ("Microsoft.WindowsDesktop.App", "3.1.32", "dotnetcoredesktop3"),
+            ("Microsoft.WindowsDesktop.App", "6.0.1", "dotnetdesktop6"),
+            ("Microsoft.WindowsDesktop.App", "7.0.1", "dotnetdesktop7"),
+            ("Microsoft.WindowsDesktop.App", "8.0.1", "dotnetdesktop8"),
+            ("Microsoft.WindowsDesktop.App", "9.0.1", "dotnetdesktop9"),
+            ("Microsoft.WindowsDesktop.App", "10.0.1", "dotnetdesktop10"),
+        )
+        for framework, version, expected_verb in cases:
+            with self.subTest(framework=framework, version=version):
+                self.app_inspector.hints = WindowsExecutableHints(
+                    architecture="x64",
+                    graphics_requirement="none",
+                    imported_libraries=(),
+                    runtime_requirements=SimpleNamespace(
+                        runtime_family="dotnet",
+                        roll_forward=None,
+                    ),
+                )
+                self.app_inspector.assessment = SimpleNamespace(
+                    status="frameworks_not_found",
+                    runtime_family="dotnet",
+                    frameworks=(
+                        SimpleNamespace(
+                            name=framework,
+                            required_version=version,
+                            available_versions=(),
+                        ),
+                    ),
+                )
+                self.assertEqual(
+                    self.runner.managed_runtime_repair_verbs(
+                        self.app.executable, self.prefix
+                    ),
+                    (expected_verb,),
+                )
+
     def test_does_not_guess_unsupported_or_exact_patch_dotnet_runtime(self) -> None:
         for framework, version, roll_forward in (
             ("Microsoft.AspNetCore.App", "8.0.5", None),
-            ("Microsoft.WindowsDesktop.App", "6.0.1", None),
+            ("Microsoft.WindowsDesktop.App", "5.0.1", None),
+            ("Microsoft.NETCore.App", "2.0.0", None),
+            ("Microsoft.NETCore.App", "3.0.0", None),
             ("Microsoft.NETCore.App", "8.0.5", "Disable"),
         ):
             with self.subTest(framework=framework, version=version,

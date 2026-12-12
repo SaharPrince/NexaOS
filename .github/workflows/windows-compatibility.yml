@@ -222,7 +222,7 @@ jobs:
   wine-11-curve-smoke:
     name: Wine 11.0 extended CNG elliptic-curve smoke
     runs-on: ubuntu-24.04
-    container: debian:forky-slim
+    container: debian:sid-slim
     timeout-minutes: 25
     steps:
       - name: Check out source
@@ -238,14 +238,14 @@ jobs:
             ca-certificates \
             passwd \
             util-linux \
-            wine=11.0~repack-1 \
-            wine64=11.0~repack-1 \
-            wine32:i386=11.0~repack-1 \
+            wine=11.0~repack-3 \
+            wine64=11.0~repack-3 \
+            wine32:i386=11.0~repack-3 \
             mingw-w64
 
-          test "$(dpkg-query -W -f='${Version}' wine)" = "11.0~repack-1"
-          test "$(dpkg-query -W -f='${Version}' wine64)" = "11.0~repack-1"
-          test "$(dpkg-query -W -f='${Version}' wine32:i386)" = "11.0~repack-1"
+          test "$(dpkg-query -W -f='${Version}' wine)" = "11.0~repack-3"
+          test "$(dpkg-query -W -f='${Version}' wine64)" = "11.0~repack-3"
+          test "$(dpkg-query -W -f='${Version}' wine32:i386)" = "11.0~repack-3"
           command -v x86_64-w64-mingw32-gcc
           command -v i686-w64-mingw32-gcc
           wine --version

@@ -135,9 +135,18 @@ LEGACY_DOTNET_FRAMEWORK_VERBS = {
     "4.8": "dotnet48",
 }
 MODERN_DOTNET_WINETRICKS_VERBS = {
+    # Legacy .NET Core trains need minor-version matching: the verbs install 2.1 and 3.1.
+    ("Microsoft.NETCore.App", "2.1"): "dotnetcore2",
+    ("Microsoft.NETCore.App", "3.1"): "dotnetcore3",
+    # Current and recent .NET runtime major versions with upstream Winetricks verbs.
     ("Microsoft.NETCore.App", "6"): "dotnet6",
     ("Microsoft.NETCore.App", "7"): "dotnet7",
     ("Microsoft.NETCore.App", "8"): "dotnet8",
+    ("Microsoft.NETCore.App", "9"): "dotnet9",
+    ("Microsoft.NETCore.App", "10"): "dotnet10",
+    ("Microsoft.WindowsDesktop.App", "3.1"): "dotnetcoredesktop3",
+    ("Microsoft.WindowsDesktop.App", "6"): "dotnetdesktop6",
+    ("Microsoft.WindowsDesktop.App", "7"): "dotnetdesktop7",
     ("Microsoft.WindowsDesktop.App", "8"): "dotnetdesktop8",
     ("Microsoft.WindowsDesktop.App", "9"): "dotnetdesktop9",
     ("Microsoft.WindowsDesktop.App", "10"): "dotnetdesktop10",
@@ -653,13 +662,22 @@ class WindowsAppRunner:
             selected_verbs: list[str] = []
             for framework in missing:
                 version = getattr(framework, "required_version", "")
-                version_match = re.match(r"^(\d+)(?:\.|$)", version)
+                version_match = re.match(
+                    r"^(?P<major>\d+)(?:\.(?P<minor>\d+))?(?:\.|$)",
+                    version,
+                )
                 if version_match is None:
                     return ()
-                key = (
-                    getattr(framework, "name", ""),
-                    version_match.group(1),
+                major = version_match.group("major")
+                minor = version_match.group("minor")
+                # .NET Core 2.1/3.1 are distinct runtime trains; do not treat
+                # 2.0/3.0 as equivalent simply because the major number matches.
+                runtime_train = (
+                    f"{major}.{minor}"
+                    if major in {"2", "3"} and minor is not None
+                    else major
                 )
+                key = (getattr(framework, "name", ""), runtime_train)
                 verb = MODERN_DOTNET_WINETRICKS_VERBS.get(key)
                 # A partially recognized framework set must not be installed
                 # incompletely; return no automatic action unless all are mapped.

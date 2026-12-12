@@ -91,6 +91,17 @@ commands. WebView2Loader and Media Foundation imports remain diagnostic only:
 the loader DLL is not the WebView2 runtime, and their dependencies require
 separate versioned, source- and size-reviewed provisioning work.
 
+For managed applications, the resolver reads bounded, adjacent .NET runtime
+metadata and maps only recognized `Microsoft.NETCore.App` and
+`Microsoft.WindowsDesktop.App` runtime trains to matching, reviewed upstream
+Winetricks verbs. The current map covers .NET Core 2.1/3.1 and .NET 6–10, plus
+Windows Desktop 3.1 and 6–10. It refuses unknown framework families and
+unsupported major/minor versions, honours an explicit roll-forward disable,
+verifies each selected verb against the installed Winetricks catalogue, and
+keeps installation interactive. These repairs apply only to Wine prefixes,
+not UMU/Proton-managed prefixes. Runtime metadata is a prerequisite hint,
+not proof that an application will launch or is compatible.
+
 
 The Rust policy crate in `engine/nexa-compat` exposes a bounded, versioned
 JSON planner command and one canonical `windows_application` workload type.
