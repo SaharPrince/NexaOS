@@ -57,6 +57,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
             ca-certificates \
             curl \
+            openssl \
             osslsigncode \
             passwd \
             util-linux \
