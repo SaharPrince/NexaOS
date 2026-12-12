@@ -821,7 +821,7 @@ HTML
         --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
         --disable-background-networking --disable-extensions --disable-component-update \
         --no-first-run --no-default-browser-check \
-        --user-data-dir='C:\\NexaOSCompat\\chrome-profile' \
+        --user-data-dir='C:\NexaOSCompat\chrome-profile' \
         --dump-dom 'file:///C:/NexaOSCompat/chrome-smoke.html' 2>&1)"; then
         printf 'FAIL: %s Chrome headless page/JavaScript execution\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
