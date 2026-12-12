@@ -9,6 +9,84 @@ TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
 mkdir -p -- "$OUTPUT_DIR"
 
+# Debian's public CA bundle may not include the Microsoft code-signing roots.
+# Fetch only the two Microsoft roots needed by the observed Code.exe signer
+# and its timestamp chain. Pin each certificate to the SHA-1 thumbprint
+# published in Microsoft's PKI repository before trusting it.
+fetch_pinned_microsoft_root() {
+    local name="$1" url="$2" expected_thumbprint="$3" expected_cn="$4"
+    local certificate="$TEMP_DIR/$name.crt" pem="$TEMP_DIR/$name.pem"
+    local actual_thumbprint
+
+    if ! curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+        --connect-timeout 20 --max-time 120 "$url" --output "$certificate"; then
+        printf 'Unable to download Microsoft trust anchor: %s\\n' "$name" >&2
+        return 1
+    fi
+
+    if ! openssl x509 -inform DER -in "$certificate" -out "$pem" 2>/dev/null; then
+        if ! openssl x509 -inform PEM -in "$certificate" -out "$pem" 2>/dev/null; then
+            printf 'Microsoft trust anchor is not a valid X.509 certificate: %s\\n' "$name" >&2
+            return 1
+        fi
+    fi
+
+    actual_thumbprint="$(openssl x509 -in "$pem" -outform DER | sha1sum | awk '{ print toupper($1) }')"
+    if [[ "$actual_thumbprint" != "$expected_thumbprint" ]]; then
+        printf 'Microsoft trust-anchor thumbprint mismatch for %s: expected %s, got %s\\n' \
+            "$name" "$expected_thumbprint" "$actual_thumbprint" >&2
+        return 1
+    fi
+    if ! openssl x509 -in "$pem" -noout -subject | grep -Fq -- "$expected_cn"; then
+        printf 'Microsoft trust-anchor subject mismatch for %s.\\n' "$name" >&2
+        return 1
+    fi
+
+    printf 'Verified Microsoft trust anchor: %s (%s)\\n' "$name" "$actual_thumbprint" >&2
+    printf '%s\\n' "$pem"
+}
+
+MS_ROOT_2011_PEM="$(fetch_pinned_microsoft_root \
+    "microsoft-root-ca-2011" \
+    "https://www.microsoft.com/pki/certs/MicRooCerAut2011_2011_03_22.crt" \
+    "8F43288AD272F3103B6FB1428485EA3014C0BCFE" \
+    "Microsoft Root Certificate Authority 2011")"
+MS_ROOT_2010_PEM="$(fetch_pinned_microsoft_root \
+    "microsoft-root-ca-2010" \
+    "https://www.microsoft.com/pki/certs/MicRooCerAut_2010-06-23.crt" \
+    "3B1EFD3A66EA28B16697394703A72CA340A05BD5" \
+    "Microsoft Root Certificate Authority 2010")"
+
+AUTHENTICODE_SIGNER_CA_BUNDLE="$TEMP_DIR/authenticode-signer-ca-bundle.pem"
+AUTHENTICODE_TSA_CA_BUNDLE="$TEMP_DIR/authenticode-tsa-ca-bundle.pem"
+cat /etc/ssl/certs/ca-certificates.crt "$MS_ROOT_2011_PEM" > "$AUTHENTICODE_SIGNER_CA_BUNDLE"
+cat /etc/ssl/certs/ca-certificates.crt "$MS_ROOT_2010_PEM" > "$AUTHENTICODE_TSA_CA_BUNDLE"
+
+verify_authenticode() {
+    local file="$1" expected_signer_cn="$2" description="$3"
+    local signature_output signer_subject
+
+    if ! signature_output="$(osslsigncode verify \
+        -CAfile "$AUTHENTICODE_SIGNER_CA_BUNDLE" \
+        -TSA-CAfile "$AUTHENTICODE_TSA_CA_BUNDLE" \
+        -in "$file" 2>&1)"; then
+        printf '%s Authenticode verification failed.\\n%s\\n' "$description" "$signature_output" >&2
+        return 1
+    fi
+
+    signer_subject="$(awk '
+        /Signer #0:/ && !seen_primary { in_primary = 1; seen_primary = 1; next }
+        in_primary && /Subject:/ { print; exit }
+    ' <<< "$signature_output")"
+    if [[ -z "$signer_subject" ]] || ! grep -Fq -- "CN=$expected_signer_cn" <<< "$signer_subject"; then
+        printf '%s signer identity mismatch; expected CN=%s, got: %s\\n' \
+            "$description" "$expected_signer_cn" "$signer_subject" >&2
+        return 1
+    fi
+
+    printf '%s\\n' "$signature_output"
+}
+
 download_verified() {
     local name="$1" url="$2" sha256="$3" fallback_url="${4:-}" output="$TEMP_DIR/$1"
     if ! curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
@@ -56,14 +134,7 @@ if [[ ! -s "$CHROME_MSI" ]]; then
     printf 'Google Chrome Enterprise MSI download is empty.\n' >&2
     exit 1
 fi
-CHROME_SIGNATURE_OUTPUT="$(osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$CHROME_MSI" 2>&1)" || {
-    printf 'Google Chrome Enterprise MSI Authenticode verification failed.\n%s\n' "$CHROME_SIGNATURE_OUTPUT" >&2
-    exit 1
-}
-if ! grep -Fq "Google LLC" <<< "$CHROME_SIGNATURE_OUTPUT"; then
-    printf 'Google Chrome Enterprise MSI signer is not Google LLC.\n%s\n' "$CHROME_SIGNATURE_OUTPUT" >&2
-    exit 1
-fi
+CHROME_SIGNATURE_OUTPUT="$(verify_authenticode "$CHROME_MSI" "Google LLC" "Google Chrome Enterprise MSI")" || exit 1
 install -m 0644 -- "$CHROME_MSI" "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi"
 printf 'Verified Google Chrome Enterprise MSI: SHA-256 %s\n' "$(sha256sum "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi" | awk '{print $1}')"
 
@@ -78,14 +149,7 @@ if [[ ! -s "$FIREFOX_MSI" ]]; then
     printf 'Mozilla Firefox stable x64 MSI download is empty.\n' >&2
     exit 1
 fi
-FIREFOX_SIGNATURE_OUTPUT="$(osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$FIREFOX_MSI" 2>&1)" || {
-    printf 'Mozilla Firefox MSI Authenticode verification failed.\n%s\n' "$FIREFOX_SIGNATURE_OUTPUT" >&2
-    exit 1
-}
-if ! grep -Fq "Mozilla Corporation" <<< "$FIREFOX_SIGNATURE_OUTPUT"; then
-    printf 'Firefox MSI signer is not Mozilla Corporation.\n%s\n' "$FIREFOX_SIGNATURE_OUTPUT" >&2
-    exit 1
-fi
+FIREFOX_SIGNATURE_OUTPUT="$(verify_authenticode "$FIREFOX_MSI" "Mozilla Corporation" "Mozilla Firefox MSI")" || exit 1
 install -m 0644 -- "$FIREFOX_MSI" "$OUTPUT_DIR/firefox-latest-win64.msi"
 printf 'Verified Mozilla Firefox stable x64 MSI: SHA-256 %s\n' "$(sha256sum "$OUTPUT_DIR/firefox-latest-win64.msi" | awk '{print $1}')"
 
@@ -141,14 +205,7 @@ if [[ -z "$VSCODE_EXE" || ! -s "$VSCODE_EXE" || -L "$VSCODE_EXE" ]]; then
     printf 'Visual Studio Code archive did not contain a valid Code.exe.\n' >&2
     exit 1
 fi
-VSCODE_SIGNATURE_OUTPUT="$(osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$VSCODE_EXE" 2>&1)" || {
-    printf 'Visual Studio Code Code.exe Authenticode verification failed.\n%s\n' "$VSCODE_SIGNATURE_OUTPUT" >&2
-    exit 1
-}
-if ! grep -Fq "Microsoft Corporation" <<< "$VSCODE_SIGNATURE_OUTPUT"; then
-    printf 'Visual Studio Code Code.exe signer is not Microsoft Corporation.\n%s\n' "$VSCODE_SIGNATURE_OUTPUT" >&2
-    exit 1
-fi
+VSCODE_SIGNATURE_OUTPUT="$(verify_authenticode "$VSCODE_EXE" "Microsoft Corporation" "Visual Studio Code Code.exe")" || exit 1
 install -m 0644 -- "$VSCODE_ARCHIVE" "$OUTPUT_DIR/vscode-win32-x64-stable.zip"
 printf 'Verified Microsoft-signed Visual Studio Code stable x64: archive SHA-256 %s; Code.exe SHA-256 %s\n' \
     "$(sha256sum "$OUTPUT_DIR/vscode-win32-x64-stable.zip" | awk '{print $1}')" \
