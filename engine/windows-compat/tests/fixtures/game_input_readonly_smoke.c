@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <dinput.h>
 #include <xinput.h>
+#include <wchar.h>
 #include <stdio.h>
 
 #define SUCCESS_MARKER "NEXAOS_GAME_INPUT_DISCOVERY_OK"
