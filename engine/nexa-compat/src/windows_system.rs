@@ -109,11 +109,9 @@ pub enum PolicyError {
 
 fn valid_policy_id(value: &str) -> bool {
     !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase()
-                || byte.is_ascii_digit()
-                || matches!(byte, b'.' | b'_' | b'-'))
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
 }
 
 fn valid_policy_registry_path(value: &str) -> bool {
@@ -154,9 +152,7 @@ pub fn compile_policy_overlay(
             ));
         }
         if !valid_value_name(&definition.value_name) {
-            return Err(PolicyError::InvalidValueName(
-                definition.value_name.clone(),
-            ));
+            return Err(PolicyError::InvalidValueName(definition.value_name.clone()));
         }
         if !definition_ids.insert(definition.id.as_str()) {
             return Err(PolicyError::DuplicatePolicyDefinition(
@@ -280,9 +276,7 @@ impl HostProtectionSnapshot {
     /// real-time scanning, remediation, and current security intelligence.
     /// Missing/unhealthy provider state is never represented as protection.
     pub fn antivirus_availability(self) -> AntivirusAvailability {
-        if self.provider == ProtectionProvider::None
-            || self.health != ProviderHealth::Healthy
-        {
+        if self.provider == ProtectionProvider::None || self.health != ProviderHealth::Healthy {
             return AntivirusAvailability::Unavailable;
         }
 
@@ -349,8 +343,7 @@ mod tests {
         assert!(result.iter().any(|item| {
             item.hive == RegistryHive::CurrentUser
                 && item.value_name == "PreferredLanguage"
-                && item.kind
-                    == RegistryMutationKind::Set(RegistryValue::String("en-US".into()))
+                && item.kind == RegistryMutationKind::Set(RegistryValue::String("en-US".into()))
         }));
     }
 
@@ -367,10 +360,7 @@ mod tests {
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].kind, RegistryMutationKind::Delete);
-        assert_eq!(
-            result[0].key,
-            "Software\\Policies\\NexaOS\\Compatibility"
-        );
+        assert_eq!(result[0].key, "Software\\Policies\\NexaOS\\Compatibility");
     }
 
     #[test]
@@ -420,8 +410,7 @@ mod tests {
         );
 
         let mut traversal = definitions();
-        traversal[0].registry_key =
-            "Software\\Policies\\NexaOS\\..\\Unsafe".into();
+        traversal[0].registry_key = "Software\\Policies\\NexaOS\\..\\Unsafe".into();
         assert!(matches!(
             compile_policy_overlay(&traversal, &[]),
             Err(PolicyError::InvalidRegistryPath(_))
