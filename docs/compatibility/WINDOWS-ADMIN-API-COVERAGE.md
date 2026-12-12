@@ -42,7 +42,7 @@ The upstream source review on 2026-12-12 found these important gaps:
 
 - **Task Scheduler**: Wine has a `taskschd` COM implementation and tests, but methods are not uniformly implemented. The existence of an IDL, class factory, or service entry does not prove full scheduling or task execution. A small read-only contract test should precede any write support.
 - **WMI**: Wine's `wbemprox` provides built-in WMI/CIM-style classes and tests, including service/process related queries. This is a promising integration target. Its class coverage and exact properties still need x86/x64 tests against the runtime NexaOS ships.
-- **Event Log**: Wine has a `wevtapi` module, but its export surface includes stubs. Treat query, enumeration, rendering, subscription, and channel-management operations separately; do not infer full Windows Event Log compatibility from the DLL being present.
+- **Event Log**: the reviewed Wine `wevtapi` source leaves `EvtQuery`, `EvtSubscribe`, and channel enumeration as stubs returning no handle; `EvtNext` and `EvtRender` explicitly set `ERROR_CALL_NOT_IMPLEMENTED`. Event Log is therefore not supported by this upstream path today. It remains unverified until upstream behavior is implemented or a separately designed, real host-backed event adapter is tested.
 - **Performance counters**: Wine's `pdh` implementation is partial and includes stubs. Prefer a genuine, documented host-backed provider for core resource metrics, and report unsupported Windows counter sets precisely.
 - **Device enumeration**: Wine has SetupAPI implementation and tests. Read-only host device information is a reasonable target; Windows driver installation and the Windows PnP driver stack are not.
 - **Firewall**: Wine's `hnetcfg` COM implementation exposes interface definitions, but important `INetFwPolicy2` functionality remains incomplete. Do not treat COM object creation as a working host firewall.
@@ -82,32 +82,46 @@ a separate prerequisite.
 
 ## Current implementation increment
 
-Three read-only fixtures have now been added to the x86/x64 Wine test payload:
+Four read-only fixtures have now been added to the x86/x64 Wine test payload:
 
 - **WMI**: connects to `ROOT\\CIMV2`, queries `Win32_OperatingSystem` and `Win32_Process`,
   and verifies non-empty returned string properties. It performs no WMI method calls or writes.
 - **SetupAPI**: enumerates present device records and reads bounded device-description properties.
-  It never installs a driver, changes a device, or writes to the device registry.
+  It also queries present HID, disk, keyboard, and mouse device-interface paths. It never installs a
+  driver, changes a device, or writes to the device registry.
 - **Process token APIs**: reads the current process SID, group SIDs and privilege inventory, then
   queries real Administrators-group membership. It does not enable/disable privileges, impersonate,
   alter group membership, or elevate the process.
+- **Game input APIs**: activates DirectInput 8 and enumerates attached devices, enumerates Raw Input
+  device types and names, and queries XInput state/capabilities for the documented controller slots.
+  The fixture never injects input or actuates controller vibration.
 
 These fixtures are wired into the same unprivileged Wine run as the existing SCM fixture. CI must
-still compile and execute them before their results can be counted as support. The existing task
-scheduler test coverage is deliberately deferred: Wine's current `ITaskFolder::GetTasks`
-implementation is explicitly a stub, and `ITaskService::Connect` depends on the `Schedule`
-service being available. We should not mark Task Scheduler supported just because its COM class
-activates.
+compile and execute them before their results can be counted as support. On the last completed run
+for the earlier revision, the fixture build passed but the execution step was skipped because the
+separate Microsoft VS Code timestamp certificate revocation fetch failed. That run provides build
+evidence only, not WMI/SetupAPI/token runtime results. The newly added input/device-interface tests
+have not yet completed a CI build.
+
+Event Log is deliberately not included in this passing test matrix yet. The reviewed Wine upstream
+implementation exposes the DLL but its core query/enumeration/render APIs are stubs. We must not turn
+a stub's ERROR_CALL_NOT_IMPLEMENTED or null handle into a passing compatibility result.
+
+The existing Task Scheduler test coverage is also deferred: Wine's current
+`ITaskFolder::GetTasks` implementation is explicitly a stub, and `ITaskService::Connect` depends
+on the `Schedule` service being available. We should not mark Task Scheduler supported just because
+its COM class activates.
 
 ## Implementation sequence
 
-1. Run the new x86/x64 WMI, SetupAPI and process-token fixtures on the exact Wine build and fix
-   only evidenced failures.
-2. Add Event Log query/render smoke tests and mark stubs/unsupported operations explicitly.
-3. Add a host-backed performance data provider for the limited metrics NexaOS can measure reliably.
-5. Add query-only firewall and Security Center integrations backed by the real host providers.
-6. Expand service and local policy fixtures after the read-only contracts pass.
-7. Keep kernel drivers, Secure Boot/TPM attestation, Windows Defender engine behavior, and publisher
+1. Compile and run the new x86/x64 WMI, SetupAPI, token, and game-input fixtures on the exact Wine
+   build and fix only evidenced failures.
+2. Add a bounded host-backed performance data provider for metrics NexaOS can measure reliably.
+3. Add query-only firewall and Security Center integrations backed by real host providers.
+4. Expand service and local policy fixtures after the read-only contracts pass.
+5. Revisit Event Log only when the upstream APIs or a separately designed host bridge can provide
+   truthful channel/query/event semantics.
+6. Keep kernel drivers, Secure Boot/TPM attestation, Windows Defender engine behavior, and publisher
    anti-cheat approval as explicit, non-emulated capability gates.
 
 ## Acceptance criteria
