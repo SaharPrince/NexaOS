@@ -341,5 +341,4 @@ mod tests {
         assert!(report.covered.is_empty());
         assert_eq!(report.unverified, required);
     }
-
 }
