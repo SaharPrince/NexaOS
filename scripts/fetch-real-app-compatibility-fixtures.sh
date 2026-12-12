@@ -20,30 +20,30 @@ fetch_pinned_microsoft_root() {
 
     if ! curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
         --connect-timeout 20 --max-time 120 "$url" --output "$certificate"; then
-        printf 'Unable to download Microsoft trust anchor: %s\\n' "$name" >&2
+        printf 'Unable to download Microsoft trust anchor: %s\n' "$name" >&2
         return 1
     fi
 
     if ! openssl x509 -inform DER -in "$certificate" -out "$pem" 2>/dev/null; then
         if ! openssl x509 -inform PEM -in "$certificate" -out "$pem" 2>/dev/null; then
-            printf 'Microsoft trust anchor is not a valid X.509 certificate: %s\\n' "$name" >&2
+            printf 'Microsoft trust anchor is not a valid X.509 certificate: %s\n' "$name" >&2
             return 1
         fi
     fi
 
     actual_thumbprint="$(openssl x509 -in "$pem" -outform DER | sha1sum | awk '{ print toupper($1) }')"
     if [[ "$actual_thumbprint" != "$expected_thumbprint" ]]; then
-        printf 'Microsoft trust-anchor thumbprint mismatch for %s: expected %s, got %s\\n' \
+        printf 'Microsoft trust-anchor thumbprint mismatch for %s: expected %s, got %s\n' \
             "$name" "$expected_thumbprint" "$actual_thumbprint" >&2
         return 1
     fi
     if ! openssl x509 -in "$pem" -noout -subject | grep -Fq -- "$expected_cn"; then
-        printf 'Microsoft trust-anchor subject mismatch for %s.\\n' "$name" >&2
+        printf 'Microsoft trust-anchor subject mismatch for %s.\n' "$name" >&2
         return 1
     fi
 
-    printf 'Verified Microsoft trust anchor: %s (%s)\\n' "$name" "$actual_thumbprint" >&2
-    printf '%s\\n' "$pem"
+    printf 'Verified Microsoft trust anchor: %s (%s)\n' "$name" "$actual_thumbprint" >&2
+    printf '%s\n' "$pem"
 }
 
 MS_ROOT_2011_PEM="$(fetch_pinned_microsoft_root \
@@ -70,7 +70,7 @@ verify_authenticode() {
         -CAfile "$AUTHENTICODE_SIGNER_CA_BUNDLE" \
         -TSA-CAfile "$AUTHENTICODE_TSA_CA_BUNDLE" \
         -in "$file" 2>&1)"; then
-        printf '%s Authenticode verification failed.\\n%s\\n' "$description" "$signature_output" >&2
+        printf '%s Authenticode verification failed.\n%s\n' "$description" "$signature_output" >&2
         return 1
     fi
 
@@ -79,12 +79,12 @@ verify_authenticode() {
         in_primary && /Subject:/ { print; exit }
     ' <<< "$signature_output")"
     if [[ -z "$signer_subject" ]] || ! grep -Fq -- "CN=$expected_signer_cn" <<< "$signer_subject"; then
-        printf '%s signer identity mismatch; expected CN=%s, got: %s\\n' \
+        printf '%s signer identity mismatch; expected CN=%s, got: %s\n' \
             "$description" "$expected_signer_cn" "$signer_subject" >&2
         return 1
     fi
 
-    printf '%s\\n' "$signature_output"
+    printf '%s\n' "$signature_output"
 }
 
 download_verified() {
