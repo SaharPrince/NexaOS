@@ -764,12 +764,90 @@ EOF
     return 0
 }
 
+run_real_app_chrome() {
+    local label="$1" prefix="$2" architecture="$3" suffix="$4"
+    local installer="$REAL_APP_DIR/googlechromestandaloneenterprise64.msi"
+    local app_path="$prefix/drive_c/Program Files/Google/Chrome/Application/chrome.exe"
+    local work_dir="$prefix/drive_c/NexaOSCompat"
+    local smoke_page="$work_dir/chrome-smoke.html"
+    local output
+
+    # The official Enterprise MSI is x64-only here. Do not attempt to put it
+    # into a 32-bit prefix or silently substitute the native Linux browser.
+    if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then
+        return 0
+    fi
+
+    TOTAL=$((TOTAL + 1))
+    if [[ ! -f "$installer" || -L "$installer" || ! -s "$installer" ]]; then
+        printf 'FAIL: %s Google Chrome Enterprise MSI is missing or invalid\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 180s wine msiexec /i "$installer" /qn /norestart 2>&1)"; then
+        printf 'FAIL: %s Google Chrome Enterprise MSI installation\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s Chrome MSI completed but the expected x64 chrome.exe is missing\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    mkdir -p -- "$work_dir"
+    cat > "$smoke_page" <<'HTML'
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>NexaOS Chrome compatibility smoke</title></head>
+<body>
+<p id="result">NEXAOS_CHROME_DOM_NOT_EXECUTED</p>
+<script>
+document.getElementById("result").textContent =
+  (1 + 1 === 2) ? "NEXAOS_CHROME_DOM_JS_OK" : "NEXAOS_CHROME_DOM_JS_FAILED";
+</script>
+</body>
+</html>
+HTML
+
+    # --no-sandbox is confined to this disposable, unprivileged CI prefix.
+    # It is not injected into normal NexaOS browser launches and means this
+    # smoke does not certify Chrome's production sandbox integration on Wine.
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 90s wine "$app_path" \
+        --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
+        --disable-background-networking --disable-extensions --disable-component-update \
+        --no-first-run --no-default-browser-check \
+        --user-data-dir='C:\\NexaOSCompat\\chrome-profile' \
+        --dump-dom 'file:///C:/NexaOSCompat/chrome-smoke.html' 2>&1)"; then
+        printf 'FAIL: %s Chrome headless page/JavaScript execution\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if [[ "$output" != *"NEXAOS_CHROME_DOM_JS_OK"* ]]; then
+        printf 'FAIL: %s Chrome did not return the expected rendered DOM marker\n%s\n' "$label" "$output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
+    PASSED=$((PASSED + 1))
+    printf 'PASS: %s Google Chrome stable x64 MSI install/headless DOM/JavaScript smoke\n' "$label"
+    return 0
+}
+
 run_real_app_suite() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     if [[ ! -d "$REAL_APP_DIR" || -L "$REAL_APP_DIR" ]]; then
         if [[ "$(printenv NEXAOS_REQUIRE_REAL_APPS 2>/dev/null || true)" == "1" ]]; then
             printf 'FAIL: required checksum-pinned real applications are not staged\n' >&2
-            TOTAL=$((TOTAL + 3)); FAILED=$((FAILED + 3))
+            if [[ "$suffix" == "x64" ]]; then
+                TOTAL=$((TOTAL + 4)); FAILED=$((FAILED + 4))
+            else
+                TOTAL=$((TOTAL + 3)); FAILED=$((FAILED + 3))
+            fi
         else
             record_optional_skip "$label 7-Zip real-app workflow" "CI-only app payload is not staged in the desktop image"
             record_optional_skip "$label Notepad++ real GUI workflow" "CI-only app payload is not staged in the desktop image"
@@ -780,6 +858,7 @@ run_real_app_suite() {
     run_real_app_7zip "$label" "$prefix" "$architecture" "$suffix" || true
     run_real_app_notepadpp "$label" "$prefix" "$architecture" "$suffix" || true
     run_real_app_sumatra "$label" "$prefix" "$architecture" "$suffix" || true
+    run_real_app_chrome "$label" "$prefix" "$architecture" "$suffix" || true
 }
 
 run_dxvk_program() {
@@ -1236,7 +1315,7 @@ printf 'NexaOS Compatibility Test Lab\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Scope: 52 project-owned PE test programs, 4 owned test DLLs, 4 fixed GUI helpers, 2 MSI packages, and 8 checksum-pinned real-app checks in CI; no user-selected EXE/MSI files\n'
+printf 'Scope: 52 project-owned PE test programs, 4 owned test DLLs, 4 fixed GUI helpers, 2 owned MSI fixtures, 8 checksum-pinned real-app checks, and 1 Google Authenticode-verified Chrome MSI smoke in CI; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
