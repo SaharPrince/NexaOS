@@ -966,7 +966,7 @@ HTML
 run_real_app_libreoffice() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     local installer="$REAL_APP_DIR/Libreoffice_26.8.3_Win_x86-64.msi"
-    local app_path="$prefix/drive_c/Program Files/LibreOffice/program/soffice.exe"
+    local app_path="$prefix/drive_c/Program Files/LibreOffice/program/soffice.com"
     local work_dir="$prefix/drive_c/NexaOSCompat"
     local output_dir="$work_dir/libreoffice-output"
     local calc_output_dir="$work_dir/libreoffice-calc-output"
@@ -1052,7 +1052,7 @@ run_real_app_libreoffice() {
 
 run_real_app_openttd() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
-    local archive="$REAL_APP_DIR/openttd-15.3-windows-winx$suffix.zip"
+    local archive="$REAL_APP_DIR/openttd-15.3-windows-winx${suffix#x}.zip"
     local graphics_archive="$REAL_APP_DIR/opengfx-8.0-all.zip"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/openttd-15.3-$suffix"
     local app_path app_dir app_relative app_relative_win app_win_path window_helper output log_path graphics_unpack
