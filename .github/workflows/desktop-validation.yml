@@ -1,0 +1,190 @@
+name: NexaOS desktop validation (no ISO)
+
+on:
+  pull_request:
+    paths:
+      - "desktop/live-build/**"
+      - "desktop/nexaos-welcome/**"
+      - "desktop/session-smoke/**"
+      - "scripts/check_live_session.py"
+      - "scripts/qemu_send_boot_key.py"
+      - "scripts/tests/**"
+      - "scripts/validate-desktop-config.py"
+      - "engine/desktop-shell/**"
+      - "engine/nexa-compat/**"
+      - "engine/windows-compat/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/build-live-image.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/test-wine-compatibility.sh"
+      - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-vkd3d-proton-runtime.sh"
+      - "scripts/fetch-umu-runtime.sh"
+      - "scripts/nexaos-runtime-repair.sh"
+      - "scripts/test-nexa-inspect-smoke.py"
+      - "scripts/smoke-boot-live-image.sh"
+      - ".github/workflows/desktop-validation.yml"
+      - ".github/workflows/desktop-image.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexaos-desktop-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate-desktop:
+    name: Validate desktop integration without building an ISO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y python3-pyqt6
+
+      - name: Validate scripts, Python modules, package list, and desktop assets
+        run: |
+          bash -n scripts/build-live-image.sh
+          bash -n scripts/smoke-boot-live-image.sh
+          bash -n scripts/test-wine-compatibility.sh
+          bash -n scripts/build-wine-compatibility-fixtures.sh
+          bash -n scripts/run-wine-compatibility-fixtures.sh
+          bash -n scripts/fetch-wine-mono-runtime.sh
+          bash -n scripts/fetch-vkd3d-proton-runtime.sh
+          bash -n scripts/fetch-umu-runtime.sh
+          bash -n scripts/nexaos-runtime-repair.sh
+          sh -n desktop/session-smoke/nexaos-session-smoke-launcher.sh
+          sh -n desktop/session-smoke/nexaos-session-smoke-system-diagnostic.sh
+          python3 -m py_compile \
+            desktop/nexaos-welcome/nexaos_welcome.py \
+            desktop/nexaos-welcome/nexaos_file_browser.py \
+            desktop/nexaos-welcome/nexaos_task_manager.py \
+            desktop/nexaos-welcome/nexaos_compatibility.py \
+            desktop/nexaos-welcome/nexaos_ntsync.py \
+            desktop/nexaos-welcome/nexaos_compatibility_lab.py \
+            desktop/nexaos-welcome/nexaos_anticheat_catalog.py \
+            desktop/nexaos-welcome/nexaos_known_app_profiles.py \
+            desktop/nexaos-welcome/nexaos_anticheat_readiness.py \
+            desktop/nexaos-welcome/nexaos_prefix_manager.py \
+            desktop/nexaos-welcome/nexaos_compat_runtime.py \
+            desktop/nexaos-welcome/nexaos_runtime_manager.py \
+            desktop/nexaos-welcome/nexaos_app_inspector.py \
+            desktop/nexaos-welcome/nexaos_compat_launchers.py \
+            desktop/nexaos-welcome/nexaos_umu_database.py \
+            desktop/session-smoke/nexaos-session-smoke.py \
+            scripts/check_live_session.py \
+            scripts/qemu_send_boot_key.py \
+            scripts/test-nexa-inspect-smoke.py
+          python3 scripts/validate-desktop-config.py
+          python3 scripts/update-anti-cheat-catalogue.py --check
+          test -s desktop/nexaos-welcome/nexaos_compatibility.py
+          test -s desktop/nexaos-welcome/nexaos_ntsync.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_ntsync.py
+          test -s desktop/nexaos-welcome/nexaos_compatibility_lab.py
+          test -s desktop/nexaos-welcome/nexaos_anticheat_catalog.py
+          test -s desktop/nexaos-welcome/nexaos_anticheat_readiness.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_anticheat_catalog.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_known_app_profiles.py
+          test -s data/anti-cheat/are-we-anti-cheat-yet.json
+          test -s data/anti-cheat/ARE-WE-ANTI-CHEAT-YET-MIT-LICENSE.txt
+          test -s desktop/nexaos-welcome/tests/test_nexaos_compatibility_lab.py
+          test -s scripts/build-wine-compatibility-fixtures.sh
+          test -s scripts/run-wine-compatibility-fixtures.sh
+          test -s scripts/fetch-wine-mono-runtime.sh
+          test -s scripts/fetch-vkd3d-proton-runtime.sh
+          test -s scripts/fetch-umu-runtime.sh
+          test -s scripts/nexaos-runtime-repair.sh
+          test -s scripts/test-nexa-inspect-smoke.py
+          test -s desktop/nexaos-welcome/nexaos_prefix_manager.py
+          test -s desktop/nexaos-welcome/nexaos_compat_runtime.py
+          test -s desktop/nexaos-welcome/nexaos_runtime_manager.py
+          test -s desktop/nexaos-welcome/nexaos_app_inspector.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_app_inspector.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_runtime_manager.py
+          test -s desktop/nexaos-welcome/nexaos_compat_launchers.py
+          test -s desktop/nexaos-welcome/nexaos_umu_database.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_umu_database.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_compat_launchers.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_compat_runtime.py
+          test -s desktop/nexaos-welcome/nexaos_windows_apps.py
+          test -s desktop/nexaos-welcome/tests/test_nexaos_windows_apps.py
+          test -s engine/pe-inspector/src/main.rs
+          test -s engine/nexa-compat/src/main.rs
+          test -s engine/windows-compat/tests/fixtures/hello.c
+          test -s engine/windows-compat/tests/fixtures/dynamic_load_smoke.c
+          test -s engine/windows-compat/tests/fixtures/nexaos_dynamic_probe.c
+          test -s engine/windows-compat/tests/fixtures/win32_api_smoke.c
+          test -s engine/windows-compat/tests/fixtures/named_pipe_ipc_smoke.c
+          test -s engine/windows-compat/tests/fixtures/com_class_activation_smoke.c
+          test -s engine/windows-compat/tests/fixtures/dpapi_smoke.c
+          test -s engine/windows-compat/tests/fixtures/winhttp_loopback_smoke.c
+          test -s engine/windows-compat/tests/fixtures/wininet_loopback_smoke.c
+          test -s engine/windows-compat/tests/fixtures/cryptoapi_sha256_smoke.c
+          test -s engine/windows-compat/tests/fixtures/certificate_tls_policy_smoke.c
+          test -s engine/windows-compat/tests/fixtures/cng_rsa_signature_smoke.c
+          test -s engine/windows-compat/tests/fixtures/scm_readonly_smoke.c
+          test -s engine/windows-compat/tests/fixtures/schannel_client_hello_smoke.c
+          test -s engine/windows-compat/tests/fixtures/schannel_full_handshake_smoke.c
+          test -s engine/windows-compat/tests/fixtures/win32_gui_smoke.c
+          test -s engine/windows-compat/tests/fixtures/d3d9_smoke.c
+          test -s engine/windows-compat/tests/fixtures/d3d11_smoke.c
+          test -s engine/windows-compat/tests/fixtures/dotnet_runtime_smoke.cs
+          test -s engine/windows-compat/tests/fixtures/nexaos-msi-smoke.wxs
+          test -s engine/windows-compat/tests/fixtures/nexaos-msi-marker.txt
+          grep -Fxq 'curl' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'zstd' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'wine32:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'libgl1:i386' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'xvfb' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'xauth' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          grep -Fxq 'steam-installer' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+          awk 'NF && $1 !~ /^#/ { if ($1 == "!" || NF != 1) exit 1; count++ } END { if (count == 0) exit 1 }' desktop/live-build/config/package-lists/nexaos-desktop.list.chroot
+
+      - name: Run desktop and compatibility unit tests
+        env:
+          PYTHONPATH: desktop/nexaos-welcome
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m unittest discover -s desktop/nexaos-welcome/tests -v
+
+      - name: Build NexaCompat policy CLI
+        run: cargo build --locked --release -p nexa-compat --bin nexa-compat
+
+      - name: Build Nexa PE Inspector
+        run: cargo build --locked --release -p nexa-inspect --bin nexa-inspect
+
+      - name: Smoke-test read-only PE inspector CLI
+        run: target/release/nexa-inspect --help
+
+      - name: Run end-to-end PE32+ inspection smoke
+        run: python3 scripts/test-nexa-inspect-smoke.py "$GITHUB_WORKSPACE/target/release/nexa-inspect"
+
+      - name: Smoke-test NexaCompat desktop application planning
+        run: |
+          printf '%s' '{"protocol_version":1,"request":{"workload":"windows_application","graphics":"none","anti_cheat":"not_required"},"inventory":{"backends":[{"kind":"wine","wine_d3d_available":true,"dxvk_available":false,"vkd3d_proton_available":false}]}}' \
+            | target/release/nexa-compat plan \
+            | python3 -c 'import json,sys; result=json.load(sys.stdin); assert result["plan"]["status"] == "ready" and result["plan"]["launch_permitted"]'
+
+      - name: Build preview-only Rust desktop controller
+        run: cargo build --locked --release -p nexa-desktop-shell --bin nexa-desktop-controller
+
+      - name: Smoke-test NexaOS Welcome without opening a display
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 desktop/nexaos-welcome/nexaos_welcome.py --self-test
+
+      - name: Test session-report validation
+        env:
+          PYTHONPATH: scripts
+        run: python3 -m unittest discover -s scripts/tests -v

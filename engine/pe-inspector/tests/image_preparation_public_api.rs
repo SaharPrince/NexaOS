@@ -45,6 +45,8 @@ fn prepared_image_is_observable_through_read_only_public_accessors() {
     let catalogue = ExportCatalogue::new(Vec::new(), Default::default()).unwrap();
     let request = ImagePreparationRequest {
         input: &input,
+        importing_module: None,
+        api_set_schema: None,
         requested_image_base: 0x140000000,
         layout_limits: ImageLayoutLimits {
             max_image_size: 1024 * 1024,

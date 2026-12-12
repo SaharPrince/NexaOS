@@ -19,6 +19,19 @@ SESSION_SMOKE_DIAG_SCRIPT_STAGED=0
 SESSION_SMOKE_DIAG_SERVICE_STAGED=0
 SESSION_SMOKE_DIAG_WANTS_STAGED=0
 SESSION_SMOKE_UDEV_RULE_STAGED=0
+COMPAT_FIXTURES_DEST="$BUILD_DIR/config/includes.chroot/usr/share/nexaos/compat-tests"
+COMPAT_FIXTURES_STAGED=0
+WINE_MONO_DIRECTORY="$BUILD_DIR/config/includes.chroot/usr/share/wine/mono"
+WINE_MONO_MSI="$WINE_MONO_DIRECTORY/wine-mono-10.4.1-x86.msi"
+WINE_MONO_STAGED=0
+VKD3D_PROTON_DIRECTORY="$BUILD_DIR/config/includes.chroot/usr/share/wine/vkd3d-proton"
+VKD3D_PROTON_RUNTIME="$VKD3D_PROTON_DIRECTORY/vkd3d-proton-3.2"
+VKD3D_PROTON_STAGED=0
+UMU_PACKAGE_DIRECTORY="$BUILD_DIR/config/packages.chroot"
+UMU_PACKAGE_NAME="python3-umu-launcher_1.4.4-1_amd64_debian-13.deb"
+UMU_PACKAGE_DEST="$UMU_PACKAGE_DIRECTORY/$UMU_PACKAGE_NAME"
+UMU_PACKAGE_STAGED=0
+UMU_PACKAGE_DIRECTORY_STAGED=0
 cleanup_session_smoke() {
     if [[ "$SESSION_SMOKE_SCRIPT_STAGED" == "1" ]]; then
         rm -f -- "$SESSION_SMOKE_SCRIPT_DEST"
@@ -41,10 +54,28 @@ cleanup_session_smoke() {
     if [[ "$SESSION_SMOKE_UDEV_RULE_STAGED" == "1" ]]; then
         rm -f -- "$SESSION_SMOKE_UDEV_RULE_DEST"
     fi
+    if [[ "$COMPAT_FIXTURES_STAGED" == "1" ]]; then
+        rm -f -- "$COMPAT_FIXTURES_DEST"/*.exe
+        rmdir -- "$COMPAT_FIXTURES_DEST" 2>/dev/null || true
+    fi
+    if [[ "$WINE_MONO_STAGED" == "1" ]]; then
+        rm -f -- "$WINE_MONO_MSI"
+        rmdir -- "$WINE_MONO_DIRECTORY" 2>/dev/null || true
+    fi
+    if [[ "$VKD3D_PROTON_STAGED" == "1" ]]; then
+        sudo rm -rf -- "$VKD3D_PROTON_RUNTIME"
+        rmdir -- "$VKD3D_PROTON_DIRECTORY" 2>/dev/null || true
+    fi
+    if [[ "$UMU_PACKAGE_STAGED" == "1" ]]; then
+        rm -f -- "$UMU_PACKAGE_DEST"
+    fi
+    if [[ "$UMU_PACKAGE_DIRECTORY_STAGED" == "1" ]]; then
+        rmdir -- "$UMU_PACKAGE_DIRECTORY" 2>/dev/null || true
+    fi
 }
 trap cleanup_session_smoke EXIT
 
-for command in lb sudo find sha256sum cargo; do
+for command in lb sudo find sha256sum cargo curl zstd dpkg-deb; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Required command not found: %s\n' "$command" >&2
         exit 1
@@ -56,7 +87,10 @@ if [[ ! -f "$BUILD_DIR/config/package-lists/nexaos-desktop.list.chroot" ]]; then
     exit 1
 fi
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py; do
+python3 "$ROOT_DIR/scripts/update-anti-cheat-catalogue.py" --check
+python3 "$ROOT_DIR/scripts/nexaos_anticheat_registry.py" --registry "$ROOT_DIR/data/anti-cheat/vendor-registry.json" --json > /dev/null
+
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_known_app_profiles.py nexaos_anticheat_readiness.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_runtime_manager.py nexaos_app_inspector.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
@@ -73,11 +107,126 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_task_manager.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_task_manager.py"
-# Build the small, preview-only Rust controller and stage it as a fixed system helper.
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compatibility.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compatibility.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compatibility_lab.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compatibility_lab.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_anticheat_catalog.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_anticheat_catalog.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_known_app_profiles.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_known_app_profiles.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_anticheat_readiness.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_anticheat_readiness.py"
+install -D -m 0755 \
+    "$ROOT_DIR/scripts/nexaos_anticheat_registry.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/bin/nexaos-anticheat-inspect"
+install -D -m 0644 \
+    "$ROOT_DIR/data/anti-cheat/vendor-registry.json" \
+    "$BUILD_DIR/config/includes.chroot/usr/share/nexaos/anti-cheat-vendors.json"
+install -D -m 0644 \
+    "$ROOT_DIR/data/anti-cheat/are-we-anti-cheat-yet.json" \
+    "$BUILD_DIR/config/includes.chroot/usr/share/nexaos/anti-cheat-games.json"
+install -D -m 0644 \
+    "$ROOT_DIR/data/anti-cheat/ARE-WE-ANTI-CHEAT-YET-MIT-LICENSE.txt" \
+    "$BUILD_DIR/config/includes.chroot/usr/share/doc/nexaos/ARE-WE-ANTI-CHEAT-YET-MIT-LICENSE.txt"
+install -D -m 0755 \
+    "$ROOT_DIR/scripts/run-wine-compatibility-fixtures.sh" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos-compatibility-test-runner"
+if [[ -e "$COMPAT_FIXTURES_DEST" || -L "$COMPAT_FIXTURES_DEST" ]]; then
+    printf "Refusing to overwrite an existing compatibility fixture staging directory.\n" >&2
+    exit 1
+fi
+install -d -m 0755 "$COMPAT_FIXTURES_DEST"
+COMPAT_FIXTURES_STAGED=1
+bash "$ROOT_DIR/scripts/build-wine-compatibility-fixtures.sh" "$COMPAT_FIXTURES_DEST"
+if [[ -L "$WINE_MONO_DIRECTORY" || -e "$WINE_MONO_MSI" || -L "$WINE_MONO_MSI" ]]; then
+    printf 'Refusing to overwrite an existing Wine Mono staging path.\n' >&2
+    exit 1
+fi
+install -d -m 0755 "$WINE_MONO_DIRECTORY"
+WINE_MONO_STAGED=1
+bash "$ROOT_DIR/scripts/fetch-wine-mono-runtime.sh" "$WINE_MONO_DIRECTORY"
+sudo chown root:root -- "$WINE_MONO_MSI"
+sudo chmod 0644 -- "$WINE_MONO_MSI"
+if [[ -e "$VKD3D_PROTON_DIRECTORY" || -L "$VKD3D_PROTON_DIRECTORY" ]]; then
+    printf "Refusing to overwrite an existing VKD3D-Proton staging directory.\n" >&2
+    exit 1
+fi
+install -d -m 0755 "$VKD3D_PROTON_DIRECTORY"
+VKD3D_PROTON_STAGED=1
+bash "$ROOT_DIR/scripts/fetch-vkd3d-proton-runtime.sh" "$VKD3D_PROTON_DIRECTORY"
+sudo chown -R root:root -- "$VKD3D_PROTON_RUNTIME"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_prefix_manager.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_prefix_manager.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compat_runtime.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compat_runtime.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_runtime_manager.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_runtime_manager.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_app_inspector.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_app_inspector.py"
+RUNTIME_FETCHERS_DEST="$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/runtime-fetchers"
+install -D -m 0644 \
+    "$ROOT_DIR/scripts/fetch-wine-mono-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-wine-mono-runtime.sh"
+install -D -m 0644 \
+    "$ROOT_DIR/scripts/fetch-vkd3d-proton-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-vkd3d-proton-runtime.sh"
+install -D -m 0644 \
+    "$ROOT_DIR/scripts/fetch-umu-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-umu-runtime.sh"
+install -D -m 0755 \
+    "$ROOT_DIR/scripts/nexaos-runtime-repair.sh" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos-runtime-repair"
+sudo chown root:root \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos-runtime-repair"
+sudo chown -R root:root -- "$RUNTIME_FETCHERS_DEST"
+sudo chmod 0644 \
+    "$RUNTIME_FETCHERS_DEST/fetch-wine-mono-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-vkd3d-proton-runtime.sh" \
+    "$RUNTIME_FETCHERS_DEST/fetch-umu-runtime.sh"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_compat_launchers.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_compat_launchers.py"
+install -D -m 0644 \
+    "$ROOT_DIR/desktop/nexaos-welcome/nexaos_windows_apps.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_windows_apps.py"
+
+# UMU is not in Debian 13 main; stage its pinned upstream Debian 13 package.
+# live-build installs local .deb files from config/packages.chroot.
+if [[ -e "$UMU_PACKAGE_DEST" || -L "$UMU_PACKAGE_DEST" ]]; then
+    printf "Refusing to overwrite an existing UMU package staging file.\n" >&2
+    exit 1
+fi
+if [[ ! -d "$UMU_PACKAGE_DIRECTORY" ]]; then
+    UMU_PACKAGE_DIRECTORY_STAGED=1
+fi
+install -d -m 0755 "$UMU_PACKAGE_DIRECTORY"
+UMU_PACKAGE_STAGED=1
+bash "$ROOT_DIR/scripts/fetch-umu-runtime.sh" "$UMU_PACKAGE_DIRECTORY"
+sudo chown root:root -- "$UMU_PACKAGE_DEST"
+sudo chmod 0644 -- "$UMU_PACKAGE_DEST"
+# Build the NexaCompat policy CLI and the existing preview-only desktop controller.
 (
     cd "$ROOT_DIR"
+    cargo build --locked --release -p nexa-compat --bin nexa-compat
+    cargo build --locked --release -p nexa-inspect --bin nexa-inspect
     cargo build --locked --release -p nexa-desktop-shell --bin nexa-desktop-controller
 )
+install -D -m 0755 \
+    "$ROOT_DIR/target/release/nexa-compat" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-compat"
+install -D -m 0755 \
+    "$ROOT_DIR/target/release/nexa-inspect" \
+    "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-inspect"
 install -D -m 0755 \
     "$ROOT_DIR/target/release/nexa-desktop-controller" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexa-desktop-controller"
@@ -92,7 +241,7 @@ sudo lb config \
     --mode debian \
     --distribution trixie \
     --architecture amd64 \
-    --archive-areas "main non-free-firmware" \
+    --archive-areas "main contrib non-free non-free-firmware" \
     --binary-image iso-hybrid \
     --debian-installer none \
     --apt-recommends false \

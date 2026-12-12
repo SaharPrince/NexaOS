@@ -1,0 +1,1399 @@
+{
+  "schema_version": 1,
+  "source": {
+    "project": "Are We Anti-Cheat Yet?",
+    "repository": "AreWeAntiCheatYet/AreWeAntiCheatYet",
+    "commit": "4e999a073a4da561b3aebfc68259fc08ed39ae08",
+    "retrieved_at": "2026-12-06",
+    "license": "MIT",
+    "source_url": "https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet/blob/master/games.json",
+    "tracked_games": 1167,
+    "distinct_source_labels": 68
+  },
+  "reviewed_at": "2026-12-12",
+  "methodology": [
+    "Community labels are discovery signals, not verified vendor identities or implementation descriptions.",
+    "Technical claims use primary vendor/platform documentation or clearly attributed statements by vendor engineering staff.",
+    "Linux support is classified per documented integration path. Publisher enablement is always title/build-specific.",
+    "Absence of documented Linux support is not treated as proof of an explicit vendor denial.",
+    "Unreviewed systems cannot authorize a protected launch."
+  ],
+  "systems": [
+    {
+      "id": "easy-anti-cheat",
+      "name": "Easy Anti-Cheat",
+      "operator": "Epic Games",
+      "community_labels": [
+        {
+          "label": "Easy Anti-Cheat",
+          "game_record_count": 373
+        }
+      ],
+      "community_record_occurrences": 373,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "eac-legacy-linux-client",
+          "name": "Legacy EAC Linux client module for Wine/Proton",
+          "protection_model": "A game-specific Linux client module integrated through the EAC SDK and the game's server-side validation. The matching client module is a vendor artifact.",
+          "linux_support": "publisher_opt_in_per_game_build",
+          "nexacompat_strategy": "Use shared UMU/Proton only when the publisher has enabled the Linux client module for the exact game build and ships the matching module.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "Publisher enables the Linux client platform for the SDK version used by the game.",
+            "The exact game build ships the matching Linux client module."
+          ],
+          "evidence": [
+            {
+              "authority": "vendor",
+              "title": "Epic EOS Anti-Cheat Interfaces — Linux Wine/Proton support",
+              "url": "https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/anti-cheat-interfaces"
+            },
+            {
+              "authority": "platform",
+              "title": "Valve Steamworks — Proton Anti-Cheat Support",
+              "url": "https://partner.steamgames.com/doc/steamhardware/proton"
+            }
+          ],
+          "notes": [
+            "Legacy EAC and EAC Linux v2 are different integration modes.",
+            "EAC presence alone does not prove Linux support."
+          ]
+        },
+        {
+          "id": "eac-linux-v2",
+          "name": "Easy Anti-Cheat Linux v2",
+          "protection_model": "Vendor-supported Linux host-integrity path using existing Linux security facilities, BPF LSM and an Epic-managed systemd service. Epic describes this path as not installing a Windows kernel anti-cheat driver.",
+          "linux_support": "initial_vendor_beta_pilot",
+          "nexacompat_strategy": "Integrate only through Epic's distribution-maintainer process and official vendor service; require host checks and exact title/build enablement.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "UEFI Secure Boot with an Epic-recognized signing-key chain.",
+            "Running kernel and modules signed by an accepted key.",
+            "TPM 2.0 and measured-boot evidence.",
+            "IOMMU enabled with passthrough disabled.",
+            "Kernel Lockdown integrity mode.",
+            "Kexec disabled and BPF LSM active.",
+            "Epic-provided systemd service installed through the supported game flow."
+          ],
+          "evidence": [
+            {
+              "authority": "vendor",
+              "title": "Epic — EAC Linux v2 requirements and security model",
+              "url": "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+            },
+            {
+              "authority": "vendor",
+              "title": "Epic — EAC Linux v2 brings Fortnite to Linux in Beta (December 2, 2026)",
+              "url": "https://onlineservices.epicgames.com/news/eac-linux-v2-brings-fortnite-to-linux-in-beta"
+            }
+          ],
+          "notes": [
+            "Fortnite is the initial live beta pilot as of December 2, 2026.",
+            "Local readiness checks are not Epic attestation."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "valve-anti-cheat-vac",
+      "name": "Valve Anti-Cheat (VAC)",
+      "operator": "Valve",
+      "community_labels": [
+        {
+          "label": "VAC",
+          "game_record_count": 150
+        },
+        {
+          "label": "Valve Anti-Cheat",
+          "game_record_count": 4
+        }
+      ],
+      "community_record_occurrences": 154,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "vac-proton-evidence",
+          "name": "Valve Anti-Cheat (VAC)",
+          "protection_model": "Reviewed Valve Proton guidance explains EAC and BattlEye configuration but does not provide blanket VAC-on-Proton certification or describe VAC implementation detail there.",
+          "linux_support": "not_separately_documented_in_reviewed_proton_guidance",
+          "nexacompat_strategy": "Do not infer VAC compatibility from EAC/BattlEye guidance. Require exact per-title evidence and repeatable game testing.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "Per-title Steam/Valve or publisher documentation.",
+            "A tested game build and Proton configuration."
+          ],
+          "evidence": [
+            {
+              "authority": "platform",
+              "title": "Valve Steamworks — Proton Anti-Cheat Support",
+              "url": "https://partner.steamgames.com/doc/steamhardware/proton"
+            }
+          ],
+          "notes": [
+            "Unverified is not the same as vendor-denied."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "nprotect-gameguard",
+      "name": "nProtect GameGuard",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "nProtect GameGuard",
+          "game_record_count": 131
+        }
+      ],
+      "community_record_occurrences": 131,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "xigncode3",
+      "name": "XIGNCODE3",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "XIGNCODE3",
+          "game_record_count": 86
+        }
+      ],
+      "community_record_occurrences": 86,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "battleye",
+      "name": "BattlEye",
+      "operator": "BattlEye",
+      "community_labels": [
+        {
+          "label": "BattlEye",
+          "game_record_count": 81
+        }
+      ],
+      "community_record_occurrences": 81,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "battleye-proton",
+          "name": "BattlEye Proton integration",
+          "protection_model": "Vendor-controlled game integration. Exact client/runtime configuration is coordinated per title with BattlEye or Valve.",
+          "linux_support": "per_title_manual_configuration",
+          "nexacompat_strategy": "Use UMU/Proton only after the exact title has completed the BattlEye/Valve configuration and its publisher build is verified.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "Title-specific configuration coordinated with Valve or BattlEye.",
+            "Record exact game build and Proton runtime."
+          ],
+          "evidence": [
+            {
+              "authority": "platform",
+              "title": "Valve Steamworks — Proton Anti-Cheat Support",
+              "url": "https://partner.steamgames.com/doc/steamhardware/proton"
+            }
+          ],
+          "notes": [
+            "BattlEye presence alone is not enough; configuration is title-specific."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "punkbuster",
+      "name": "PunkBuster",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Punkbuster",
+          "game_record_count": 3
+        },
+        {
+          "label": "PunkBuster",
+          "game_record_count": 65
+        }
+      ],
+      "community_record_occurrences": 68,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "x-trap",
+      "name": "X-Trap",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "X-Trap",
+          "game_record_count": 50
+        }
+      ],
+      "community_record_occurrences": 50,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "arkos",
+      "name": "Arkos",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Arkos",
+          "game_record_count": 40
+        }
+      ],
+      "community_record_occurrences": 40,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "anti-cheat-expert",
+      "name": "Anti-Cheat Expert",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Anti-Cheat Expert",
+          "game_record_count": 39
+        }
+      ],
+      "community_record_occurrences": 39,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "nexon-game-security",
+      "name": "Nexon Game Security",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Nexon Game Security",
+          "game_record_count": 22
+        }
+      ],
+      "community_record_occurrences": 22,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "ea-anticheat",
+      "name": "EA anticheat",
+      "operator": "Electronic Arts",
+      "community_labels": [
+        {
+          "label": "EA anticheat",
+          "game_record_count": 18
+        }
+      ],
+      "community_record_occurrences": 18,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "ea-javelin",
+          "name": "EA Javelin AntiCheat",
+          "protection_model": "EA's public support documentation describes a Windows installer, incompatible-driver checks, software denylisting and failures associated with unsigned or expired drivers. The cited help page does not disclose its complete internal architecture.",
+          "linux_support": "no_vendor_supported_linux_path_documented",
+          "nexacompat_strategy": "Do not emulate or replace EA's driver/security checks. Require an EA-supported Linux path before enabling protected titles.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "Use EA-managed installation and integrity checks as documented by EA.",
+            "Do not infer unpublished architecture from error messages."
+          ],
+          "evidence": [
+            {
+              "authority": "vendor",
+              "title": "EA Help — How to install and troubleshoot EA Javelin anticheat on PC",
+              "url": "https://help.ea.com/en/articles/platforms/pc-ea-anticheat/"
+            }
+          ],
+          "notes": [
+            "This profile deliberately does not claim Javelin is a kernel driver based only on the cited support page."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "sard",
+      "name": "SARD",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "SARD",
+          "game_record_count": 17
+        }
+      ],
+      "community_record_occurrences": 17,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "esl-wire",
+      "name": "ESL Wire",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "ESL Wire",
+          "game_record_count": 15
+        }
+      ],
+      "community_record_occurrences": 15,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "ahnlab-hackshield",
+      "name": "AhnLab HackShield",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "AhnLab HackShield",
+          "game_record_count": 13
+        }
+      ],
+      "community_record_occurrences": 13,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "faceit",
+      "name": "FACEIT",
+      "operator": "FACEIT / EFG",
+      "community_labels": [
+        {
+          "label": "FACEIT",
+          "game_record_count": 13
+        }
+      ],
+      "community_record_occurrences": 13,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "faceit-anticheat",
+          "name": "FACEIT Anti-Cheat",
+          "protection_model": "FACEIT documents a Windows-only anti-cheat and boot/platform integrity requirements including TPM, Secure Boot and hardware DMA isolation.",
+          "linux_support": "vendor_documentation_says_windows_10_11_only",
+          "nexacompat_strategy": "Do not present Wine/Proton as supported. Revisit if FACEIT publishes a Linux client and attestation contract.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "FACEIT currently documents Windows 10 and 11 as its supported anti-cheat platforms.",
+            "TPM 2.0 and Secure Boot are required by its published policy.",
+            "IOMMU/DMA-remapping requirements follow FACEIT's current security rollout."
+          ],
+          "evidence": [
+            {
+              "authority": "vendor",
+              "title": "FACEIT — What is FACEIT Anti-Cheat and how does it work?",
+              "url": "https://support.faceit.com/hc/en-us/articles/9394666828188-What-is-FACEIT-Anti-cheat-and-how-does-it-work"
+            },
+            {
+              "authority": "vendor",
+              "title": "FACEIT — Windows Security Requirements FAQ",
+              "url": "https://support.faceit.com/hc/en-us/articles/23117181142556-Windows-Security-Requirements-FAQ"
+            }
+          ],
+          "notes": [
+            "FACEIT's current support documentation says Linux and Mac versions are unavailable."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "fairfight",
+      "name": "FairFight",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "FairFight",
+          "game_record_count": 13
+        }
+      ],
+      "community_record_occurrences": 13,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "unknown-custom",
+      "name": "Unknown (Custom)",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Custom (Unknown)",
+          "game_record_count": 1
+        },
+        {
+          "label": "Unknown (Custom)",
+          "game_record_count": 12
+        }
+      ],
+      "community_record_occurrences": 13,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "warden",
+      "name": "Warden",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Warden",
+          "game_record_count": 12
+        }
+      ],
+      "community_record_occurrences": 12,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "neac-protect",
+      "name": "NEAC Protect",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "NEAC Protect",
+          "game_record_count": 9
+        }
+      ],
+      "community_record_occurrences": 9,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "denuvo-anti-cheat",
+      "name": "Denuvo Anti-Cheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Denuvo Anti-Cheat",
+          "game_record_count": 8
+        }
+      ],
+      "community_record_occurrences": 8,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "fredaikis-anti-cheat",
+      "name": "Fredaikis Anti-Cheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Fredaikis Anti-Cheat",
+          "game_record_count": 8
+        }
+      ],
+      "community_record_occurrences": 8,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "ricochet",
+      "name": "RICOCHET",
+      "operator": "Activision",
+      "community_labels": [
+        {
+          "label": "Ricochet",
+          "game_record_count": 1
+        },
+        {
+          "label": "RICOCHET",
+          "game_record_count": 7
+        }
+      ],
+      "community_record_occurrences": 8,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "ricochet-pc",
+          "name": "RICOCHET Anti-Cheat (PC)",
+          "protection_model": "Activision documents a multi-layered system combining server-side analytics/detections with a PC kernel-level driver for listed protected titles.",
+          "linux_support": "no_vendor_supported_linux_path_documented",
+          "nexacompat_strategy": "Keep titles requiring the Windows kernel driver unverified/blocked until Activision publishes an approved Linux path.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "Vendor-controlled PC kernel driver for affected titles.",
+            "Re-check individual title requirements against current Activision documentation."
+          ],
+          "evidence": [
+            {
+              "authority": "vendor",
+              "title": "Activision Support — RICOCHET Anti-Cheat overview",
+              "url": "https://support.activision.com/articles/ricochet-overview"
+            }
+          ],
+          "notes": [
+            "Server-side components do not replace the documented PC driver requirement."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "treyarch-anti-cheat",
+      "name": "Treyarch Anti-Cheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Treyarch Anti-Cheat",
+          "game_record_count": 7
+        }
+      ],
+      "community_record_occurrences": 7,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "anybrain",
+      "name": "AnyBrain",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "AnyBrain",
+          "game_record_count": 5
+        }
+      ],
+      "community_record_occurrences": 5,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "crackproof",
+      "name": "CrackProof",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Crackproof",
+          "game_record_count": 2
+        },
+        {
+          "label": "CrackProof",
+          "game_record_count": 3
+        }
+      ],
+      "community_record_occurrences": 5,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "my-games-anti-cheat",
+      "name": "MY.GAMES Anti-Cheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "MY.GAMES Anti-Cheat",
+          "game_record_count": 5
+        }
+      ],
+      "community_record_occurrences": 5,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "tenprotect",
+      "name": "TenProtect",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "TenProtect",
+          "game_record_count": 5
+        }
+      ],
+      "community_record_occurrences": 5,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "4game-guard-frost-security",
+      "name": "4game Guard / Frost Security",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "4game Guard / Frost Security",
+          "game_record_count": 4
+        }
+      ],
+      "community_record_occurrences": 4,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "active-anticheat",
+      "name": "Active Anticheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Active Anticheat",
+          "game_record_count": 4
+        }
+      ],
+      "community_record_occurrences": 4,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "equ8",
+      "name": "EQU8",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "EQU8",
+          "game_record_count": 4
+        }
+      ],
+      "community_record_occurrences": 4,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "mail-ru-anti-cheat",
+      "name": "Mail.ru Anti-Cheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Mail.ru Anti-Cheat",
+          "game_record_count": 4
+        }
+      ],
+      "community_record_occurrences": 4,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "netease-anti-cheat-expert",
+      "name": "NetEase Anti-Cheat Expert",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "NetEase Anti-Cheat Expert",
+          "game_record_count": 4
+        }
+      ],
+      "community_record_occurrences": 4,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "uncheater",
+      "name": "UNCHEATER",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Uncheater",
+          "game_record_count": 2
+        },
+        {
+          "label": "UNCHEATER",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 4,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "vanguard",
+      "name": "Vanguard",
+      "operator": "Riot Games",
+      "community_labels": [
+        {
+          "label": "Vanguard",
+          "game_record_count": 4
+        }
+      ],
+      "community_record_occurrences": 4,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "riot-vanguard",
+          "name": "Riot Vanguard",
+          "protection_model": "Riot describes a user-mode client, a kernel-mode driver and a platform-trust component. Riot says the driver validates system/memory integrity and the client trusts a recognized driver.",
+          "linux_support": "no_vendor_supported_linux_path_documented",
+          "nexacompat_strategy": "Keep protected titles unverified/blocked until Riot publishes and supports a Linux implementation. Do not translate or load the Windows kernel driver.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "The client/driver trust model is controlled by Riot; NexaOS cannot substitute its own driver and claim equivalence."
+          ],
+          "evidence": [
+            {
+              "authority": "vendor",
+              "title": "Riot Games — A Message About Vanguard From Security & Privacy Teams",
+              "url": "https://www.riotgames.com/en/news/a-message-about-vanguard-from-our-security-privacy-teams"
+            }
+          ],
+          "notes": [
+            "Public architecture descriptions do not authorize reconstructing proprietary internals."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "emac-lab",
+      "name": "EMAC LAB",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "EMAC LAB",
+          "game_record_count": 3
+        }
+      ],
+      "community_record_occurrences": 3,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "esportal",
+      "name": "Esportal",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Esportal",
+          "game_record_count": 3
+        }
+      ],
+      "community_record_occurrences": 3,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "mihoyo-protect",
+      "name": "miHoYo Protect",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "miHoYo Protect",
+          "game_record_count": 3
+        }
+      ],
+      "community_record_occurrences": 3,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "netease-yidun",
+      "name": "NetEase Yidun",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "NetEase Yidun",
+          "game_record_count": 3
+        }
+      ],
+      "community_record_occurrences": 3,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "scue4",
+      "name": "SCUE4",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "SCUE4",
+          "game_record_count": 3
+        }
+      ],
+      "community_record_occurrences": 3,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "anti-cheat-solution",
+      "name": "Anti-Cheat Solution",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Anti-Cheat Solution",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "esea",
+      "name": "ESEA",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "ESEA",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "hyperion",
+      "name": "Hyperion",
+      "operator": "Roblox",
+      "community_labels": [
+        {
+          "label": "Hyperion",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "roblox-hyperion",
+          "name": "Roblox Hyperion",
+          "protection_model": "A Roblox engineer publicly states that Hyperion's full feature set does not work under Wine because it relies on Windows behavior that Wine does not implement.",
+          "linux_support": "developer_states_full_feature_set_does_not_work_under_wine",
+          "nexacompat_strategy": "Do not disable, patch or weaken Hyperion. Require Roblox itself to support Linux before enabling the Windows Roblox client.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "Roblox-controlled Hyperion behavior and integrity protections remain intact."
+          ],
+          "evidence": [
+            {
+              "authority": "developer_statement",
+              "title": "Roblox Developer Forum — statement by Roblox engineer Bitdancer about Hyperion and Wine",
+              "url": "https://devforum.roblox.com/t/roblox-on-linux-everything-summarized-in-1-post-updated/3236696/42"
+            }
+          ],
+          "notes": [
+            "A launcher opening is not proof of protected gameplay compatibility."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "playstation-overlay",
+      "name": "PlayStation Overlay",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "PlayStation Overlay",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "proxima-game-anti-cheat",
+      "name": "Proxima Game Anti Cheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Proxima Game Anti Cheat",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "saberclaw",
+      "name": "Saberclaw",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Saberclaw",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "seasun-protect",
+      "name": "Seasun Protect",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Seasun Protect",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "violet",
+      "name": "VIOLET",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "VIOLET",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "wfsdrv",
+      "name": "WFSDrv",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "WFSDrv",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "zakynthos",
+      "name": "Zakynthos",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Zakynthos",
+          "game_record_count": 2
+        }
+      ],
+      "community_record_occurrences": 2,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "arbiter",
+      "name": "Arbiter",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Arbiter",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "cheat-blocker",
+      "name": "Cheat Blocker",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Cheat Blocker",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "enforcer",
+      "name": "Enforcer",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Enforcer",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "guardenac",
+      "name": "GuardenAC",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "GuardenAC",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "guardingpearsoftware-s-anti-cheat-pro",
+      "name": "GuardingPearSoftware's Anti Cheat Pro",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "GuardingPearSoftware's Anti Cheat Pro",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "ironshield",
+      "name": "IronShield",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "IronShield",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "ksophon",
+      "name": "KSophon",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "KSophon",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "netease-game-security",
+      "name": "NetEase Game Security",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "NetEase Game Security",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "packman",
+      "name": "Packman",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Packman",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "r6-shieldguard",
+      "name": "R6 ShieldGuard",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "R6 ShieldGuard",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "redkard",
+      "name": "RedKard",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "RedKard",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "roo-in-house-anti-cheat",
+      "name": "ROO In-House Anti-Cheat",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "ROO In-House Anti-Cheat",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "tavern",
+      "name": "Tavern",
+      "operator": "Not confirmed from primary documentation",
+      "community_labels": [
+        {
+          "label": "Tavern",
+          "game_record_count": 1
+        }
+      ],
+      "community_record_occurrences": 1,
+      "review_state": "community_discovery_only",
+      "modes": [],
+      "notes": [
+        "Present in the upstream community catalogue; vendor identity, architecture and Linux policy have not yet been verified from primary documentation.",
+        "Do not infer compatibility or publisher approval from this label."
+      ]
+    },
+    {
+      "id": "ubisoft-anti-cheat",
+      "name": "Ubisoft Anti-Cheat",
+      "operator": "Ubisoft",
+      "community_labels": [],
+      "community_record_occurrences": 0,
+      "review_state": "primary_source_reviewed",
+      "modes": [
+        {
+          "id": "ubisoft-anticheat",
+          "name": "Ubisoft Anti-Cheat",
+          "protection_model": "Ubisoft documents an in-house Windows kernel-mode driver and requires native 64-bit Windows with driver-signature enforcement and Code Integrity.",
+          "linux_support": "vendor_documentation_requires_native_windows",
+          "nexacompat_strategy": "Do not claim Wine/Proton compatibility under Ubisoft's currently documented requirements.",
+          "publisher_enablement_required": true,
+          "host_requirements": [
+            "Native Windows 10/11 installation per Ubisoft's published requirements.",
+            "Windows driver-signature enforcement and Code Integrity."
+          ],
+          "evidence": [
+            {
+              "authority": "vendor",
+              "title": "Ubisoft — Anti-Cheat",
+              "url": "https://www.ubisoft.com/en-us/company/social-impact/anti-cheat"
+            }
+          ],
+          "notes": [
+            "The cited requirements describe native Windows installation, not a Wine/Proton route."
+          ]
+        }
+      ],
+      "notes": []
+    }
+  ]
+}

@@ -1,4 +1,7 @@
-use crate::{ImageLayoutPlan, RelocationPlan};
+use crate::{
+    IatBindingError, IatBindingFailure, IatBindingLimits, IatPatchPlan, ImageLayoutPlan,
+    LoadedModule, RelocationPlan,
+};
 use std::fmt;
 
 /// Errors returned while creating a bounded, non-executable image buffer.
@@ -73,12 +76,191 @@ impl ImageBuffer {
     }
 }
 
+fn is_safe_module_name(name: &str) -> bool {
+    !name.chars().any(|character| {
+        character.is_control() || character == char::from(92) || matches!(character, '/' | ':')
+    })
+}
+
+/// Bind a validated symbolic IAT plan to addresses from an explicit loaded
+/// module map. All module ranges, export RVAs, destination slots, and overlaps
+/// are checked before the first image byte is changed. The image remains
+/// ordinary non-executable storage; this function does not map or run it.
+pub fn bind_image_imports(
+    image: &mut ImageBuffer,
+    plan: &IatPatchPlan,
+    loaded_modules: &[LoadedModule],
+    limits: IatBindingLimits,
+) -> Result<(), IatBindingError> {
+    let fail = |patch_index, failure| IatBindingError {
+        patch_index,
+        failure,
+    };
+    if image.bytes.is_empty() {
+        return Err(fail(None, IatBindingFailure::EmptyImage));
+    }
+    if loaded_modules.len() > limits.max_modules {
+        return Err(fail(None, IatBindingFailure::TooManyModules));
+    }
+    if plan.patches.len() > limits.max_patches {
+        return Err(fail(None, IatBindingFailure::TooManyPatches));
+    }
+
+    for (index, module) in loaded_modules.iter().enumerate() {
+        if module.name.is_empty() {
+            return Err(fail(None, IatBindingFailure::EmptyModuleName));
+        }
+        if module.name.len() > limits.max_module_name_bytes {
+            return Err(fail(None, IatBindingFailure::ModuleNameTooLong));
+        }
+        if !is_safe_module_name(&module.name) {
+            return Err(fail(None, IatBindingFailure::InvalidModuleName));
+        }
+        if module.base_address == 0
+            || module.image_size == 0
+            || module.base_address.checked_add(module.image_size).is_none()
+        {
+            return Err(fail(None, IatBindingFailure::InvalidModuleRange));
+        }
+        if loaded_modules[..index]
+            .iter()
+            .any(|previous| previous.name.eq_ignore_ascii_case(&module.name))
+        {
+            return Err(fail(None, IatBindingFailure::DuplicateModule));
+        }
+    }
+
+    let mut expected_pointer_width = None;
+    let mut pending_writes: Vec<(usize, [u8; 8], usize)> = Vec::new();
+    pending_writes
+        .try_reserve_exact(plan.patches.len())
+        .map_err(|_| fail(None, IatBindingFailure::AllocationFailed))?;
+    let mut destination_ranges: Vec<(usize, usize, usize)> = Vec::new();
+    destination_ranges
+        .try_reserve_exact(plan.patches.len())
+        .map_err(|_| fail(None, IatBindingFailure::AllocationFailed))?;
+
+    for (patch_index, patch) in plan.patches.iter().enumerate() {
+        if patch.import_library.is_empty() || patch.target_module.is_empty() {
+            return Err(fail(Some(patch_index), IatBindingFailure::EmptyModuleName));
+        }
+        if patch.import_library.len() > limits.max_module_name_bytes
+            || patch.target_module.len() > limits.max_module_name_bytes
+        {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::ModuleNameTooLong,
+            ));
+        }
+        if !is_safe_module_name(&patch.target_module) {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::InvalidModuleName,
+            ));
+        }
+        if !matches!(patch.pointer_width, 4 | 8) {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::UnsupportedPointerWidth {
+                    pointer_width: patch.pointer_width,
+                },
+            ));
+        }
+        if expected_pointer_width.is_some_and(|width| width != patch.pointer_width) {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::MixedPointerWidths,
+            ));
+        }
+        expected_pointer_width = Some(patch.pointer_width);
+        let pointer_width = usize::from(patch.pointer_width);
+        let destination_start = usize::try_from(patch.iat_rva)
+            .map_err(|_| fail(Some(patch_index), IatBindingFailure::DestinationOverflow))?;
+        let destination_end = destination_start
+            .checked_add(pointer_width)
+            .ok_or_else(|| fail(Some(patch_index), IatBindingFailure::DestinationOverflow))?;
+        if destination_end > image.bytes.len() {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::DestinationOutOfBounds,
+            ));
+        }
+
+        let mut matching_modules = loaded_modules
+            .iter()
+            .filter(|module| module.name.eq_ignore_ascii_case(&patch.target_module));
+        let module = matching_modules
+            .next()
+            .ok_or_else(|| fail(Some(patch_index), IatBindingFailure::MissingModule))?;
+        if matching_modules.next().is_some() {
+            return Err(fail(None, IatBindingFailure::DuplicateModule));
+        }
+        if u64::from(patch.function_rva) >= module.image_size {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::FunctionRvaOutOfBounds,
+            ));
+        }
+        let target_address = module
+            .base_address
+            .checked_add(u64::from(patch.function_rva))
+            .ok_or_else(|| fail(Some(patch_index), IatBindingFailure::TargetAddressOverflow))?;
+        let module_end = module
+            .base_address
+            .checked_add(module.image_size)
+            .ok_or_else(|| fail(None, IatBindingFailure::InvalidModuleRange))?;
+        if target_address >= module_end {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::FunctionRvaOutOfBounds,
+            ));
+        }
+        if pointer_width == 4 && module_end > u64::from(u32::MAX) + 1 {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::ModuleAddressWidthMismatch,
+            ));
+        }
+        if pointer_width == 4 && target_address > u64::from(u32::MAX) {
+            return Err(fail(
+                Some(patch_index),
+                IatBindingFailure::TargetAddressOverflow,
+            ));
+        }
+
+        let mut encoded_address = [0u8; 8];
+        encoded_address[..pointer_width]
+            .copy_from_slice(&target_address.to_le_bytes()[..pointer_width]);
+        pending_writes.push((destination_start, encoded_address, pointer_width));
+        destination_ranges.push((destination_start, destination_end, patch_index));
+    }
+
+    destination_ranges.sort_unstable_by_key(|(start, end, _)| (*start, *end));
+    for pair in destination_ranges.windows(2) {
+        if pair[1].0 < pair[0].1 {
+            return Err(fail(
+                Some(pair[1].2),
+                IatBindingFailure::OverlappingDestinations,
+            ));
+        }
+    }
+
+    // No allocation or fallible work remains: commit every pointer together.
+    for (destination, value, pointer_width) in pending_writes {
+        image.bytes[destination..destination + pointer_width]
+            .copy_from_slice(&value[..pointer_width]);
+    }
+    Ok(())
+}
+
 /// Failures while applying an image-relative base-relocation plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelocationApplyError {
     ImageSizeMismatch,
     TooManyPatches,
     EmptyPlanForRebase,
+    ImageBaseOutsideAddressSpace,
+    UnsupportedPointerWidth { pointer_width: u8 },
     TargetOutOfBounds { patch_index: usize },
     StalePlan { patch_index: usize },
     InvalidRelocatedValue { patch_index: usize },
@@ -94,6 +276,18 @@ impl fmt::Display for RelocationApplyError {
             }
             Self::TooManyPatches => write!(f, "relocation patch count exceeds application limit"),
             Self::EmptyPlanForRebase => write!(f, "rebasing plan contains no relocation patches"),
+            Self::ImageBaseOutsideAddressSpace => {
+                write!(
+                    f,
+                    "PE32 relocation image base exceeds the 32-bit address space"
+                )
+            }
+            Self::UnsupportedPointerWidth { pointer_width } => {
+                write!(
+                    f,
+                    "relocation plan uses unsupported pointer width {pointer_width}"
+                )
+            }
             Self::TargetOutOfBounds { patch_index } => {
                 write!(f, "relocation patch {patch_index} is outside the image")
             }
@@ -132,6 +326,18 @@ pub fn apply_base_relocations(
     if plan.preferred_image_base != plan.requested_image_base && plan.patches.is_empty() {
         return Err(RelocationApplyError::EmptyPlanForRebase);
     }
+    if !matches!(plan.pointer_width, 4 | 8) {
+        return Err(RelocationApplyError::UnsupportedPointerWidth {
+            pointer_width: plan.pointer_width,
+        });
+    }
+    let pointer_width = usize::from(plan.pointer_width);
+    if pointer_width == 4
+        && (plan.preferred_image_base > u64::from(u32::MAX)
+            || plan.requested_image_base > u64::from(u32::MAX))
+    {
+        return Err(RelocationApplyError::ImageBaseOutsideAddressSpace);
+    }
 
     let delta = plan
         .requested_image_base
@@ -146,13 +352,17 @@ pub fn apply_base_relocations(
         let start = usize::try_from(patch.target_rva)
             .map_err(|_| RelocationApplyError::TargetOutOfBounds { patch_index })?;
         let end = start
-            .checked_add(8)
+            .checked_add(pointer_width)
             .ok_or(RelocationApplyError::TargetOutOfBounds { patch_index })?;
         let current = image
             .bytes
             .get(start..end)
             .ok_or(RelocationApplyError::TargetOutOfBounds { patch_index })?;
-        let current_value = u64::from_le_bytes(current.try_into().unwrap());
+        let current_value = match pointer_width {
+            4 => u64::from(u32::from_le_bytes(current.try_into().unwrap())),
+            8 => u64::from_le_bytes(current.try_into().unwrap()),
+            _ => unreachable!("pointer width was validated above"),
+        };
         if current_value != patch.original_value {
             return Err(RelocationApplyError::StalePlan { patch_index });
         }
@@ -162,6 +372,7 @@ pub fn apply_base_relocations(
         } else {
             patch.original_value.checked_sub(delta)
         }
+        .filter(|value| pointer_width == 8 || *value <= u64::from(u32::MAX))
         .ok_or(RelocationApplyError::InvalidRelocatedValue { patch_index })?;
         if expected_value != patch.relocated_value {
             return Err(RelocationApplyError::InvalidRelocatedValue { patch_index });
@@ -171,7 +382,7 @@ pub fn apply_base_relocations(
 
     ranges.sort_unstable_by_key(|range| range.0);
     for pair in ranges.windows(2) {
-        if pair[1].0 < pair[0].0 + 8 {
+        if pair[1].0 < pair[0].0 + pointer_width {
             return Err(RelocationApplyError::OverlappingTargets {
                 patch_index: pair[1].1,
             });
@@ -182,7 +393,8 @@ pub fn apply_base_relocations(
     // This loop performs no allocation or fallible operation.
     for patch in &plan.patches {
         let start = patch.target_rva as usize;
-        image.bytes[start..start + 8].copy_from_slice(&patch.relocated_value.to_le_bytes());
+        let bytes = patch.relocated_value.to_le_bytes();
+        image.bytes[start..start + pointer_width].copy_from_slice(&bytes[..pointer_width]);
     }
     Ok(())
 }
@@ -698,6 +910,7 @@ mod tests {
 
     fn relocation_test_plan() -> RelocationPlan {
         RelocationPlan {
+            pointer_width: 8,
             preferred_image_base: 0x1400_0000,
             requested_image_base: 0x1500_0000,
             image_size: 0x2000,
@@ -714,6 +927,58 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn rejects_forged_pe32_plan_with_out_of_range_image_base() {
+        let mut image = ImageBuffer {
+            bytes: vec![0; 0x2000],
+        };
+        let plan = RelocationPlan {
+            pointer_width: 4,
+            preferred_image_base: 0x1_0000_0000,
+            requested_image_base: 0x0050_0000,
+            image_size: 0x2000,
+            patches: vec![crate::RelocationPatch {
+                target_rva: 0x1100,
+                original_value: 0x0040_1100,
+                relocated_value: 0x0050_1100,
+            }],
+        };
+        let before = image.as_slice().to_vec();
+
+        assert_eq!(
+            apply_base_relocations(&mut image, &plan),
+            Err(RelocationApplyError::ImageBaseOutsideAddressSpace)
+        );
+        assert_eq!(image.as_slice(), before);
+    }
+
+    #[test]
+    fn applies_highlow_relocation_patch_as_a_four_byte_value() {
+        let mut image = ImageBuffer {
+            bytes: vec![0; 0x2000],
+        };
+        image.bytes[0x1100..0x1104].copy_from_slice(&0x0040_1100u32.to_le_bytes());
+        let plan = RelocationPlan {
+            pointer_width: 4,
+            preferred_image_base: 0x0040_0000,
+            requested_image_base: 0x0050_0000,
+            image_size: 0x2000,
+            patches: vec![crate::RelocationPatch {
+                target_rva: 0x1100,
+                original_value: 0x0040_1100,
+                relocated_value: 0x0050_1100,
+            }],
+        };
+
+        apply_base_relocations(&mut image, &plan).unwrap();
+
+        assert_eq!(
+            u32::from_le_bytes(image.as_slice()[0x1100..0x1104].try_into().unwrap()),
+            0x0050_1100
+        );
+        assert_eq!(&image.as_slice()[0x1104..0x1108], &[0, 0, 0, 0]);
     }
 
     #[test]
@@ -797,5 +1062,225 @@ mod tests {
         plan.sections[0].zero_fill = None;
         plan.sections[0].mapped_size = 0;
         assert_invalid_population_plan(&plan);
+    }
+    fn iat_test_patch(iat_rva: u32, target_module: &str, function_rva: u32) -> crate::IatPatch {
+        crate::IatPatch {
+            import_library: "KERNEL32.dll".into(),
+            import_symbol: crate::ParsedImportSymbol::Name {
+                name: "ExitProcess".into(),
+                hint: 0,
+            },
+            iat_rva,
+            pointer_width: 8,
+            target_module: target_module.into(),
+            export_ordinal: 1,
+            function_rva,
+            forwarder_hops: 0,
+        }
+    }
+
+    fn iat_test_module(name: &str, base_address: u64, image_size: u64) -> LoadedModule {
+        LoadedModule {
+            name: name.into(),
+            base_address,
+            image_size,
+        }
+    }
+
+    #[test]
+    fn binds_imports_to_verified_loaded_module_addresses() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let plan = IatPatchPlan {
+            patches: vec![
+                iat_test_patch(0x100, "KERNELBASE.dll", 0x1234),
+                iat_test_patch(0x180, "USER32.dll", 0x2200),
+            ],
+        };
+        let modules = [
+            iat_test_module("kernelbase.DLL", 0x7ffb_0000_0000, 0x20000),
+            iat_test_module("user32.dll", 0x7ffa_0000_0000, 0x30000),
+        ];
+
+        bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default()).unwrap();
+
+        assert_eq!(
+            u64::from_le_bytes(image.as_slice()[0x100..0x108].try_into().unwrap()),
+            0x7ffb_0000_1234
+        );
+        assert_eq!(
+            u64::from_le_bytes(image.as_slice()[0x180..0x188].try_into().unwrap()),
+            0x7ffa_0000_2200
+        );
+        assert!(image.as_slice()[0..0x100].iter().all(|byte| *byte == 0xA5));
+    }
+
+    #[test]
+    fn binds_pe32_imports_using_four_byte_addresses() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let mut patch = iat_test_patch(0x200, "KERNELBASE.dll", 0x1234);
+        patch.pointer_width = 4;
+        let plan = IatPatchPlan {
+            patches: vec![patch],
+        };
+        let modules = [iat_test_module("kernelbase.dll", 0x7000_0000, 0x10000)];
+
+        bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default()).unwrap();
+
+        assert_eq!(
+            u32::from_le_bytes(image.as_slice()[0x200..0x204].try_into().unwrap()),
+            0x7000_1234
+        );
+        assert!(image.as_slice()[0x204..0x208]
+            .iter()
+            .all(|byte| *byte == 0xA5));
+    }
+
+    #[test]
+    fn rejects_pe32_module_ranges_that_cross_the_32_bit_address_space() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let before = image.as_slice().to_vec();
+        let mut patch = iat_test_patch(0x200, "KERNELBASE.dll", 0x1000);
+        patch.pointer_width = 4;
+        let plan = IatPatchPlan {
+            patches: vec![patch],
+        };
+        let modules = [iat_test_module("kernelbase.dll", 0xffff_f000, 0x2000)];
+
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
+
+        assert_eq!(error.patch_index, Some(0));
+        assert_eq!(error.failure, IatBindingFailure::ModuleAddressWidthMismatch);
+        assert_eq!(image.as_slice(), before);
+    }
+
+    #[test]
+    fn rejects_mixed_pointer_widths_without_modifying_the_image() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let before = image.as_slice().to_vec();
+        let mut pe32 = iat_test_patch(0x180, "KERNELBASE.dll", 0x1238);
+        pe32.pointer_width = 4;
+        let plan = IatPatchPlan {
+            patches: vec![iat_test_patch(0x100, "KERNELBASE.dll", 0x1234), pe32],
+        };
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
+
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
+
+        assert_eq!(error.patch_index, Some(1));
+        assert_eq!(error.failure, IatBindingFailure::MixedPointerWidths);
+        assert_eq!(image.as_slice(), before);
+    }
+
+    #[test]
+    fn missing_later_module_leaves_all_iat_slots_unchanged() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let before = image.as_slice().to_vec();
+        let plan = IatPatchPlan {
+            patches: vec![
+                iat_test_patch(0x100, "KERNELBASE.dll", 0x1234),
+                iat_test_patch(0x180, "MISSING.dll", 0x2200),
+            ],
+        };
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
+
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
+
+        assert_eq!(error.patch_index, Some(1));
+        assert_eq!(error.failure, IatBindingFailure::MissingModule);
+        assert_eq!(image.as_slice(), before);
+    }
+
+    #[test]
+    fn rejects_out_of_range_export_rva_without_writing_any_slot() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let before = image.as_slice().to_vec();
+        let plan = IatPatchPlan {
+            patches: vec![iat_test_patch(0x100, "KERNELBASE.dll", 0x20000)],
+        };
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
+
+        let error = bind_image_imports(&mut image, &plan, &modules, IatBindingLimits::default())
+            .unwrap_err();
+
+        assert_eq!(error.patch_index, Some(0));
+        assert_eq!(error.failure, IatBindingFailure::FunctionRvaOutOfBounds);
+        assert_eq!(image.as_slice(), before);
+    }
+
+    #[test]
+    fn rejects_duplicate_destinations_and_duplicate_module_names_atomically() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let before = image.as_slice().to_vec();
+        let duplicate_slots = IatPatchPlan {
+            patches: vec![
+                iat_test_patch(0x100, "KERNELBASE.dll", 0x1234),
+                iat_test_patch(0x104, "KERNELBASE.dll", 0x1238),
+            ],
+        };
+        let modules = [iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000)];
+        let error = bind_image_imports(
+            &mut image,
+            &duplicate_slots,
+            &modules,
+            IatBindingLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.patch_index, Some(1));
+        assert_eq!(error.failure, IatBindingFailure::OverlappingDestinations);
+        assert_eq!(image.as_slice(), before);
+
+        let duplicate_modules = [
+            iat_test_module("kernelbase.dll", 0x7ffb_0000_0000, 0x20000),
+            iat_test_module("KERNELBASE.DLL", 0x7ffb_1000_0000, 0x20000),
+        ];
+        let error = bind_image_imports(
+            &mut image,
+            &IatPatchPlan {
+                patches: Vec::new(),
+            },
+            &duplicate_modules,
+            IatBindingLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.failure, IatBindingFailure::DuplicateModule);
+        assert_eq!(image.as_slice(), before);
+    }
+
+    #[test]
+    fn rejects_module_address_range_overflow_before_binding() {
+        let mut image = ImageBuffer {
+            bytes: vec![0xA5; 0x400],
+        };
+        let before = image.as_slice().to_vec();
+        let modules = [iat_test_module("kernelbase.dll", u64::MAX - 8, 0x20)];
+        let error = bind_image_imports(
+            &mut image,
+            &IatPatchPlan {
+                patches: Vec::new(),
+            },
+            &modules,
+            IatBindingLimits::default(),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.failure, IatBindingFailure::InvalidModuleRange);
+        assert_eq!(image.as_slice(), before);
     }
 }

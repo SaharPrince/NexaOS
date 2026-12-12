@@ -7,12 +7,15 @@ preview image**, not an installer and not a release-ready operating system.
 
 - Debian 13 (Trixie), amd64.
 - Debian's maintained `task-lxqt-desktop` on its packaged X11 session.
+- Pinned VKD3D-Proton 3.2 runtime in Win32/Win64 forms, used only inside
+  the Compatibility Test Lab's disposable Wine prefixes.
 - APT recommendations disabled to avoid pulling in optional recommended
   applications such as office suites.
 - NetworkManager UI and a small initial set of common firmware packages.
 - Debian Live's standard live-user/session behavior.
-- No NexaOS Windows runtime, EXE association, executable launcher, custom
-  privileged service, third-party extension framework, or anti-cheat integration.
+- The current preview has no publisher-approved anti-cheat integration yet.
+  It does include an offline catalogue snapshot of community-reported game
+  anti-cheat status; this is not proof of publisher approval or NexaOS testing.
 
 The desktop is intentionally built from maintained distribution packages.
 LXQt's existing panel, file manager, settings center, themes, and layout options
@@ -26,7 +29,7 @@ On a supported Debian/Ubuntu build host with root-capable `sudo`, install:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends live-build debootstrap xorriso squashfs-tools
+sudo apt-get install --no-install-recommends live-build debootstrap xorriso squashfs-tools zstd
 ```
 
 From the repository root:
@@ -65,5 +68,9 @@ image to a host disk.
   redistribution terms. Review those terms before public distribution.
 - No arbitrary Windows PE file is executed, and anti-cheat behavior is not
   tested or modified.
+- VKD3D-Proton 3.2 needs Vulkan 1.3 plus further device features and DXVK's
+  shared DXGI. Devices lacking them skip the D3D12 check; DLL presence alone
+  does not establish compatibility.
 - Do not add automatic login, privilege elevation, or security-setting changes
-  as a shortcut to desktop convenience.
+  as a shortcut to desktop convenience. Any anti-cheat gaming profile must be
+  separately selected and validated before it can be offered to users.

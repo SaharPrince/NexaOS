@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::fmt;
 
+mod apiset;
 mod iat_patch;
 mod image_buffer;
 mod image_layout;
@@ -9,13 +10,17 @@ mod relocation_metadata;
 mod relocation_plan;
 mod resolver;
 mod typed_metadata;
+pub use apiset::{
+    is_api_set_contract_name, ApiSetContractV6, ApiSetHostV6, ApiSetResolveError,
+    ApiSetSchemaError, ApiSetSchemaV6,
+};
 pub use iat_patch::{
-    validate_iat_patch_plan, IatPatch, IatPatchPlan, IatPatchPlanError, IatPatchPlanFailure,
-    IatPatchPlanLimits,
+    validate_iat_patch_plan, IatBindingError, IatBindingFailure, IatBindingLimits, IatPatch,
+    IatPatchPlan, IatPatchPlanError, IatPatchPlanFailure, IatPatchPlanLimits, LoadedModule,
 };
 pub use image_buffer::{
-    allocate_image_buffer, apply_base_relocations, populate_image_buffer, ImageAllocationError,
-    ImageAllocator, ImageBuffer, RelocationApplyError, SystemImageAllocator,
+    allocate_image_buffer, apply_base_relocations, bind_image_imports, populate_image_buffer,
+    ImageAllocationError, ImageAllocator, ImageBuffer, RelocationApplyError, SystemImageAllocator,
 };
 pub use image_layout::{
     plan_image_layout, ImageCopyRange, ImageLayoutError, ImageLayoutLimits, ImageLayoutPlan,
@@ -33,9 +38,9 @@ pub use relocation_plan::{
     RelocationPlanFailure, RelocationPlanLimits,
 };
 pub use resolver::{
-    resolve_imports, ExportCatalogue, ExportCatalogueError, ExportCatalogueLimits, ExportLookup,
-    ExportLookupResult, ExportModule, ImportResolutionError, ImportResolutionFailure,
-    ImportResolutionLimits, ImportResolutionPlan, ResolvedImport,
+    resolve_imports, resolve_imports_with_api_sets, ExportCatalogue, ExportCatalogueError,
+    ExportCatalogueLimits, ExportLookup, ExportLookupResult, ExportModule, ImportResolutionError,
+    ImportResolutionFailure, ImportResolutionLimits, ImportResolutionPlan, ResolvedImport,
 };
 pub use typed_metadata::{
     typed_exports, typed_imports, ExportSymbol, ImportLibraryMetadata, ImportSymbol, MetadataError,
@@ -44,6 +49,7 @@ pub use typed_metadata::{
 const MAX_SECTIONS: usize = 96;
 const MAX_DIRECTORIES: usize = 16;
 const MAX_DEBUG_DIRECTORY_ENTRIES: usize = 4096;
+const MAX_DELAY_IMPORT_DESCRIPTORS: usize = 4096;
 const MAX_RELOCATION_BLOCKS: usize = 4096;
 const MAX_RELOCATION_ENTRIES: usize = 65_536;
 
@@ -65,6 +71,13 @@ pub struct PeReport {
     pub imports: Vec<ImportLibrary>,
     /// Lossless import metadata used by NCE-003. Legacy `imports` remains stable.
     pub import_metadata: Vec<ParsedImportLibrary>,
+    /// DLLs and symbols declared in the PE delay-load directory (directory 13).
+    pub delay_imports: Vec<ImportLibrary>,
+    /// Descriptor attributes, table RVAs and parsed delay-load symbols.
+    pub delay_import_metadata: Vec<ParsedDelayImportLibrary>,
+    /// CLR/COM descriptor metadata for managed PE images. Static metadata
+    /// cannot identify a precise .NET Framework target or installed runtime.
+    pub clr_runtime: Option<ClrRuntimeMetadata>,
     pub exports: Vec<String>,
     /// Complete export address/name tables when an export directory is present.
     pub export_metadata: Option<ParsedExportDirectory>,
@@ -154,6 +167,39 @@ pub struct ParsedImportLibrary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ParsedDelayImportLibrary {
+    pub name: String,
+    pub attributes: u32,
+    pub module_handle_rva: u32,
+    pub import_address_table_rva: u32,
+    pub import_name_table_rva: u32,
+    pub bound_import_address_table_rva: u32,
+    pub unload_information_table_rva: u32,
+    pub time_date_stamp: u32,
+    pub symbols: Vec<ParsedImportEntry>,
+}
+
+/// Read-only facts from IMAGE_COR20_HEADER and its CLR metadata root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClrRuntimeMetadata {
+    pub header_rva: u32,
+    pub header_size: u32,
+    pub major_runtime_version: u16,
+    pub minor_runtime_version: u16,
+    pub metadata_rva: u32,
+    pub metadata_size: u32,
+    pub metadata_version: String,
+    pub metadata_stream_count: u16,
+    pub flags: u32,
+    pub entry_point_token_or_rva: u32,
+    pub il_only: bool,
+    pub requires_32bit: bool,
+    pub prefers_32bit: bool,
+    pub strong_name_signed: bool,
+    pub native_entry_point: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExportFunctionSlot {
     /// Public PE ordinal: ordinal_base + function-table index.
     pub ordinal: u32,
@@ -217,6 +263,16 @@ fn cstr(d: &[u8], o: usize, available: usize, max: usize, w: &'static str) -> Re
     let end = b.iter().position(|x| *x == 0).ok_or(PeError::Invalid(w))?;
     Ok(String::from_utf8_lossy(&b[..end]).into_owned())
 }
+fn delay_address_to_rva(value: u32, rva_based: bool, image_base: u64) -> Result<u32> {
+    if value == 0 || rva_based {
+        return Ok(value);
+    }
+    let rva = u64::from(value)
+        .checked_sub(image_base)
+        .ok_or(PeError::Invalid("delay import VA precedes image base"))?;
+    u32::try_from(rva).map_err(|_| PeError::OutOfBounds("delay import VA-to-RVA conversion"))
+}
+
 fn ranges_overlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
     a_start < b_end && b_start < a_end
 }
@@ -244,6 +300,7 @@ fn dirname(i: usize) -> String {
         10 => "Load Config",
         12 => "IAT",
         13 => "Delay Import",
+        14 => "COM Descriptor",
         _ => "Other",
     }
     .into()
@@ -534,6 +591,121 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
     }
 
     let getdir = |i: usize| directories.iter().find(|x| x.index == i).cloned();
+
+    // IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR (14) points to IMAGE_COR20_HEADER.
+    // Read its CLR metadata root without loading the image or executing code.
+    let mut clr_runtime = None;
+    if let Some(directory) = getdir(14) {
+        if directory.address != 0 {
+            const CLR_HEADER_SIZE: usize = 72;
+            const MAX_CLR_VERSION_BYTES: usize = 256;
+            const MAX_CLR_METADATA_STREAMS: u16 = 64;
+
+            if (directory.size as usize) < CLR_HEADER_SIZE {
+                return Err(PeError::Invalid(
+                    "CLR header directory is smaller than IMAGE_COR20_HEADER",
+                ));
+            }
+            let (header_offset, _) = map_rva_range(directory.address, CLR_HEADER_SIZE)?;
+            let header_size = u32at(d, header_offset, "CLR header size")?;
+            if (header_size as usize) < CLR_HEADER_SIZE || header_size > directory.size {
+                return Err(PeError::Invalid("invalid CLR header size"));
+            }
+
+            let metadata_rva = u32at(d, header_offset + 8, "CLR metadata RVA")?;
+            let metadata_size = u32at(d, header_offset + 12, "CLR metadata size")?;
+            if metadata_rva == 0 || metadata_size == 0 {
+                return Err(PeError::Invalid("CLR header has no metadata directory"));
+            }
+            if metadata_size < 20 {
+                return Err(PeError::Invalid("CLR metadata root is truncated"));
+            }
+
+            let (metadata_offset, _) = map_rva_range(metadata_rva, metadata_size as usize)?;
+            if bytes(d, metadata_offset, 4, "CLR metadata signature")? != b"BSJB" {
+                return Err(PeError::Invalid("invalid CLR metadata signature"));
+            }
+            let version_length =
+                u32at(d, metadata_offset + 12, "CLR metadata version length")? as usize;
+            if version_length == 0
+                || version_length > MAX_CLR_VERSION_BYTES
+                || !version_length.is_multiple_of(4)
+            {
+                return Err(PeError::Invalid("invalid CLR metadata version length"));
+            }
+            let root_header_length = 16usize
+                .checked_add(version_length)
+                .and_then(|length| length.checked_add(4))
+                .ok_or(PeError::OutOfBounds("CLR metadata root header"))?;
+            if root_header_length > metadata_size as usize {
+                return Err(PeError::OutOfBounds("CLR metadata root header"));
+            }
+
+            let version_offset = metadata_offset
+                .checked_add(16)
+                .ok_or(PeError::OutOfBounds("CLR metadata version string"))?;
+            let version_region = bytes(
+                d,
+                version_offset,
+                version_length,
+                "CLR metadata version string",
+            )?;
+            let version_text_length =
+                version_region
+                    .iter()
+                    .position(|byte| *byte == 0)
+                    .ok_or(PeError::Invalid(
+                        "CLR metadata version string is not null terminated",
+                    ))?;
+            if version_text_length == 0
+                || version_region[version_text_length..]
+                    .iter()
+                    .any(|byte| *byte != 0)
+            {
+                return Err(PeError::Invalid("invalid CLR metadata version string"));
+            }
+            let metadata_version = std::str::from_utf8(&version_region[..version_text_length])
+                .map_err(|_| PeError::Invalid("CLR metadata version string is not UTF-8"))?;
+            if !metadata_version.is_ascii() {
+                return Err(PeError::Invalid("CLR metadata version string is not ASCII"));
+            }
+
+            let flags_offset = version_offset
+                .checked_add(version_length)
+                .ok_or(PeError::OutOfBounds("CLR metadata stream header"))?;
+            let _metadata_flags = u16at(d, flags_offset, "CLR metadata flags")?;
+            let metadata_stream_count = u16at(d, flags_offset + 2, "CLR metadata stream count")?;
+            if metadata_stream_count == 0 || metadata_stream_count > MAX_CLR_METADATA_STREAMS {
+                return Err(PeError::Invalid(
+                    "CLR metadata stream count exceeds safety limit",
+                ));
+            }
+
+            let flags = u32at(d, header_offset + 16, "CLR runtime flags")?;
+            clr_runtime = Some(ClrRuntimeMetadata {
+                header_rva: directory.address,
+                header_size,
+                major_runtime_version: u16at(d, header_offset + 4, "CLR runtime major version")?,
+                minor_runtime_version: u16at(d, header_offset + 6, "CLR runtime minor version")?,
+                metadata_rva,
+                metadata_size,
+                metadata_version: metadata_version.to_owned(),
+                metadata_stream_count,
+                flags,
+                entry_point_token_or_rva: u32at(
+                    d,
+                    header_offset + 20,
+                    "CLR entry point token or RVA",
+                )?,
+                il_only: flags & 0x0000_0001 != 0,
+                requires_32bit: flags & 0x0000_0002 != 0,
+                prefers_32bit: flags & 0x0002_0000 != 0,
+                strong_name_signed: flags & 0x0000_0008 != 0,
+                native_entry_point: flags & 0x0000_0010 != 0,
+            });
+        }
+    }
+
     let mut imports = Vec::new();
     let mut import_metadata = Vec::new();
     if let Some(x) = getdir(1) {
@@ -669,6 +841,207 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
             }
         }
     }
+
+    let mut delay_imports = Vec::new();
+    let mut delay_import_metadata = Vec::new();
+    if let Some(directory) = getdir(13) {
+        if directory.address != 0 {
+            const DESCRIPTOR_SIZE: usize = 32;
+            let directory_size = directory.size as usize;
+            if directory_size < DESCRIPTOR_SIZE || !directory_size.is_multiple_of(DESCRIPTOR_SIZE) {
+                return Err(PeError::Invalid(
+                    "delay import directory size is not a multiple of descriptor size",
+                ));
+            }
+            let descriptor_count = directory_size / DESCRIPTOR_SIZE;
+            if descriptor_count > MAX_DELAY_IMPORT_DESCRIPTORS {
+                return Err(PeError::Invalid(
+                    "delay import descriptor count exceeds safety limit",
+                ));
+            }
+            let (directory_offset, _) = map_rva_range(directory.address, directory_size)?;
+            let pointer_width = if magic == 0x20b { 8usize } else { 4usize };
+            let pointer_width_u8 = pointer_width as u8;
+            let mut terminated = false;
+
+            for index in 0..descriptor_count {
+                let offset = directory_offset
+                    .checked_add(
+                        index
+                            .checked_mul(DESCRIPTOR_SIZE)
+                            .ok_or(PeError::OutOfBounds("delay import descriptor offset"))?,
+                    )
+                    .ok_or(PeError::OutOfBounds("delay import descriptor offset"))?;
+                let attributes = u32at(d, offset, "delay import attributes")?;
+                let name_field = u32at(d, offset + 4, "delay import DLL name")?;
+                let module_handle_field = u32at(d, offset + 8, "delay import module handle")?;
+                let iat_field = u32at(d, offset + 12, "delay import IAT")?;
+                let int_field = u32at(d, offset + 16, "delay import INT")?;
+                let bound_iat_field = u32at(d, offset + 20, "delay import bound IAT")?;
+                let unload_iat_field = u32at(d, offset + 24, "delay import unload IAT")?;
+                let time_date_stamp = u32at(d, offset + 28, "delay import timestamp")?;
+
+                if attributes == 0
+                    && name_field == 0
+                    && module_handle_field == 0
+                    && iat_field == 0
+                    && int_field == 0
+                    && bound_iat_field == 0
+                    && unload_iat_field == 0
+                    && time_date_stamp == 0
+                {
+                    terminated = true;
+                    break;
+                }
+                if attributes & !1 != 0 {
+                    return Err(PeError::Invalid(
+                        "delay import descriptor has reserved attribute bits set",
+                    ));
+                }
+
+                // IMAGE_DELAYLOAD_DESCRIPTOR::Attributes bit 0 selects RVA
+                // fields. Legacy descriptors store 32-bit VAs instead.
+                let rva_based = attributes & 1 != 0;
+                let name_rva = delay_address_to_rva(name_field, rva_based, image_base)?;
+                let module_handle_rva =
+                    delay_address_to_rva(module_handle_field, rva_based, image_base)?;
+                let iat_rva = delay_address_to_rva(iat_field, rva_based, image_base)?;
+                let int_rva = delay_address_to_rva(int_field, rva_based, image_base)?;
+                let bound_iat_rva = delay_address_to_rva(bound_iat_field, rva_based, image_base)?;
+                let unload_iat_rva = delay_address_to_rva(unload_iat_field, rva_based, image_base)?;
+
+                if name_rva == 0 {
+                    return Err(PeError::Invalid("delay import descriptor has no DLL name"));
+                }
+                if iat_rva == 0 {
+                    return Err(PeError::Invalid("delay import descriptor has no IAT"));
+                }
+
+                let (name_offset, name_available) = map_rva_range(name_rva, 1)?;
+                let name = cstr(d, name_offset, name_available, 512, "delay import DLL name")?;
+                if name.is_empty() {
+                    return Err(PeError::Invalid(
+                        "delay import descriptor has an empty DLL name",
+                    ));
+                }
+
+                // Validate non-null referenced tables/slots before retaining
+                // their RVAs in the report.
+                if module_handle_rva != 0 {
+                    map_rva_range(module_handle_rva, pointer_width)?;
+                }
+                if bound_iat_rva != 0 {
+                    map_rva_range(bound_iat_rva, pointer_width)?;
+                }
+                if unload_iat_rva != 0 {
+                    map_rva_range(unload_iat_rva, pointer_width)?;
+                }
+
+                // Like IMAGE_IMPORT_DESCRIPTOR, a missing name table falls
+                // back to the IAT. The lookup table is parsed read-only.
+                let lookup_rva = if int_rva != 0 { int_rva } else { iat_rva };
+                let (mut lookup_offset, lookup_available) =
+                    map_rva_range(lookup_rva, pointer_width)?;
+                let (_, iat_available) = map_rva_range(iat_rva, pointer_width)?;
+                let thunk_count = (lookup_available / pointer_width)
+                    .min(iat_available / pointer_width)
+                    .min(4096);
+                let mut symbols = Vec::new();
+                let mut parsed_symbols = Vec::new();
+                let mut thunk_terminated = false;
+
+                for thunk_index in 0..thunk_count {
+                    let value = if pointer_width == 8 {
+                        u64at(d, lookup_offset, "delay import thunk")?
+                    } else {
+                        u32at(d, lookup_offset, "delay import thunk")? as u64
+                    };
+                    if value == 0 {
+                        thunk_terminated = true;
+                        break;
+                    }
+
+                    let ordinal_flag = if pointer_width == 8 {
+                        1u64 << 63
+                    } else {
+                        1u64 << 31
+                    };
+                    let thunk_delta = u32::try_from(thunk_index * pointer_width)
+                        .map_err(|_| PeError::OutOfBounds("delay import thunk RVA"))?;
+                    let symbol = if value & ordinal_flag != 0 {
+                        if value & (ordinal_flag - 1) & !0xffff != 0 {
+                            return Err(PeError::Invalid(
+                                "delay ordinal thunk has nonzero reserved bits",
+                            ));
+                        }
+                        let ordinal = (value & 0xffff) as u16;
+                        symbols.push(format!("ordinal:{}", ordinal));
+                        ParsedImportSymbol::Ordinal { ordinal }
+                    } else {
+                        let name_rva = u32::try_from(value).map_err(|_| {
+                            PeError::Invalid("delay import name RVA exceeds 32-bit range")
+                        })?;
+                        let (name_offset, name_length) = map_rva_range(name_rva, 3)?;
+                        let hint = u16at(d, name_offset, "delay import hint")?;
+                        let string_offset = name_offset
+                            .checked_add(2)
+                            .ok_or(PeError::OutOfBounds("delay import hint/name offset"))?;
+                        let symbol_name = cstr(
+                            d,
+                            string_offset,
+                            name_length - 2,
+                            512,
+                            "delay import symbol",
+                        )?;
+                        symbols.push(symbol_name.clone());
+                        ParsedImportSymbol::Name {
+                            name: symbol_name,
+                            hint,
+                        }
+                    };
+                    parsed_symbols.push(ParsedImportEntry {
+                        symbol,
+                        lookup_rva: lookup_rva
+                            .checked_add(thunk_delta)
+                            .ok_or(PeError::OutOfBounds("delay import lookup RVA"))?,
+                        iat_rva: iat_rva
+                            .checked_add(thunk_delta)
+                            .ok_or(PeError::OutOfBounds("delay import IAT RVA"))?,
+                        pointer_width: pointer_width_u8,
+                    });
+                    lookup_offset = lookup_offset
+                        .checked_add(pointer_width)
+                        .ok_or(PeError::OutOfBounds("delay import thunk offset"))?;
+                }
+                if !thunk_terminated {
+                    return Err(PeError::Invalid("unterminated delay import thunk table"));
+                }
+
+                delay_imports.push(ImportLibrary {
+                    name: name.clone(),
+                    symbols,
+                });
+                delay_import_metadata.push(ParsedDelayImportLibrary {
+                    name,
+                    attributes,
+                    module_handle_rva,
+                    import_address_table_rva: iat_rva,
+                    import_name_table_rva: int_rva,
+                    bound_import_address_table_rva: bound_iat_rva,
+                    unload_information_table_rva: unload_iat_rva,
+                    time_date_stamp,
+                    symbols: parsed_symbols,
+                });
+            }
+
+            if !terminated {
+                return Err(PeError::Invalid(
+                    "unterminated delay import descriptor table",
+                ));
+            }
+        }
+    }
+
     let mut exports = Vec::new();
     let mut export_metadata = None;
     if let Some(x) = getdir(0) {
@@ -953,6 +1326,9 @@ pub fn inspect(d: &[u8]) -> Result<PeReport> {
         directories,
         imports,
         import_metadata,
+        delay_imports,
+        delay_import_metadata,
+        clr_runtime,
         exports,
         export_metadata,
         relocation_blocks,
@@ -1063,6 +1439,86 @@ mod tests {
         b
     }
 
+    fn pe64_with_one_delay_import(attributes: u32) -> Vec<u8> {
+        let mut b = pe64();
+        let delay_dir = 0x98 + 112 + 13 * 8;
+        b[delay_dir..delay_dir + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        b[delay_dir + 4..delay_dir + 8].copy_from_slice(&64u32.to_le_bytes());
+
+        // One IMAGE_DELAYLOAD_DESCRIPTOR and its all-zero terminator.
+        b[0x200..0x204].copy_from_slice(&attributes.to_le_bytes());
+        b[0x204..0x208].copy_from_slice(&0x1040u32.to_le_bytes());
+        b[0x208..0x20c].copy_from_slice(&0x1050u32.to_le_bytes());
+        b[0x20c..0x210].copy_from_slice(&0x1070u32.to_le_bytes());
+        b[0x210..0x214].copy_from_slice(&0x1060u32.to_le_bytes());
+
+        b[0x240..0x24a].copy_from_slice(b"D3D12.dll\0");
+        // Delay import name table, IAT and hint/name record.
+        b[0x260..0x268].copy_from_slice(&0x1080u64.to_le_bytes());
+        b[0x268..0x270].copy_from_slice(&0u64.to_le_bytes());
+        b[0x270..0x278].copy_from_slice(&0u64.to_le_bytes());
+        b[0x280..0x294].copy_from_slice(&[
+            0, 0, b'D', b'3', b'D', b'1', b'2', b'C', b'r', b'e', b'a', b't', b'e', b'D', b'e',
+            b'v', b'i', b'c', b'e', 0,
+        ]);
+        b
+    }
+
+    fn pe32_with_one_va_based_delay_import() -> Vec<u8> {
+        let mut b = pe32();
+        let delay_dir = 0x98 + 96 + 13 * 8;
+        b[delay_dir..delay_dir + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        b[delay_dir + 4..delay_dir + 8].copy_from_slice(&64u32.to_le_bytes());
+
+        // Legacy descriptors with Attributes bit 0 clear store VAs.
+        let image_base = 0x0040_0000u32;
+        b[0x204..0x208].copy_from_slice(&(image_base + 0x1040).to_le_bytes());
+        b[0x208..0x20c].copy_from_slice(&(image_base + 0x1050).to_le_bytes());
+        b[0x20c..0x210].copy_from_slice(&(image_base + 0x1070).to_le_bytes());
+        b[0x210..0x214].copy_from_slice(&(image_base + 0x1060).to_le_bytes());
+
+        b[0x240..0x24a].copy_from_slice(b"D3D12.dll\0");
+        // Delay INT entries keep the standard import thunk encoding (RVA),
+        // while the descriptor's address fields above use legacy VAs.
+        b[0x260..0x264].copy_from_slice(&0x1080u32.to_le_bytes());
+        b[0x264..0x268].copy_from_slice(&0u32.to_le_bytes());
+        b[0x270..0x274].copy_from_slice(&0u32.to_le_bytes());
+        b[0x280..0x294].copy_from_slice(&[
+            0, 0, b'D', b'3', b'D', b'1', b'2', b'C', b'r', b'e', b'a', b't', b'e', b'D', b'e',
+            b'v', b'i', b'c', b'e', 0,
+        ]);
+        b
+    }
+
+    fn pe_with_clr_metadata(pe32_image: bool) -> Vec<u8> {
+        let mut b = if pe32_image { pe32() } else { pe64() };
+        let directories_offset = if pe32_image { 0x98 + 96 } else { 0x98 + 112 };
+        let clr_directory = directories_offset + 14 * 8;
+        b[clr_directory..clr_directory + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        b[clr_directory + 4..clr_directory + 8].copy_from_slice(&72u32.to_le_bytes());
+
+        // IMAGE_COR20_HEADER (72 bytes).
+        b[0x200..0x204].copy_from_slice(&72u32.to_le_bytes());
+        b[0x204..0x206].copy_from_slice(&2u16.to_le_bytes());
+        b[0x206..0x208].copy_from_slice(&5u16.to_le_bytes());
+        b[0x208..0x20c].copy_from_slice(&0x1080u32.to_le_bytes());
+        b[0x20c..0x210].copy_from_slice(&0x50u32.to_le_bytes());
+        let flags = 0x0000_0001u32 | 0x0000_0002 | 0x0000_0008;
+        b[0x210..0x214].copy_from_slice(&flags.to_le_bytes());
+        b[0x214..0x218].copy_from_slice(&0x0600_0001u32.to_le_bytes());
+
+        // Minimal bounded CLR metadata root with one declared stream.
+        b[0x280..0x284].copy_from_slice(b"BSJB");
+        b[0x284..0x286].copy_from_slice(&1u16.to_le_bytes());
+        b[0x286..0x288].copy_from_slice(&1u16.to_le_bytes());
+        b[0x288..0x28c].copy_from_slice(&0u32.to_le_bytes());
+        b[0x28c..0x290].copy_from_slice(&12u32.to_le_bytes());
+        b[0x290..0x29c].copy_from_slice(b"v4.0.30319\0\0");
+        b[0x29c..0x29e].copy_from_slice(&0u16.to_le_bytes());
+        b[0x29e..0x2a0].copy_from_slice(&1u16.to_le_bytes());
+        b
+    }
+
     fn pe64_with_one_relocation_block(block_size: u32) -> Vec<u8> {
         let mut b = pe64();
         let reloc_dir = 0x98 + 112 + 5 * 8;
@@ -1126,6 +1582,146 @@ mod tests {
             ParsedImportSymbol::Ordinal { ordinal: 7 }
         );
         assert_eq!(report.import_metadata[0].symbols[0].pointer_width, 4);
+    }
+
+    #[test]
+    fn extracts_pe64_delay_load_library_and_symbol() {
+        let report = inspect(&pe64_with_one_delay_import(1)).unwrap();
+        assert!(report.imports.is_empty());
+        assert_eq!(report.delay_imports.len(), 1);
+        assert_eq!(report.delay_imports[0].name, "D3D12.dll");
+        assert_eq!(report.delay_imports[0].symbols, vec!["D3D12CreateDevice"]);
+        let metadata = &report.delay_import_metadata[0];
+        assert_eq!(metadata.attributes, 1);
+        assert_eq!(metadata.module_handle_rva, 0x1050);
+        assert_eq!(metadata.import_address_table_rva, 0x1070);
+        assert_eq!(metadata.import_name_table_rva, 0x1060);
+        assert_eq!(metadata.symbols[0].lookup_rva, 0x1060);
+        assert_eq!(metadata.symbols[0].iat_rva, 0x1070);
+        assert_eq!(metadata.symbols[0].pointer_width, 8);
+    }
+
+    #[test]
+    fn converts_legacy_va_based_pe32_delay_descriptors_to_rvas() {
+        let report = inspect(&pe32_with_one_va_based_delay_import()).unwrap();
+        assert_eq!(report.delay_imports[0].name, "D3D12.dll");
+        assert_eq!(report.delay_imports[0].symbols, vec!["D3D12CreateDevice"]);
+        let metadata = &report.delay_import_metadata[0];
+        assert_eq!(metadata.attributes, 0);
+        assert_eq!(metadata.module_handle_rva, 0x1050);
+        assert_eq!(metadata.import_address_table_rva, 0x1070);
+        assert_eq!(metadata.import_name_table_rva, 0x1060);
+        assert_eq!(metadata.symbols[0].pointer_width, 4);
+    }
+
+    #[test]
+    fn rejects_delay_load_descriptor_reserved_attribute_bits() {
+        assert!(matches!(
+            inspect(&pe64_with_one_delay_import(3)),
+            Err(PeError::Invalid(
+                "delay import descriptor has reserved attribute bits set"
+            ))
+        ));
+    }
+
+    #[test]
+    fn rejects_delay_load_directory_with_partial_descriptor() {
+        let mut b = pe64_with_one_delay_import(1);
+        let delay_dir = 0x98 + 112 + 13 * 8;
+        b[delay_dir + 4..delay_dir + 8].copy_from_slice(&65u32.to_le_bytes());
+        assert!(matches!(
+            inspect(&b),
+            Err(PeError::Invalid(
+                "delay import directory size is not a multiple of descriptor size"
+            ))
+        ));
+    }
+
+    #[test]
+    fn rejects_delay_load_descriptor_va_before_image_base() {
+        let mut b = pe32_with_one_va_based_delay_import();
+        b[0x204..0x208].copy_from_slice(&0x003f_ffffu32.to_le_bytes());
+        assert!(matches!(
+            inspect(&b),
+            Err(PeError::Invalid("delay import VA precedes image base"))
+        ));
+    }
+
+    #[test]
+    fn rejects_unterminated_delay_load_descriptor_table() {
+        let mut b = pe64_with_one_delay_import(1);
+        let descriptor = b[0x200..0x220].to_vec();
+        b[0x220..0x240].copy_from_slice(&descriptor);
+        assert!(matches!(
+            inspect(&b),
+            Err(PeError::Invalid(
+                "unterminated delay import descriptor table"
+            ))
+        ));
+    }
+
+    #[test]
+    fn extracts_clr_runtime_metadata_from_pe32_plus() {
+        let report = inspect(&pe_with_clr_metadata(false)).unwrap();
+        let clr = report.clr_runtime.unwrap();
+        assert_eq!(clr.header_rva, 0x1000);
+        assert_eq!(clr.header_size, 72);
+        assert_eq!(clr.major_runtime_version, 2);
+        assert_eq!(clr.minor_runtime_version, 5);
+        assert_eq!(clr.metadata_rva, 0x1080);
+        assert_eq!(clr.metadata_size, 0x50);
+        assert_eq!(clr.metadata_version, "v4.0.30319");
+        assert_eq!(clr.metadata_stream_count, 1);
+        assert_eq!(clr.flags, 0x0000_000b);
+        assert_eq!(clr.entry_point_token_or_rva, 0x0600_0001);
+        assert!(clr.il_only);
+        assert!(clr.requires_32bit);
+        assert!(!clr.prefers_32bit);
+        assert!(clr.strong_name_signed);
+        assert!(!clr.native_entry_point);
+    }
+
+    #[test]
+    fn extracts_clr_runtime_metadata_from_pe32() {
+        let report = inspect(&pe_with_clr_metadata(true)).unwrap();
+        assert_eq!(report.format, "PE32");
+        let clr = report.clr_runtime.unwrap();
+        assert_eq!(clr.metadata_version, "v4.0.30319");
+        assert!(clr.il_only);
+        assert!(clr.requires_32bit);
+    }
+
+    #[test]
+    fn rejects_clr_directory_smaller_than_cor20_header() {
+        let mut b = pe_with_clr_metadata(false);
+        let clr_directory = 0x98 + 112 + 14 * 8;
+        b[clr_directory + 4..clr_directory + 8].copy_from_slice(&64u32.to_le_bytes());
+        assert!(matches!(
+            inspect(&b),
+            Err(PeError::Invalid(
+                "CLR header directory is smaller than IMAGE_COR20_HEADER"
+            ))
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_clr_metadata_signature() {
+        let mut b = pe_with_clr_metadata(false);
+        b[0x280..0x284].copy_from_slice(b"NOPE");
+        assert!(matches!(
+            inspect(&b),
+            Err(PeError::Invalid("invalid CLR metadata signature"))
+        ));
+    }
+
+    #[test]
+    fn rejects_unbounded_clr_metadata_version_length() {
+        let mut b = pe_with_clr_metadata(false);
+        b[0x28c..0x290].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        assert!(matches!(
+            inspect(&b),
+            Err(PeError::Invalid("invalid CLR metadata version length"))
+        ));
     }
 
     #[test]

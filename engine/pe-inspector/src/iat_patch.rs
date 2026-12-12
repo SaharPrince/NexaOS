@@ -27,8 +27,8 @@ impl Default for IatPatchPlanLimits {
 
 /// One validated, symbolic IAT patch destination.
 ///
-/// The target is intentionally represented as a module name and RVA, not an
-/// absolute address. No image bytes are changed by this module.
+/// The target remains represented as a module name and RVA until a separate
+/// binding call receives an explicit, caller-verified loaded-module map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IatPatch {
     pub import_library: String,
@@ -57,6 +57,7 @@ pub enum IatPatchPlanFailure {
     EmptySymbolName,
     SymbolNameTooLong,
     UnsupportedPointerWidth { pointer_width: u8 },
+    MixedPointerWidths,
     DestinationOverflow,
     DestinationOutOfBounds,
     OverlappingDestinations,
@@ -91,10 +92,11 @@ fn fail(patch_index: Option<usize>, failure: IatPatchPlanFailure) -> IatPatchPla
 /// Validate every IAT destination against the importing image's mapped size.
 ///
 /// This function independently checks a public/forged resolution plan rather
-/// than trusting the resolver. It accepts only AMD64 eight-byte slots, checks
-/// complete destination ranges, and rejects duplicate or partially overlapping
-/// slots. It does not compute target virtual addresses: the target module's
-/// loaded base is not available at this stage.
+/// than trusting the resolver. It accepts consistent four-byte PE32 or
+/// eight-byte PE32+ slots, checks complete destination ranges, and rejects
+/// mixed-width, duplicate, or partially overlapping slots. It does not compute
+/// target virtual addresses: the target module's loaded base is not available
+/// at this stage.
 pub fn validate_iat_patch_plan(
     resolution: &ImportResolutionPlan,
     image_size: u64,
@@ -107,6 +109,7 @@ pub fn validate_iat_patch_plan(
         return Err(fail(None, IatPatchPlanFailure::TooManyPatches));
     }
 
+    let mut expected_pointer_width = None;
     let mut ranges: Vec<(u64, u64, usize)> = Vec::new();
     ranges
         .try_reserve_exact(resolution.imports.len())
@@ -129,7 +132,7 @@ pub fn validate_iat_patch_plan(
                 return Err(fail(Some(index), IatPatchPlanFailure::SymbolNameTooLong));
             }
         }
-        if import.pointer_width != 8 {
+        if !matches!(import.pointer_width, 4 | 8) {
             return Err(fail(
                 Some(index),
                 IatPatchPlanFailure::UnsupportedPointerWidth {
@@ -137,6 +140,11 @@ pub fn validate_iat_patch_plan(
                 },
             ));
         }
+
+        if expected_pointer_width.is_some_and(|width| width != import.pointer_width) {
+            return Err(fail(Some(index), IatPatchPlanFailure::MixedPointerWidths));
+        }
+        expected_pointer_width = Some(import.pointer_width);
 
         let start = u64::from(import.iat_rva);
         let end = start
@@ -178,6 +186,77 @@ pub fn validate_iat_patch_plan(
 
     Ok(IatPatchPlan { patches })
 }
+
+/// A caller-verified loaded module used to turn a symbolic export RVA into
+/// an address that fits the importing image's four-byte PE32 or eight-byte
+/// PE32+ import-address-table slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedModule {
+    pub name: String,
+    pub base_address: u64,
+    pub image_size: u64,
+}
+
+/// Resource limits for the final, caller-supplied module binding stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IatBindingLimits {
+    pub max_modules: usize,
+    pub max_patches: usize,
+    pub max_module_name_bytes: usize,
+}
+
+impl Default for IatBindingLimits {
+    fn default() -> Self {
+        Self {
+            max_modules: 256,
+            max_patches: 65_536,
+            max_module_name_bytes: 512,
+        }
+    }
+}
+
+/// Failure while binding symbolic imports to an explicit loaded-module map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IatBindingFailure {
+    EmptyImage,
+    TooManyModules,
+    TooManyPatches,
+    AllocationFailed,
+    EmptyModuleName,
+    ModuleNameTooLong,
+    InvalidModuleName,
+    DuplicateModule,
+    InvalidModuleRange,
+    MissingModule,
+    FunctionRvaOutOfBounds,
+    TargetAddressOverflow,
+    ModuleAddressWidthMismatch,
+    MixedPointerWidths,
+    UnsupportedPointerWidth { pointer_width: u8 },
+    DestinationOverflow,
+    DestinationOutOfBounds,
+    OverlappingDestinations,
+}
+
+/// Structured failure from an atomic IAT binding attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IatBindingError {
+    /// None denotes a module-map or plan-wide failure.
+    pub patch_index: Option<usize>,
+    pub failure: IatBindingFailure,
+}
+
+impl fmt::Display for IatBindingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "IAT binding failed at {:?}: {:?}",
+            self.patch_index, self.failure
+        )
+    }
+}
+
+impl std::error::Error for IatBindingError {}
 
 #[cfg(test)]
 mod tests {
@@ -257,17 +336,43 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_amd64_pointer_width() {
+    fn rejects_unsupported_pointer_widths() {
         let mut invalid = patch(0x100);
-        invalid.pointer_width = 4;
+        invalid.pointer_width = 3;
         let error =
             validate_iat_patch_plan(&plan(vec![invalid]), 0x200, IatPatchPlanLimits::default())
                 .unwrap_err();
 
         assert_eq!(
             error.failure,
-            IatPatchPlanFailure::UnsupportedPointerWidth { pointer_width: 4 }
+            IatPatchPlanFailure::UnsupportedPointerWidth { pointer_width: 3 }
         );
+    }
+
+    #[test]
+    fn accepts_pe32_four_byte_iat_slots() {
+        let mut pe32 = patch(0x100);
+        pe32.pointer_width = 4;
+        let validated =
+            validate_iat_patch_plan(&plan(vec![pe32]), 0x200, IatPatchPlanLimits::default())
+                .unwrap();
+
+        assert_eq!(validated.patches[0].pointer_width, 4);
+    }
+
+    #[test]
+    fn rejects_mixed_pe32_and_pe32_plus_pointer_widths() {
+        let mut pe32 = patch(0x110);
+        pe32.pointer_width = 4;
+        let error = validate_iat_patch_plan(
+            &plan(vec![patch(0x100), pe32]),
+            0x200,
+            IatPatchPlanLimits::default(),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.patch_index, Some(1));
+        assert_eq!(error.failure, IatPatchPlanFailure::MixedPointerWidths);
     }
 
     #[test]

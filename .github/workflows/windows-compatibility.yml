@@ -1,0 +1,370 @@
+name: Windows compatibility smoke
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "engine/windows-compat/**"
+      - "scripts/test-wine-compatibility.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-vkd3d-proton-runtime.sh"
+      - "scripts/fetch-real-app-compatibility-fixtures.sh"
+      - "scripts/fetch-umu-runtime.sh"
+      - "scripts/fetch-umu-proton-test-runtimes.sh"
+      - "scripts/test-umu-proton-compatibility.sh"
+      - ".github/workflows/windows-compatibility.yml"
+  pull_request:
+    paths:
+      - "engine/windows-compat/**"
+      - "scripts/test-wine-compatibility.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
+      - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-vkd3d-proton-runtime.sh"
+      - "scripts/fetch-real-app-compatibility-fixtures.sh"
+      - "scripts/fetch-umu-runtime.sh"
+      - "scripts/fetch-umu-proton-test-runtimes.sh"
+      - "scripts/test-umu-proton-compatibility.sh"
+      - ".github/workflows/windows-compatibility.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexaos-windows-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wine-smoke:
+    name: Wine 32-bit and 64-bit execution smoke
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install isolated Wine and Windows test compilers
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            build-essential \
+            ca-certificates \
+            cmake \
+            curl \
+            git \
+            libssl-dev \
+            openssl \
+            passwd \
+            zlib1g-dev \
+            util-linux \
+            wine \
+            wine64 \
+            wine32:i386 \
+            libgl1:i386 \
+            libglx-mesa0:i386 \
+            libgl1-mesa-dri:i386 \
+            mingw-w64 \
+            mono-mcs \
+            wixl \
+            xvfb \
+            xauth \
+            xfonts-base \
+            unzip \
+            dxvk \
+            dxvk-wine32:i386 \
+            dxvk-wine64:amd64 \
+            libvulkan1 \
+            libvulkan1:i386 \
+            mesa-vulkan-drivers \
+            mesa-vulkan-drivers:i386 \
+            vulkan-tools \
+            zstd
+
+      - name: Build pinned upstream osslsigncode 2.16 verifier
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/osslsigncode-source"
+          build_dir="$RUNNER_TEMP/osslsigncode-build"
+          source_commit="04c9aa7e50a6f7d0ccf0bfc1c657aa1054c6c798"
+
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/mtrojnar/osslsigncode.git
+          git -C "$source_dir" fetch --depth 1 origin "$source_commit"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
+          if [[ "$actual_commit" != "$source_commit" ]]; then
+            printf 'osslsigncode source commit mismatch: expected %s, got %s\n' "$source_commit" "$actual_commit" >&2
+            exit 1
+          fi
+
+          cmake -S "$source_dir" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build "$build_dir" --parallel 2
+          test -x "$build_dir/osslsigncode"
+          install -D -m 0755 "$build_dir/osslsigncode" /usr/local/bin/osslsigncode
+
+          verifier_version="$(/usr/local/bin/osslsigncode --version 2>&1)"
+          printf '%s\n' "$verifier_version"
+          if ! grep -Fq '2.16' <<< "$verifier_version"; then
+            printf 'Pinned osslsigncode verifier version mismatch.\n' >&2
+            exit 1
+          fi
+          test "$(command -v osslsigncode)" = "/usr/local/bin/osslsigncode"
+
+      - name: Fetch pinned Wine Mono 10.4.1 runtime
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-wine-mono-runtime.sh" /usr/share/wine/mono
+
+      - name: Fetch pinned VKD3D-Proton 3.2 runtime
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-vkd3d-proton-runtime.sh" /usr/share/wine/vkd3d-proton
+
+      - name: Build the fixed NexaOS-owned fixture payload
+        run: bash "$GITHUB_WORKSPACE/scripts/build-wine-compatibility-fixtures.sh" /usr/share/nexaos/compat-tests
+
+      - name: Run project-owned compatibility fixtures before external app downloads
+        run: |
+          set -o pipefail
+          useradd --create-home --uid 1001 nexaos-compat
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs"
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE/artifacts"
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
+            NEXAOS_SKIP_REAL_APPS=1 NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
+
+      - name: Fetch checksum-pinned real Windows applications for CI only
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-real-app-compatibility-fixtures.sh" /usr/share/nexaos/real-apps
+
+      - name: Run checksum-pinned real applications in the same unprivileged Wine prefixes
+        run: |
+          set -o pipefail
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
+            NEXAOS_REAL_APPS_ONLY=1 NEXAOS_REQUIRE_REAL_APPS=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee -a "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
+
+      - name: Upload Windows compatibility diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-windows-compatibility-logs-${{ github.run_id }}
+          path: |
+            artifacts/nexaos-windows-compatibility.log
+            artifacts/nexaos-windows-compatibility-logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+  umu-proton-smoke:
+    name: UMU-managed Proton execution smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install UMU dependencies and the restrictive Bubblewrap AppArmor profile
+        run: |
+          sudo dpkg --add-architecture i386
+
+          # The hosted Ubuntu image may include Microsoft's optional package feed.
+          # This smoke job uses only Ubuntu packages plus a checksum-pinned UMU .deb,
+          # so keep unrelated third-party feed availability out of this CI gate.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$source" ]] || continue
+            if sudo grep -qF "packages.microsoft.com" "$source"; then
+              sudo mv "$source" "${source}.nexaos-disabled"
+            fi
+          done
+
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            apparmor-profiles \
+            apparmor-utils \
+            bubblewrap \
+            ca-certificates \
+            curl \
+            fuse3 \
+            libgl1-mesa-dri:i386 \
+            libglx-mesa0:i386 \
+            libvulkan1 \
+            libvulkan1:i386 \
+            mesa-vulkan-drivers \
+            mesa-vulkan-drivers:i386 \
+            passwd \
+            util-linux \
+            xz-utils \
+            zstd \
+            gcc-mingw-w64-x86-64
+
+          profile_source="/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+          profile_target="/etc/apparmor.d/bwrap-userns-restrict"
+          if [[ ! -r "$profile_source" ]]; then
+            echo "The distro-provided restrictive Bubblewrap AppArmor profile is unavailable." >&2
+            exit 1
+          fi
+          sudo install -m 0644 "$profile_source" "$profile_target"
+          sudo apparmor_parser -r "$profile_target"
+
+      - name: Verify Bubblewrap namespace creation as an unprivileged user
+        run: |
+          sudo useradd --create-home --shell /bin/bash nexaos-umu
+          sudo -u nexaos-umu -- bwrap \
+            --unshare-user --unshare-pid --unshare-net \
+            --ro-bind / / --proc /proc --dev /dev \
+            /bin/true
+
+      - name: Fetch checksum-pinned UMU launcher package for Ubuntu 24.04
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-umu-runtime.sh" "$RUNNER_TEMP/umu-package" ubuntu-noble
+
+      - name: Install and verify the pinned UMU launcher
+        run: |
+          package="$RUNNER_TEMP/umu-package/python3-umu-launcher_1.4.4-1_amd64_ubuntu-noble.deb"
+          sudo apt-get install --no-install-recommends -y "$package"
+          test "$(dpkg-query -W -f='${Version}' python3-umu-launcher)" = "1.4.4-1"
+          test -x /usr/bin/umu-run
+          test "$(readlink -f /usr/bin/umu-run)" = "/usr/bin/umu-run"
+
+      - name: Stage only the UMU smoke inputs for the isolated test user
+        run: |
+          staged_root="/home/nexaos-umu/nexaos-smoke"
+          sudo install -d -o nexaos-umu -g nexaos-umu -m 0755 \
+            "$staged_root/scripts" \
+            "$staged_root/engine/windows-compat/tests/fixtures"
+          sudo install -o nexaos-umu -g nexaos-umu -m 0700 \
+            "$GITHUB_WORKSPACE/scripts/test-umu-proton-compatibility.sh" \
+            "$staged_root/scripts/test-umu-proton-compatibility.sh"
+          sudo install -o nexaos-umu -g nexaos-umu -m 0700 \
+            "$GITHUB_WORKSPACE/scripts/fetch-umu-proton-test-runtimes.sh" \
+            "$staged_root/scripts/fetch-umu-proton-test-runtimes.sh"
+          sudo install -o nexaos-umu -g nexaos-umu -m 0644 \
+            "$GITHUB_WORKSPACE/engine/windows-compat/tests/fixtures/umu_gui_smoke.c" \
+            "$staged_root/engine/windows-compat/tests/fixtures/umu_gui_smoke.c"
+          sudo -u nexaos-umu -- test -r "$staged_root/scripts/test-umu-proton-compatibility.sh"
+          sudo -u nexaos-umu -- test -r "$staged_root/scripts/fetch-umu-proton-test-runtimes.sh"
+          sudo -u nexaos-umu -- test -r "$staged_root/engine/windows-compat/tests/fixtures/umu_gui_smoke.c"
+
+      - name: Fetch pinned Proton and Steam Linux Runtime as the isolated test user
+        run: |
+          sudo -u nexaos-umu -- env -i \
+            HOME=/home/nexaos-umu \
+            PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+            LANG=C.UTF-8 \
+            LC_ALL=C.UTF-8 \
+            XDG_CONFIG_HOME=/home/nexaos-umu/.config \
+            XDG_CACHE_HOME=/home/nexaos-umu/.cache \
+            XDG_DATA_HOME=/home/nexaos-umu/.local/share \
+            bash -c 'cd "$HOME/nexaos-smoke" && exec bash "$HOME/nexaos-smoke/scripts/fetch-umu-proton-test-runtimes.sh"'
+
+      - name: Run real UMU-managed Proton prefix and PE execution smoke as an unprivileged user
+        run: |
+          # The GUI-subsystem fixture reports completion through Win32 file I/O and
+          # does not require a desktop display or console/stdout pipe.
+          sudo -u nexaos-umu -- env -i \
+            HOME=/home/nexaos-umu \
+            PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+            LANG=C.UTF-8 \
+            LC_ALL=C.UTF-8 \
+            XDG_CONFIG_HOME=/home/nexaos-umu/.config \
+            XDG_CACHE_HOME=/home/nexaos-umu/.cache \
+            XDG_DATA_HOME=/home/nexaos-umu/.local/share \
+            PROTON_USE_XALIA=0 \
+            bash -c 'cd "$HOME/nexaos-smoke" && exec bash "$HOME/nexaos-smoke/scripts/test-umu-proton-compatibility.sh"'
+
+  wine-11-curve-smoke:
+    name: Wine 11.0 extended CNG elliptic-curve smoke
+    runs-on: ubuntu-24.04
+    container: debian:sid-slim
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install signed Debian Wine 11.0 and both Windows architectures
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            ca-certificates \
+            passwd \
+            util-linux \
+            wine=11.0~repack-3 \
+            wine64=11.0~repack-3 \
+            wine32:i386=11.0~repack-3 \
+            mingw-w64
+
+          test "$(dpkg-query -W -f='${Version}' wine)" = "11.0~repack-3"
+          test "$(dpkg-query -W -f='${Version}' wine64)" = "11.0~repack-3"
+          test "$(dpkg-query -W -f='${Version}' wine32:i386)" = "11.0~repack-3"
+          command -v x86_64-w64-mingw32-gcc
+          command -v i686-w64-mingw32-gcc
+          wine --version
+
+      - name: Build the fixed extended CNG curve fixture for x86 and x64
+        run: |
+          source="$GITHUB_WORKSPACE/engine/windows-compat/tests/fixtures/cng_wine11_extended_curves_smoke.c"
+          x86_64-w64-mingw32-gcc -static -O2 "$source" -lbcrypt -o "$RUNNER_TEMP/cng-wine11-extended-x64.exe"
+          i686-w64-mingw32-gcc -static -O2 "$source" -lbcrypt -o "$RUNNER_TEMP/cng-wine11-extended-x86.exe"
+          test -s "$RUNNER_TEMP/cng-wine11-extended-x64.exe"
+          test -s "$RUNNER_TEMP/cng-wine11-extended-x86.exe"
+          chmod 0644 "$RUNNER_TEMP/cng-wine11-extended-x64.exe" "$RUNNER_TEMP/cng-wine11-extended-x86.exe"
+
+      - name: Run Wine 11.0 curve tests in isolated unprivileged prefixes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          useradd --create-home --uid 1001 nexaos-wine11
+
+          run_curve_fixture() {
+            local label="$1"
+            local architecture="$2"
+            local executable="$3"
+            local suffix="$4"
+            local prefix="/tmp/nexaos-wine11-$suffix"
+            local output
+
+            install -d -o nexaos-wine11 -g nexaos-wine11 -m 0700 "$prefix"
+            if ! runuser -u nexaos-wine11 -- env \
+              HOME=/home/nexaos-wine11 \
+              PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+              WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+              timeout 90s wineboot --init; then
+              echo "FAIL: $label Wine prefix initialization" >&2
+              return 1
+            fi
+
+            if ! output="$(runuser -u nexaos-wine11 -- env \
+              HOME=/home/nexaos-wine11 \
+              PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+              WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+              timeout 90s wine "$executable" 2>&1)"; then
+              printf 'FAIL: %s extended CNG fixture\n%s\n' "$label" "$output" >&2
+              return 1
+            fi
+
+            printf '%s\n' "$output"
+            if ! printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'NEXAOS_CNG_WINE11_EXTENDED_CURVES_OK'; then
+              echo "FAIL: $label did not emit the extended CNG success marker" >&2
+              return 1
+            fi
+            runuser -u nexaos-wine11 -- env \
+              HOME=/home/nexaos-wine11 \
+              PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+              WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+              wineserver -k >/dev/null 2>&1 || true
+            echo "PASS: $label Wine 11.0 extended CNG elliptic-curve suite"
+          }
+
+          run_curve_fixture "64-bit" win64 "$RUNNER_TEMP/cng-wine11-extended-x64.exe" x64
+          run_curve_fixture "32-bit" win32 "$RUNNER_TEMP/cng-wine11-extended-x86.exe" x86

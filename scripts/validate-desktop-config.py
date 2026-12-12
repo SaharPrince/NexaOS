@@ -107,6 +107,8 @@ def main() -> int:
     ]
     if any(len(entry.split()) != 1 for entry in package_entries):
         raise SystemExit("desktop package list entries must contain exactly one package name")
+    if any(entry.startswith("!") for entry in package_entries):
+        raise SystemExit("desktop package list must not contain command output that can pollute package selection")
     seen_packages: set[str] = set()
     duplicate_packages: set[str] = set()
     for package in package_entries:
@@ -121,12 +123,16 @@ def main() -> int:
         "qt6-svg-plugins", "fonts-noto-core", "lximage-qt", "lxqt-policykit",
         "lxqt-qtplugin", "lxqt-archiver", "featherpad", "pavucontrol-qt",
         "lxqt-powermanagement", "screengrab", "pcmanfm-qt-l10n", "qps",
+        "wine", "wine32:i386", "winetricks", "cabextract", "unzip",
+        "steam-installer", "steam-devices", "libglx-mesa0:i386",
+        "libgl1-mesa-dri:i386", "mesa-vulkan-drivers", "mesa-vulkan-drivers:i386",
+        "libvulkan1", "libvulkan1:i386",
     }
     missing_packages = required_packages - seen_packages
     if missing_packages:
         raise SystemExit(f"desktop package list is missing: {sorted(missing_packages)}")
 
-    print("NexaOS desktop defaults, wallpaper, menu icon, panel plugins, NexaOS Task Manager and upstream QPS launchers, SDDM LXQt autologin, non-blocking session diagnostics, and unique feature packages are valid.")
+    print("NexaOS desktop defaults, panel, session diagnostics, Wine/Steam/Proton packages, i386 setup, and unique package entries are valid.")
     return 0
 
 
