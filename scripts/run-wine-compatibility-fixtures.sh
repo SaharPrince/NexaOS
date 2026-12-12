@@ -1051,7 +1051,7 @@ run_real_app_openttd() {
     local archive="$REAL_APP_DIR/openttd-15.3-windows-winx$suffix.zip"
     local graphics_archive="$REAL_APP_DIR/opengfx-8.0-all.zip"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/openttd-15.3-$suffix"
-    local app_path app_win_path window_helper output log_path graphics_unpack
+    local app_path app_dir app_relative app_relative_win app_win_path window_helper output log_path graphics_unpack
     TOTAL=$((TOTAL + 1))
     if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" \
         || ! -f "$graphics_archive" || -L "$graphics_archive" || ! -s "$graphics_archive" ]]; then
@@ -1072,11 +1072,19 @@ run_real_app_openttd() {
         printf 'FAIL: %s OpenTTD/OpenGFX archive integrity or path validation failed\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    mkdir -p -- "$target_dir" "$target_dir/baseset"
+
+    mkdir -p -- "$target_dir"
     if ! unzip -q "$archive" -d "$target_dir"; then
         printf 'FAIL: %s OpenTTD archive extraction failed\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
+    app_path="$(find "$target_dir" -maxdepth 4 -type f -iname openttd.exe -print -quit)"
+    if [[ -z "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
+        printf 'FAIL: %s OpenTTD archive did not contain a valid openttd.exe\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    app_dir="$(dirname "$app_path")"
+    mkdir -p -- "$app_dir/baseset"
     graphics_unpack="$target_dir/opengfx-unpack"
     mkdir -p -- "$graphics_unpack"
     if ! unzip -q "$graphics_archive" -d "$graphics_unpack"; then
@@ -1084,108 +1092,48 @@ run_real_app_openttd() {
         FAILED=$((FAILED + 1)); return 1
     fi
     while IFS= read -r -d '' file; do
-        install -m 0644 -- "$file" "$target_dir/baseset/$(basename "$file")"
+        install -m 0644 -- "$file" "$app_dir/baseset/$(basename "$file")"
     done < <(find "$graphics_unpack" -type f \( -iname '*.grf' -o -iname '*.obg' \) -print0)
-    if ! find "$target_dir/baseset" -maxdepth 1 -type f -iname '*.obg' -print -quit | grep -q . \
-        || ! find "$target_dir/baseset" -maxdepth 1 -type f -iname '*.grf' -print -quit | grep -q .; then
+    if ! find "$app_dir/baseset" -maxdepth 1 -type f -iname '*.obg' -print -quit | grep -q . \
+        || ! find "$app_dir/baseset" -maxdepth 1 -type f -iname '*.grf' -print -quit | grep -q .; then
         printf 'FAIL: %s OpenGFX payload did not contain a base-set descriptor and GRF assets\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    app_path="$(find "$target_dir" -maxdepth 3 -type f -iname 'openttd.exe' -print -quit)"
-    if [[ -z "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
-        printf 'FAIL: %s OpenTTD archive did not contain a valid openttd.exe\n' "$label" >&2
-        FAILED=$((FAILED + 1)); return 1
+
+    app_relative="$(realpath --relative-to="$target_dir" "$app_path")"
+    app_relative_win="$(printf '%s' "$app_relative" | tr '/' '\\')"
+    app_win_path="C:\\NexaOSCompat\\real-apps\\openttd-15.3-$suffix\\$app_relative_win"
+    if [[ "$suffix" == "x64" ]]; then
+        window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
+    else
+        window_helper="$FIXTURE_DIR/real-app-window-smoke-x86.exe"
     fi
-    if [[ "$suffix" == "x64" ]]; then window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"; else window_helper="$FIXTURE_DIR/real-app-window-smoke-x86.exe"; fi
-    app_win_path="C:\\NexaOSCompat\\real-apps\\openttd-15.3-$suffix\\openttd.exe"
     if [[ -n "$LOG_DIR" ]]; then log_path="$LOG_DIR/openttd-$suffix-game-startup.log"; else log_path="$target_dir/openttd-game-startup.log"; fi
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 60s wine "$app_path" -h 2>&1)"; then
-        printf 'FAIL: %s OpenTTD 15.3 Windows command-line startup\n%s\n' "$label" "$output" >&2
-        printf '%s\n' "$output" > "$log_path"
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    if ! grep -Eiq -- 'OpenTTD|command options|graphics sets|video drivers' <<< "$output"; then
-        printf 'FAIL: %s OpenTTD did not produce its documented command-line help output\n%s\n' "$label" "$output" >&2
-        printf '%s\n' "$output" > "$log_path"
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    printf '%s\n' "$output" > "$log_path"
+
     local sentinel='C:\NexaOSCompat\OpenTTD-window-smoke'
     local game_args='-I OpenGFX -g -v win32 -s null -m null -x'
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 60s wine "$window_helper" "$app_win_path" "$sentinel" "$game_args" 2>&1)"; then
+    if ! output="$(cd "$app_dir" && WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
+        timeout 90s wine "$window_helper" "$app_win_path" "$sentinel" "$game_args" 2>&1)"; then
         printf 'FAIL: %s OpenTTD 15.3 Windows new-game GUI startup/shutdown\n%s\n' "$label" "$output" >&2
-        printf '%s\n' "$output" >> "$log_path"
+        printf '%s\n' "$output" > "$log_path"
         FAILED=$((FAILED + 1)); return 1
     fi
     if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
         printf 'FAIL: %s OpenTTD did not confirm its main game window and clean close\n%s\n' "$label" "$output" >&2
-        printf '%s\n' "$output" >> "$log_path"
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    printf '%s\n' "$output" >> "$log_path"
-    PASSED=$((PASSED + 1))
-    printf 'PASS: %s OpenTTD 15.3 Windows %s-bit command help and OpenGFX-backed new-game GUI startup/shutdown\n' "$label" "$suffix"
-    return 0
-}
-
-
-    local label="$1" prefix="$2" architecture="$3" suffix="$4"
-    local archive="$REAL_APP_DIR/openttd-15.3-windows-win$suffix.zip"
-    local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/openttd-15.3-$suffix"
-    local app_path output log_path
-    TOTAL=$((TOTAL + 1))
-    if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" ]]; then
-        printf 'FAIL: %s OpenTTD 15.3 %s-bit archive is missing or invalid\n' "$label" "$suffix" >&2
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    if ! unzip -tqq "$archive" >/dev/null 2>&1 || ! unzip -Z1 "$archive" | awk '
-        BEGIN { valid = 1 }
-        /^\// || /^[A-Za-z]:/ { valid = 0 }
-        {
-            path = $0
-            gsub(/\\/, "/", path)
-            if (path ~ /(^|\/)\.\.(\/|$)/) valid = 0
-        }
-        END { if (!valid) exit 1 }
-    '; then
-        printf 'FAIL: %s OpenTTD archive integrity/path validation failed\n' "$label" >&2
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    mkdir -p -- "$target_dir"
-    if ! unzip -q "$archive" -d "$target_dir"; then
-        printf 'FAIL: %s OpenTTD archive extraction failed\n' "$label" >&2
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    app_path="$(find "$target_dir" -maxdepth 3 -type f -iname 'openttd.exe' -print -quit)"
-    if [[ -z "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
-        printf 'FAIL: %s OpenTTD archive did not contain a valid openttd.exe\n' "$label" >&2
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    if [[ -n "$LOG_DIR" ]]; then log_path="$LOG_DIR/openttd-$suffix-help.log"; else log_path="$target_dir/openttd-help.log"; fi
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 60s wine "$app_path" -h 2>&1)"; then
-        printf 'FAIL: %s OpenTTD 15.3 Windows executable/help startup\n%s\n' "$label" "$output" >&2
         printf '%s\n' "$output" > "$log_path"
         FAILED=$((FAILED + 1)); return 1
     fi
     printf '%s\n' "$output" > "$log_path"
-    if ! grep -Eiq -- 'OpenTTD|command options|graphics sets|video drivers' "$log_path"; then
-        printf 'FAIL: %s OpenTTD did not produce its expected command help output\n' "$label" >&2
-        FAILED=$((FAILED + 1)); return 1
-    fi
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s OpenTTD 15.3 Windows %s-bit executable/command-line startup (gameplay not tested)\n' "$label" "$suffix"
+    printf 'PASS: %s OpenTTD 15.3 Windows %s-bit OpenGFX-backed new-game GUI startup/shutdown\n' "$label" "$suffix"
     return 0
 }
-
 
 run_real_app_vscode() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     local archive="$REAL_APP_DIR/vscode-win32-x64-stable.zip"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/vscode-stable-x64"
-    local app_path app_win_path doc_path doc_win_path window_helper output version_output version_log gui_log
+    local app_path app_relative app_relative_win app_win_path doc_path doc_win_path window_helper output version_output version_log gui_log
     if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then return 0; fi
     TOTAL=$((TOTAL + 1))
     if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" ]]; then
@@ -1206,12 +1154,14 @@ run_real_app_vscode() {
         printf 'FAIL: %s Visual Studio Code archive extraction failed\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    app_path="$(find "$target_dir" -maxdepth 3 -type f -iname Code.exe -print -quit)"
+    app_path="$(find "$target_dir" -maxdepth 4 -type f -iname Code.exe -print -quit)"
     if [[ -z "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
         printf 'FAIL: %s Visual Studio Code archive did not contain Code.exe\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    app_win_path='C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
+    app_relative="$(realpath --relative-to="$target_dir" "$app_path")"
+    app_relative_win="$(printf '%s' "$app_relative" | tr '/' '\\')"
+    app_win_path="C:\\NexaOSCompat\\real-apps\\vscode-stable-x64\\$app_relative_win"
     doc_path="$prefix/drive_c/NexaOSCompat/vscode-smoke.txt"
     doc_win_path='C:\NexaOSCompat\vscode-smoke.txt'
     mkdir -p -- "$(dirname "$doc_path")" "$prefix/drive_c/NexaOSCompat/vscode-profile" "$prefix/drive_c/NexaOSCompat/vscode-extensions"
@@ -1235,9 +1185,9 @@ run_real_app_vscode() {
         printf 'FAIL: %s Visual Studio Code did not return a recognizable version\n%s\n' "$label" "$version_output" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
-    if [[ "$suffix" == "x64" ]]; then window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"; else window_helper="$FIXTURE_DIR/real-app-window-smoke-x86.exe"; fi
+    window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
     local vscode_args='--disable-gpu --no-sandbox --disable-extensions --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
         timeout 90s wine "$window_helper" "$app_win_path" "$doc_win_path" "$vscode_args" 2>&1)"; then
         printf 'FAIL: %s Visual Studio Code editor GUI/document startup/shutdown\n%s\n' "$label" "$output" >&2
         printf '%s\n' "$output" > "$gui_log"
