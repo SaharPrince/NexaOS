@@ -88,8 +88,9 @@ if [[ ! -f "$BUILD_DIR/config/package-lists/nexaos-desktop.list.chroot" ]]; then
 fi
 
 python3 "$ROOT_DIR/scripts/update-anti-cheat-catalogue.py" --check
+python3 "$ROOT_DIR/scripts/nexaos_anticheat_registry.py" --registry "$ROOT_DIR/data/anti-cheat/vendor-registry.json" --json > /dev/null
 
-for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_known_app_profiles.py nexaos_anticheat_readiness.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_runtime_manager.py nexaos_app_inspector.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
+for source in nexaos_welcome.py nexaos_file_browser.py nexaos_task_manager.py nexaos_compatibility.py nexaos_compatibility_lab.py nexaos_anticheat_catalog.py nexaos_known_app_profiles.py nexaos_anticheat_readiness.py nexaos_anticheat_registry.py nexaos_prefix_manager.py nexaos_compat_runtime.py nexaos_runtime_manager.py nexaos_app_inspector.py nexaos_compat_launchers.py nexaos_windows_apps.py; do
     if [[ ! -s "$ROOT_DIR/desktop/nexaos-welcome/$source" ]]; then
         printf 'NexaOS desktop application source is missing: %s\n' "$source" >&2
         exit 1
@@ -121,6 +122,12 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$ROOT_DIR/desktop/nexaos-welcome/nexaos_anticheat_readiness.py" \
     "$BUILD_DIR/config/includes.chroot/usr/lib/nexaos/nexaos_anticheat_readiness.py"
+install -D -m 0755 \
+    "$ROOT_DIR/scripts/nexaos_anticheat_registry.py" \
+    "$BUILD_DIR/config/includes.chroot/usr/bin/nexaos-anticheat-inspect"
+install -D -m 0644 \
+    "$ROOT_DIR/data/anti-cheat/vendor-registry.json" \
+    "$BUILD_DIR/config/includes.chroot/usr/share/nexaos/anti-cheat-vendors.json"
 install -D -m 0644 \
     "$ROOT_DIR/data/anti-cheat/are-we-anti-cheat-yet.json" \
     "$BUILD_DIR/config/includes.chroot/usr/share/nexaos/anti-cheat-games.json"
