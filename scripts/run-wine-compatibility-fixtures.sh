@@ -848,8 +848,8 @@ run_real_app_chrome() {
     if [[ -z "$app_path" || ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
         printf 'FAIL: %s Chrome MSI completed but no regular chrome.exe was found in the Wine prefix\n' "$label" >&2
         printf 'Chrome-related files under Program Files:\n' >&2
-        find "$prefix/drive_c/Program Files" "$prefix/drive_c/Program Files (x86)" -maxdepth 7 -type f \\
-            \\( -iname '*chrome*' -o -iname '*google*setup*' \\) -print 2>/dev/null | head -80 >&2 || true
+        find "$prefix/drive_c/Program Files" "$prefix/drive_c/Program Files (x86)" -maxdepth 7 -type f \
+            \( -iname '*chrome*' -o -iname '*google*setup*' \) -print 2>/dev/null | head -80 >&2 || true
         if [[ -f "$msi_log" && ! -L "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
         FAILED=$((FAILED + 1))
         return 1
