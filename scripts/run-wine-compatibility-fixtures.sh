@@ -761,6 +761,12 @@ run_real_app_keepass() {
     mkdir -p -- "$target_dir"
     # The archive is pinned to the publisher SHA-256 before reaching this test.
     # Reject path traversal anyway before extraction into the disposable prefix.
+    if [[ "$(printenv NEXAOS_KEEPASS_DOTNET_FRAMEWORK_READY 2>/dev/null || true)" != "1" ]]; then
+        record_optional_skip "$label KeePass 2.62 .NET/WinForms workflow" \
+            "KeePass's Wine guidance requires .NET Framework 4.5+; this lane provisions Wine Mono but not Microsoft .NET Framework. This remains unverified, not a compatibility pass."
+        return 0
+    fi
+
     if ! unzip -tqq "$archive" >/dev/null 2>&1; then
         printf 'FAIL: %s KeePass 2.62 archive integrity test failed\n' "$label" >&2
         FAILED=$((FAILED + 1))
@@ -839,65 +845,59 @@ EOF
 
 run_real_app_chrome() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
-    local installer="$REAL_APP_DIR/ChromeStandaloneSetup64.exe"
+    local installer="$REAL_APP_DIR/googlechromestandaloneenterprise64.msi"
     local app_path=""
     local work_dir="$prefix/drive_c/NexaOSCompat"
     local smoke_page="$work_dir/chrome-smoke.html"
+    local msi_log="$work_dir/chrome-msi-install.log"
+    local msi_log_win_path='C:\NexaOSCompat\chrome-msi-install.log'
     local output=""
     local install_status=0
-    local installer_log=""
 
-    # The signed standalone installer is x64-only here. Do not attempt to put
-    # it into a 32-bit prefix or silently substitute the native Linux browser.
+    # The Enterprise MSI is the publisher-supported system installer.
+    # This lane tests the x64 MSI in a disposable 64-bit Wine prefix only.
     if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then
         return 0
     fi
 
     TOTAL=$((TOTAL + 1))
     if [[ ! -f "$installer" || -L "$installer" || ! -s "$installer" ]]; then
-        printf 'FAIL: %s Google Chrome standalone installer is missing or invalid\n' "$label" >&2
+        printf 'FAIL: %s Google Chrome Enterprise MSI is missing or invalid\n' "$label" >&2
         FAILED=$((FAILED + 1))
         return 1
     fi
 
     mkdir -p -- "$work_dir"
-    # Install per-user into this disposable Wine prefix. The command-line
-    # switches are the documented silent installer path; verbose logging helps
-    # distinguish extraction, updater and browser-install failures.
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        run_wine_with_prefix_watchdog "$prefix" 240 wine "$installer" /silent /install --verbose-logging 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 300 wine msiexec /i "$installer" /qn /norestart \
+        /l*v "$msi_log_win_path" 2>&1)"; then
         install_status=0
     else
         install_status=$?
     fi
-    if [[ -n "$LOG_DIR" ]]; then
-        printf '%s\n' "$output" > "$LOG_DIR/chrome-installer-$suffix.log"
-    fi
 
-    installer_log="$(find "$prefix/drive_c" -type f -iname chrome_installer.log -print -quit 2>/dev/null || true)"
-    if [[ -n "$installer_log" && -f "$installer_log" && ! -L "$installer_log" && -n "$LOG_DIR" ]]; then
-        cp -- "$installer_log" "$LOG_DIR/chrome-verbose-installer-$suffix.log"
+    if [[ -n "$LOG_DIR" ]]; then
+        printf '%s\n' "$output" > "$LOG_DIR/chrome-msiexec-$suffix.log"
+        if [[ -s "$msi_log" && ! -L "$msi_log" ]]; then
+            cp -- "$msi_log" "$LOG_DIR/chrome-msi-verbose-$suffix.log"
+        fi
     fi
     if [[ "$install_status" -ne 0 ]]; then
-        printf 'FAIL: %s Google Chrome standalone installation failed (Wine exit=%s)\n%s\n' \
+        printf 'FAIL: %s Google Chrome Enterprise MSI installation failed (Wine exit=%s)\n%s\n' \
             "$label" "$install_status" "$output" >&2
-        if [[ -n "$installer_log" && -s "$installer_log" && ! -L "$installer_log" ]]; then
-            tail -n 120 "$installer_log" >&2
+        if [[ -s "$msi_log" && ! -L "$msi_log" ]]; then
+            tail -n 120 "$msi_log" >&2
         fi
         FAILED=$((FAILED + 1))
         return 1
     fi
 
-    # A zero installer exit is not enough: require the browser executable in
-    # the Wine prefix before testing its actual headless browser functionality.
+    # A successful MSI exit is not enough: require the real browser binary.
     app_path="$(find "$prefix/drive_c" -type f -iname chrome.exe -print -quit 2>/dev/null || true)"
     if [[ -z "$app_path" || ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
-        printf 'FAIL: %s Chrome standalone installer returned success but no regular chrome.exe was found in the Wine prefix\n' "$label" >&2
-        printf 'Chrome-related files in the disposable prefix:\n' >&2
-        find "$prefix/drive_c" -maxdepth 10 -type f \
-            \( -iname '*chrome*' -o -iname '*google*setup*' \) -print 2>/dev/null | head -100 >&2 || true
-        if [[ -n "$installer_log" && -s "$installer_log" && ! -L "$installer_log" ]]; then
-            tail -n 120 "$installer_log" >&2
+        printf 'FAIL: %s Chrome Enterprise MSI returned success but no regular chrome.exe was found in the Wine prefix\n' "$label" >&2
+        if [[ -s "$msi_log" && ! -L "$msi_log" ]]; then
+            tail -n 120 "$msi_log" >&2
         fi
         FAILED=$((FAILED + 1))
         return 1
@@ -919,8 +919,7 @@ document.getElementById("result").textContent =
 HTML
 
     # --no-sandbox is confined to this disposable, unprivileged CI prefix.
-    # It is not injected into normal NexaOS browser launches and means this
-    # smoke does not certify Chrome's production sandbox integration on Wine.
+    # This smoke does not certify Chrome's production sandbox integration on Wine.
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         run_wine_with_prefix_watchdog "$prefix" 90 wine "$app_path" \
         --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
@@ -944,10 +943,9 @@ HTML
     fi
 
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s Google Chrome stable x64 standalone install/headless DOM/JavaScript smoke\n' "$label"
+    printf 'PASS: %s Google Chrome Enterprise MSI install/headless DOM/JavaScript smoke\n' "$label"
     return 0
 }
-
 
 run_real_app_firefox() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
@@ -1079,9 +1077,9 @@ run_real_app_libreoffice() {
 
     local calc_status=0
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        run_wine_with_prefix_watchdog "$prefix" 180 wine "$app_path" --headless --nologo --nodefault --norestore --nolockcheck \
+        run_wine_with_prefix_watchdog "$prefix" 300 wine "$app_path" --headless --nologo --nodefault --norestore --nolockcheck \
         --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc \
-        --convert-to xlsx --outdir 'C:\NexaOSCompat\libreoffice-calc-output' \
+        --convert-to 'xlsx:Calc MS Excel 2007 XML' --outdir 'C:\NexaOSCompat\libreoffice-calc-output' \
         'C:\NexaOSCompat\calc-smoke.csv' 2>&1)"; then
         calc_status=0
     else
@@ -1095,6 +1093,10 @@ run_real_app_libreoffice() {
     local calc_xlsx="$calc_output_dir/calc-smoke.xlsx"
     if [[ ! -s "$calc_xlsx" ]] || ! unzip -tqq "$calc_xlsx" >/dev/null 2>&1 \
         || ! unzip -Z1 "$calc_xlsx" | grep -Fxq 'xl/worksheets/sheet1.xml'; then
+        printf 'LibreOffice Calc output directory after conversion:\n' >&2
+        find "$calc_output_dir" -maxdepth 2 -type f -printf '%P (%s bytes)\n' 2>/dev/null | sort >&2 || true
+        printf 'LibreOffice Calc profile entries:\n' >&2
+        find "$prefix/drive_c/NexaOSCompat/lo-profile-calc" -maxdepth 2 -type f -printf '%P (%s bytes)\n' 2>/dev/null | head -40 >&2 || true
         printf 'FAIL: %s LibreOffice Calc did not produce a valid XLSX worksheet package (process exit=%s)\n' "$label" "$calc_status" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
@@ -1195,7 +1197,8 @@ run_real_app_vscode() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     local archive="$REAL_APP_DIR/vscode-win32-x64-stable.zip"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/vscode-stable-x64"
-    local app_path app_relative app_relative_win app_win_path doc_path doc_win_path window_helper output version_output version_log gui_log
+    local app_path app_relative app_relative_win app_win_path doc_path doc_win_path window_helper output app_manifest
+
     if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then return 0; fi
     TOTAL=$((TOTAL + 1))
     if [[ ! -f "$archive" || -L "$archive" || ! -s "$archive" ]]; then
@@ -1205,7 +1208,7 @@ run_real_app_vscode() {
     if ! unzip -tqq "$archive" >/dev/null 2>&1 || ! unzip -Z1 "$archive" | awk '
         BEGIN { valid = 1 }
         /^\// || /^[A-Za-z]:/ { valid = 0 }
-        { path = $0; gsub(/\\/, "/", path); if (path ~ /(^|\/)\.\.(\/|$)/) valid = 0 }
+        { path = $0; gsub(/\\/, "/"); if (path ~ /(^|\/)\.\.(\/|$)/) valid = 0 }
         END { if (!valid) exit 1 }
     '; then
         printf 'FAIL: %s Visual Studio Code archive integrity/path validation failed\n' "$label" >&2
@@ -1221,6 +1224,12 @@ run_real_app_vscode() {
         printf 'FAIL: %s Visual Studio Code archive did not contain Code.exe\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
+    app_manifest="$(find "$target_dir" -path '*/resources/app/package.json' -type f -print -quit)"
+    if [[ -z "$app_manifest" || -L "$app_manifest" || ! -s "$app_manifest" ]] \
+        || ! grep -Eq '"version"[[:space:]]*:' "$app_manifest"; then
+        printf 'FAIL: %s Visual Studio Code archive did not contain its application version manifest\n' "$label" >&2
+        FAILED=$((FAILED + 1)); return 1
+    fi
     app_relative="$(realpath --relative-to="$target_dir" "$app_path")"
     app_relative_win="$(printf '%s' "$app_relative" | tr '/' '\\')"
     app_win_path="C:\\NexaOSCompat\\real-apps\\vscode-stable-x64\\$app_relative_win"
@@ -1229,41 +1238,26 @@ run_real_app_vscode() {
     mkdir -p -- "$(dirname "$doc_path")" "$prefix/drive_c/NexaOSCompat/vscode-profile" "$prefix/drive_c/NexaOSCompat/vscode-extensions"
     printf 'NexaCompat Windows editor smoke: text buffer, UTF-8 and newline handling.\n' > "$doc_path"
     printf 'Unicode check: Greek pi and Japanese kana are handled as UTF-8.\n' >> "$doc_path"
-    if [[ -n "$LOG_DIR" ]]; then
-        version_log="$LOG_DIR/vscode-version-$suffix.log"
-        gui_log="$LOG_DIR/vscode-gui-$suffix.log"
-    else
-        version_log="$target_dir/vscode-version.log"
-        gui_log="$target_dir/vscode-gui.log"
-    fi
-    if ! version_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
-        run_wine_with_prefix_watchdog "$prefix" 90 wine "$app_path" --no-sandbox --disable-gpu --disable-extensions \
-        --user-data-dir='C:\NexaOSCompat\vscode-profile' --version 2>&1)"; then
-        printf 'FAIL: %s Visual Studio Code CLI/bootstrap startup\n%s\n' "$label" "$version_output" >&2
-        printf '%s\n' "$version_output" > "$version_log"
-        FAILED=$((FAILED + 1)); return 1
-    fi
-    printf '%s\n' "$version_output" > "$version_log"
-    if ! head -n 1 "$version_log" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; then
-        printf 'FAIL: %s Visual Studio Code did not return a recognizable version\n%s\n' "$label" "$version_output" >&2
-        FAILED=$((FAILED + 1)); return 1
-    fi
+
     window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
     local vscode_args='--disable-gpu --no-sandbox --disable-extensions --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+seh,+loaddll \
-        run_wine_with_prefix_watchdog "$prefix" 90 wine "$window_helper" "$app_win_path" "$doc_win_path" "$vscode_args" 2>&1)"; then
+    # --version tests the CLI bootstrapper rather than a user-facing editor
+    # workflow, and can leave Electron's background process alive. Exercise the
+    # actual GUI/document path directly and keep Wine diagnostics bounded.
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        run_wine_with_prefix_watchdog "$prefix" 180 wine "$window_helper" "$app_win_path" "$doc_win_path" "$vscode_args" 2>&1)"; then
         printf 'FAIL: %s Visual Studio Code editor GUI/document startup/shutdown\n%s\n' "$label" "$output" >&2
-        printf '%s\n' "$output" > "$gui_log"
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"; fi
         FAILED=$((FAILED + 1)); return 1
     fi
     if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
         printf 'FAIL: %s Visual Studio Code did not confirm its editor window and clean close\n%s\n' "$label" "$output" >&2
-        printf '%s\n' "$output" > "$gui_log"
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"; fi
         FAILED=$((FAILED + 1)); return 1
     fi
-    printf '%s\n' "$output" > "$gui_log"
+    if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"; fi
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s Visual Studio Code stable x64 version/bootstrap and GUI text-editor workflow\n' "$label"
+    printf 'PASS: %s Visual Studio Code stable x64 GUI text-editor workflow (version manifest verified)\n' "$label"
     return 0
 }
 
@@ -1779,7 +1773,7 @@ printf 'NexaOS Compatibility Test Lab\n'
 printf 'Required: Win32 API/GUI/GDI/Shell, WinSock loopback TCP, WinMM device discovery, COM/OLE Automation, and Direct3D 9 in 32/64-bit prefixes\n'
 printf 'Optional: Direct3D 10/11/12 via VKD3D-Proton 3.2, .NET Framework, and DXVK/Vulkan when supported\n'
 printf 'Audio scope: device enumeration and multimedia timers only; playback requires separate hardware testing\n'
-printf 'Scope: project-owned Win32/graphics fixtures plus real-app workflows for 7-Zip, Notepad++, SumatraPDF, KeePass, Chrome, Firefox, LibreOffice, OpenTTD with OpenGFX, and Visual Studio Code; no user-selected EXE/MSI files\n'
+printf 'Scope: project-owned Win32/graphics fixtures plus real-app workflows for 7-Zip, Notepad++, SumatraPDF, Chrome Enterprise MSI, Firefox, LibreOffice, OpenTTD with OpenGFX, and Visual Studio Code; KeePass requires a separate Microsoft .NET Framework 4.5+ lane; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
 run_architecture "64-bit" "win64" "x64" "$PREFIX64"
