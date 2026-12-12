@@ -770,7 +770,9 @@ run_real_app_chrome() {
     local app_path="$prefix/drive_c/Program Files/Google/Chrome/Application/chrome.exe"
     local work_dir="$prefix/drive_c/NexaOSCompat"
     local smoke_page="$work_dir/chrome-smoke.html"
+    local msi_log="$work_dir/chrome-install.log"
     local output
+    local install_status=0
 
     # The official Enterprise MSI is x64-only here. Do not attempt to put it
     # into a 32-bit prefix or silently substitute the native Linux browser.
@@ -785,9 +787,23 @@ run_real_app_chrome() {
         return 1
     fi
 
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 180s wine msiexec /i "$installer" /qn /norestart 2>&1)"; then
-        printf 'FAIL: %s Google Chrome Enterprise MSI installation\n%s\n' "$label" "$output" >&2
+    mkdir -p -- "$work_dir"
+    # Google documents NOGOOGLEUPDATEPING for installations where the
+    # installer cannot reach the update service. Keep the full verbose MSI
+    # log inside the disposable prefix so failures are diagnosable.
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 240s wine msiexec /i "$installer" NOGOOGLEUPDATEPING=1 /qn /norestart \
+        /l*v 'C:\\NexaOSCompat\\chrome-install.log' 2>&1)"; then
+        install_status=0
+    else
+        install_status=$?
+    fi
+    if [[ "$install_status" -ne 0 ]]; then
+        printf 'FAIL: %s Google Chrome Enterprise MSI installation (exit=%s)\n' "$label" "$install_status" >&2
+        if [[ -f "$msi_log" && ! -L "$msi_log" ]]; then
+            tail -n 120 "$msi_log" >&2
+        fi
+        printf '%s\n' "$output" >&2
         FAILED=$((FAILED + 1))
         return 1
     fi
@@ -798,7 +814,6 @@ run_real_app_chrome() {
         return 1
     fi
 
-    mkdir -p -- "$work_dir"
     cat > "$smoke_page" <<'HTML'
 <!doctype html>
 <html lang="en">
