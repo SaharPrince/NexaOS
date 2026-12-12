@@ -93,9 +93,11 @@ static int test_raw_input(void) {
                 (unsigned long)GetLastError());
         return 0;
     }
-    if (actual == (UINT)-1 || actual != count || count > MAX_RAW_DEVICES) {
+    /* Win32 specifies a zero return for the NULL-buffer size query;
+       the device count is written through the count pointer. */
+    if (actual != 0 || count > MAX_RAW_DEVICES) {
         fprintf(stderr,
-                "GetRawInputDeviceList(size) returned inconsistent/bounded count (return %u, count %u)\n",
+                "GetRawInputDeviceList(size) violated the Win32 query contract or exceeded bounds (return %u, count %u)\n",
                 actual, count);
         return 0;
     }
