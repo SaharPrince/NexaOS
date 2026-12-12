@@ -80,17 +80,33 @@ spoof security checks, impersonate a Windows kernel, conceal that the host is Li
 components, or claim unsupported protected multiplayer compatibility. Publisher confirmation remains
 a separate prerequisite.
 
+## Current implementation increment
+
+Two read-only fixtures have now been added to the x86/x64 Wine test payload:
+
+- **WMI**: connects to `ROOT\\CIMV2`, queries `Win32_OperatingSystem` and `Win32_Process`,
+  and verifies non-empty returned string properties. It performs no WMI method calls or writes.
+- **SetupAPI**: enumerates present device records and reads bounded device-description properties.
+  It never installs a driver, changes a device, or writes to the device registry.
+
+These fixtures are wired into the same unprivileged Wine run as the existing SCM fixture. CI must
+still compile and execute them before their results can be counted as support. The existing task
+scheduler test coverage is deliberately deferred: Wine's current `ITaskFolder::GetTasks`
+implementation is explicitly a stub, and `ITaskService::Connect` depends on the `Schedule`
+service being available. We should not mark Task Scheduler supported just because its COM class
+activates.
+
 ## Implementation sequence
 
-1. Add API-family evidence labels and keep every new family unverified until a test exists.
-2. Add disposable x86/x64 read-only WMI and Task Scheduler smoke fixtures; preserve Wine's real
-   HRESULT/error behavior and record unsupported methods without fabricating success.
+1. Run the new x86/x64 WMI and SetupAPI fixtures on the exact Wine build and fix only evidenced
+   failures.
+2. Add a read-only Windows process-token identity/privilege fixture without enabling privileges,
+   impersonating accounts, or synthesizing administrator membership.
 3. Add Event Log query/render smoke tests and mark stubs/unsupported operations explicitly.
-4. Add SetupAPI and token/privilege read-only tests; bind returned values to actual host state.
-5. Add a host-backed performance data provider for the limited metrics NexaOS can measure reliably.
-6. Add query-only firewall and Security Center integrations backed by the real host providers.
-7. Expand service and local policy fixtures after the read-only contracts pass.
-8. Keep kernel drivers, Secure Boot/TPM attestation, Windows Defender engine behavior, and publisher
+4. Add a host-backed performance data provider for the limited metrics NexaOS can measure reliably.
+5. Add query-only firewall and Security Center integrations backed by the real host providers.
+6. Expand service and local policy fixtures after the read-only contracts pass.
+7. Keep kernel drivers, Secure Boot/TPM attestation, Windows Defender engine behavior, and publisher
    anti-cheat approval as explicit, non-emulated capability gates.
 
 ## Acceptance criteria
