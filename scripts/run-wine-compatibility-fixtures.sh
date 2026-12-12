@@ -1588,9 +1588,7 @@ run_architecture() {
     if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
         run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
         if [[ -n "$DOTNET_MONO_MSI" ]]; then
-            if [[ "$(printenv NEXAOS_SKIP_REAL_APPS 2>/dev/null || true)" != "1" ]]; then
             run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
-        fi
         fi
         return 0
     fi
@@ -1704,7 +1702,9 @@ run_architecture() {
                 "$FIXTURE_DIR/dotnet-runtime-$suffix.exe" "NEXAOS_DOTNET_FRAMEWORK_OK" \
                 "NEXAOS_DOTNET_FRAMEWORK_UNAVAILABLE" "$prefix" "$architecture" || true
         fi
-        run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
+        if [[ "$(printenv NEXAOS_SKIP_REAL_APPS 2>/dev/null || true)" != "1" ]]; then
+            run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
+        fi
     else
         TOTAL=$((TOTAL + 1))
     fi
