@@ -37,6 +37,18 @@ pub enum WindowsApiFamily {
     DotNet,
     Audio,
     Services,
+    TaskScheduler,
+    WindowsEventLog,
+    WindowsManagementInstrumentation,
+    PerformanceCounters,
+    DeviceManagement,
+    FirewallManagement,
+    SecurityCenter,
+    SecurityTokensAndPrivileges,
+    GroupPolicy,
+    PowerManagement,
+    BootIntegrity,
+    KernelDriverAndCodeIntegrity,
     JobObjects,
     Registry,
     FileSystem,
@@ -306,4 +318,28 @@ mod tests {
         let report = profile(vec![]).assess(&[]);
         assert_eq!(report.state, ApiCoverageState::FullyCovered);
     }
+
+    #[test]
+    fn administrative_and_attestation_families_require_their_own_evidence() {
+        let required = vec![
+            WindowsApiFamily::Services,
+            WindowsApiFamily::TaskScheduler,
+            WindowsApiFamily::WindowsEventLog,
+            WindowsApiFamily::WindowsManagementInstrumentation,
+            WindowsApiFamily::PerformanceCounters,
+            WindowsApiFamily::DeviceManagement,
+            WindowsApiFamily::FirewallManagement,
+            WindowsApiFamily::SecurityCenter,
+            WindowsApiFamily::SecurityTokensAndPrivileges,
+            WindowsApiFamily::GroupPolicy,
+            WindowsApiFamily::PowerManagement,
+            WindowsApiFamily::BootIntegrity,
+            WindowsApiFamily::KernelDriverAndCodeIntegrity,
+        ];
+        let report = profile(required.clone()).assess(&[]);
+        assert_eq!(report.state, ApiCoverageState::Unverified);
+        assert!(report.covered.is_empty());
+        assert_eq!(report.unverified, required);
+    }
+
 }
