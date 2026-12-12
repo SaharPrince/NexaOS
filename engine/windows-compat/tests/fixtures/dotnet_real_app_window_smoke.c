@@ -138,6 +138,8 @@ int main(int argc, char **argv) {
     if (search.result == NULL) {
         DWORD process_wait = WaitForSingleObject(process.hProcess, 0);
         DWORD process_exit_code = STILL_ACTIVE;
+        search.visible_window_count = 0;
+        search.titled_window_count = 0;
         search.diagnostic = TRUE;
         (void)EnumWindows(find_keepass_window, (LPARAM)&search);
         if (process_wait == WAIT_OBJECT_0) {
