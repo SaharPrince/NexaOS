@@ -44,4 +44,27 @@ if [[ "$(stat -c '%s' "$OUTPUT_DIR/KeePass-2.62.zip")" != "2903148" ]]; then
     exit 1
 fi
 
-printf 'Prepared checksum-verified 7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1, and KeePass 2.62 x86/x64 CI fixtures in %s\n' "$OUTPUT_DIR"
+# The stable Windows Chrome Enterprise MSI is served directly by Google.
+# It is versioned by Google's stable channel, so verify its Authenticode
+# signature and signer identity rather than pinning a moving-file checksum.
+CHROME_MSI="$TEMP_DIR/googlechromestandaloneenterprise64.msi"
+curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+    --connect-timeout 20 --max-time 300 \
+    "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi" \
+    --output "$CHROME_MSI"
+if [[ ! -s "$CHROME_MSI" ]]; then
+    printf 'Google Chrome Enterprise MSI download is empty.\n' >&2
+    exit 1
+fi
+CHROME_SIGNATURE_OUTPUT="$(osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$CHROME_MSI" 2>&1)" || {
+    printf 'Google Chrome Enterprise MSI Authenticode verification failed.\n%s\n' "$CHROME_SIGNATURE_OUTPUT" >&2
+    exit 1
+}
+if ! grep -Fq "Google LLC" <<< "$CHROME_SIGNATURE_OUTPUT"; then
+    printf 'Google Chrome Enterprise MSI signer is not Google LLC.\n%s\n' "$CHROME_SIGNATURE_OUTPUT" >&2
+    exit 1
+fi
+install -m 0644 -- "$CHROME_MSI" "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi"
+printf 'Verified Google Chrome Enterprise MSI: SHA-256 %s\n' "$(sha256sum "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi" | awk '{print $1}')"
+
+printf 'Prepared checksum-verified 7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1, KeePass 2.62, and Authenticode-verified Google Chrome stable x64 CI fixtures in %s\n' "$OUTPUT_DIR"
