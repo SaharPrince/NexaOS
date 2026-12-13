@@ -893,7 +893,7 @@ run_real_app_chrome() {
 
     mkdir -p -- "$work_dir"
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        run_wine_with_prefix_watchdog "$prefix" 300 wine msiexec /i "$installer" /qn /norestart \
+        run_wine_with_prefix_watchdog "$prefix" 300 wine msiexec /i "$installer" NOGOOGLEUPDATEPING=1 /qn /norestart \
         /l*v "$msi_log_win_path" 2>&1)"; then
         install_status=0
     else
