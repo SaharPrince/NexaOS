@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0600
 #include <windows.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -45,6 +46,96 @@ static BOOL CALLBACK find_target_window(HWND hwnd, LPARAM parameter) {
     lstrcpynA(search->matched_title, title, (int)sizeof(search->matched_title));
     search->result = hwnd;
     return FALSE;
+}
+
+typedef struct window_diagnostic {
+    unsigned int count;
+} window_diagnostic;
+
+static void read_process_image(DWORD process_id, char *path, DWORD path_size) {
+    HANDLE process_handle;
+    DWORD path_length = path_size;
+    if (path_size == 0) return;
+    path[0] = '\0';
+    process_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
+    if (process_handle == NULL) return;
+    if (!QueryFullProcessImageNameA(process_handle, 0, path, &path_length)) {
+        path[0] = '\0';
+    }
+    CloseHandle(process_handle);
+}
+
+static BOOL CALLBACK report_visible_window(HWND hwnd, LPARAM parameter) {
+    window_diagnostic *diagnostic = (window_diagnostic *)parameter;
+    DWORD process_id = 0;
+    char title[512];
+    char image_path[MAX_PATH];
+
+    if (!IsWindowVisible(hwnd) ||
+        GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0) {
+        return TRUE;
+    }
+    GetWindowThreadProcessId(hwnd, &process_id);
+    if (process_id == 0) return TRUE;
+    read_process_image(process_id, image_path, (DWORD)sizeof(image_path));
+    fprintf(stderr, "WINDOW_DIAGNOSTIC pid=%lu image=\"%s\" title=\"%s\"\n",
+            (unsigned long)process_id, image_path, title);
+    diagnostic->count++;
+    return diagnostic->count < 32U;
+}
+
+static void report_matching_processes(const char *expected_process_path) {
+    HANDLE snapshot;
+    PROCESSENTRY32A entry;
+    const char *expected_basename;
+    const char *separator;
+    unsigned int count = 0;
+
+    if (expected_process_path == NULL || expected_process_path[0] == '\0') return;
+    separator = strrchr(expected_process_path, '\\');
+    expected_basename = separator ? separator + 1 : expected_process_path;
+    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "PROCESS_DIAGNOSTIC snapshot failed: %lu\n",
+                (unsigned long)GetLastError());
+        return;
+    }
+    ZeroMemory(&entry, sizeof(entry));
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstA(snapshot, &entry)) {
+        do {
+            if (lstrcmpiA(entry.szExeFile, expected_basename) == 0) {
+                fprintf(stderr,
+                        "PROCESS_DIAGNOSTIC pid=%lu parent=%lu image=%s\n",
+                        (unsigned long)entry.th32ProcessID,
+                        (unsigned long)entry.th32ParentProcessID,
+                        entry.szExeFile);
+                count++;
+            }
+        } while (count < 16U && Process32NextA(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+}
+
+static void report_window_failure(
+    HANDLE launched_process, DWORD launched_pid,
+    const char *expected_process_path, const char *expected_title
+) {
+    DWORD exit_code = STILL_ACTIVE;
+    DWORD wait_state = WaitForSingleObject(launched_process, 0);
+    window_diagnostic diagnostic;
+
+    ZeroMemory(&diagnostic, sizeof(diagnostic));
+    (void)GetExitCodeProcess(launched_process, &exit_code);
+    fprintf(stderr,
+            "APP_DIAGNOSTIC launched_pid=%lu wait_state=%lu exit_code=%lu expected_image=\"%s\" expected_title=\"%s\"\n",
+            (unsigned long)launched_pid, (unsigned long)wait_state,
+            (unsigned long)exit_code,
+            expected_process_path ? expected_process_path : "(launcher)",
+            expected_title ? expected_title : "(any non-empty title)");
+    report_matching_processes(expected_process_path);
+    EnumWindows(report_visible_window, (LPARAM)&diagnostic);
+    fprintf(stderr, "APP_DIAGNOSTIC visible_window_count=%u\n", diagnostic.count);
 }
 
 int main(int argc, char **argv) {
@@ -171,6 +262,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "No visible target application window was found (expected title text: %s)\n",
                     search.window_text);
         }
+        report_window_failure(process.hProcess, process.dwProcessId,
+                              expected_image, search.window_text);
         if (WaitForSingleObject(process.hProcess, 0) != WAIT_OBJECT_0) {
             TerminateProcess(process.hProcess, 1);
         }
