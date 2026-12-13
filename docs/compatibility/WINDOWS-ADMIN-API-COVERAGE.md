@@ -104,12 +104,17 @@ workflow was cancelled while LibreOffice testing was still running; it does not 
 fixture result. Chrome Enterprise MSI recorded an INSTALL transaction but produced no `chrome.exe`
 in the prefix, so Chrome remains failed/unverified rather than being counted as compatible.
 
-The next SCM increment is a new fixture-owned user-mode service lifecycle test. It creates a
-prefix-local service executable, queries its configuration, starts it, verifies the RUNNING state,
-requests STOP, verifies STOPPED, deletes the service, and checks that it is no longer registered.
-The fixture is compiled for x86 and x64 and runs only in the disposable, unprivileged Wine prefixes.
-An upstream `ERROR_CALL_NOT_IMPLEMENTED` is reported as an explicit unsupported skip; other
-unexpected service failures remain test failures. No host service is created or modified.
+The fixture-owned user-mode SCM lifecycle is now **passing in both x86 and x64**. The completed
+Wine job `49131728862` on PR #37 head `e2904760` reported the create/configure/start/RUNNING/STOP/
+STOPPED/delete/post-delete sequence as passing in each architecture. The overall project-owned
+fixture phase reported **82 total; 78 passed; 4 explicitly skipped; 0 failed**. The Wine runtime
+identity is recorded by the workflow; subsequent runs should retain the exact package version with
+the result. No host service is created or modified.
+
+The remaining admin work is not complete: service dependency metadata/access-right edge cases,
+registry WOW64 views and persistence, prefix-bound local policy apply/rollback, host-backed
+performance metrics, and query-only firewall/Security Center adapters still need independent
+evidence. Event Log and Task Scheduler remain unimplemented/unsupported on the reviewed Wine path.
 
 Event Log is deliberately not included in this passing test matrix yet. The reviewed Wine upstream
 implementation exposes the DLL but its core query/enumeration/render APIs are stubs. We must not turn
