@@ -63,10 +63,11 @@ compatibility.
 A new fixture-owned service-lifecycle test now exercises CreateService, QueryServiceConfig,
 StartService, QueryServiceStatusEx, ControlService(STOP), DeleteService, and post-delete lookup.
 The service binary is copied into the disposable prefix and launched by its own SCM command line.
-It runs as the unprivileged Wine test account; it does not invoke host service managers, request
-Linux root privileges, modify host services, or install/load Windows kernel drivers. This new
-lifecycle result remains unverified until the updated CI run completes. An explicit upstream
-ERROR_CALL_NOT_IMPLEMENTED is recorded as unsupported, not as a pass.
+The Wine instance and its service processes run under the unprivileged CI host account; any Windows
+service-account semantics are those implemented by Wine and do not grant Linux root privileges.
+The test does not invoke host service managers, modify host services, or install/load Windows kernel
+drivers. This new lifecycle result remains unverified until the updated CI run completes. An explicit
+upstream ERROR_CALL_NOT_IMPLEMENTED is recorded as unsupported, not as a pass.
 
 NexaCompat should delegate SCM semantics to Wine rather than maintain a parallel service database.
 A passing fixture proves only the operations and runtime tested; it does not prove that arbitrary
