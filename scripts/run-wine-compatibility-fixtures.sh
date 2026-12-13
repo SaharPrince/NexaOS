@@ -92,6 +92,7 @@ for fixture in \
     schannel-client-hello-x64.exe schannel-client-hello-x86.exe \
     schannel-full-handshake-x64.exe schannel-full-handshake-x86.exe \
     scm-readonly-x64.exe scm-readonly-x86.exe \
+    scm-service-lifecycle-x64.exe scm-service-lifecycle-x86.exe \
     wmi-readonly-x64.exe wmi-readonly-x86.exe \
     setupapi-device-enum-x64.exe setupapi-device-enum-x86.exe \
     token-identity-readonly-x64.exe token-identity-readonly-x86.exe \
@@ -1757,6 +1758,17 @@ run_architecture() {
         "$prefix" "$architecture" || true
     run_program "$label read-only Service Control Manager enumeration/status" "$FIXTURE_DIR/scm-readonly-$suffix.exe" \
         "NEXAOS_SCM_READONLY_ENUMERATION_OK" "$prefix" "$architecture" || true
+
+    # Start a fixture-owned service only inside this disposable Wine prefix.
+    # Its executable is copied to C: so SCM receives a stable prefix-local path.
+    mkdir -p -- "$prefix/drive_c/NexaOSCompat"
+    install -m 0644 -- "$FIXTURE_DIR/scm-service-lifecycle-$suffix.exe" \
+        "$prefix/drive_c/NexaOSCompat/scm-service-lifecycle.exe"
+    run_optional_program "$label fixture-owned user-mode SCM service create/configure/start/stop/delete lifecycle" \
+        'C:\NexaOSCompat\scm-service-lifecycle.exe' \
+        "NEXAOS_SCM_USER_SERVICE_LIFECYCLE_OK" \
+        "NEXAOS_SCM_USER_SERVICE_LIFECYCLE_UNSUPPORTED" \
+        "$prefix" "$architecture" || true
     run_program "$label read-only WMI OS and process inventory queries" "$FIXTURE_DIR/wmi-readonly-$suffix.exe" \
         "NEXAOS_WMI_READONLY_INVENTORY_OK" "$prefix" "$architecture" || true
     run_program "$label read-only SetupAPI present-device enumeration" "$FIXTURE_DIR/setupapi-device-enum-$suffix.exe" \
