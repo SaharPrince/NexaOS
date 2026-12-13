@@ -891,14 +891,9 @@ run_real_app_chrome() {
         grep -Eq '^Action ended .*: INSTALL\. Return value 0\.$' "$msi_log"; then
         msi_transaction_complete=1
     fi
-    if [[ ! -s "$msi_log" ]] || ! grep -Fxq 'Property(S): VersionNT = 1000' "$msi_log"; then
-        printf 'FAIL: %s Google Chrome Enterprise MSI did not observe Windows 10 emulation; refusing an invalid real-app test.\n' "$label" >&2
-        if [[ -s "$msi_log" ]]; then
-            grep -E '^Property\(S\): (VersionNT|WindowsBuild) =' "$msi_log" >&2 || true
-        fi
-        FAILED=$((FAILED + 1))
-        return 1
-    fi
+    # Wine MSI deliberately reports VersionNT=603 / WindowsBuild=9600 for Windows 10+
+    # to preserve legacy MSI compatibility. The prefix's real version is verified
+    # before app tests in configure_modern_windows_prefix(); never infer it here.
     if [[ "$msi_transaction_complete" -ne 1 ]]; then
         printf 'FAIL: %s Google Chrome Enterprise MSI installation failed (Wine exit=%s; MSI transaction not confirmed)\n%s\n' \
             "$label" "$install_status" "$output" >&2
@@ -1075,14 +1070,8 @@ run_real_app_libreoffice() {
         printf '%s\n' "$output" > "$LOG_DIR/libreoffice-msiexec-$suffix.log"
         if [[ -s "$msi_log" ]]; then cp -- "$msi_log" "$LOG_DIR/libreoffice-msi-verbose-$suffix.log"; fi
     fi
-    if [[ ! -s "$msi_log" ]] || ! grep -Fxq 'Property(S): VersionNT = 1000' "$msi_log"; then
-        printf 'FAIL: %s LibreOffice MSI did not observe Windows 10 emulation; refusing an invalid real-app test.\n' "$label" >&2
-        if [[ -s "$msi_log" ]]; then
-            grep -E '^Property\(S\): (VersionNT|WindowsBuild) =' "$msi_log" >&2 || true
-        fi
-        FAILED=$((FAILED + 1))
-        return 1
-    fi
+    # Wine MSI normalizes Windows 10+ MSI properties to 603 / 9600; the
+    # prefix's actual configured build is asserted before any real-app stage.
     if [[ ! -f "$app_path" || -L "$app_path" || ! -s "$app_path" ]]; then
         printf 'FAIL: %s LibreOffice MSI completed but soffice.exe is missing\n' "$label" >&2
         if [[ -s "$msi_log" ]]; then tail -n 120 "$msi_log" >&2; fi
@@ -1285,6 +1274,7 @@ run_real_app_vscode() {
 configure_modern_windows_prefix() {
     local label="$1" prefix="$2" architecture="$3"
     local output=""
+    local registry_output=""
 
     TOTAL=$((TOTAL + 1))
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
@@ -1295,11 +1285,30 @@ configure_modern_windows_prefix() {
         return 1
     fi
 
+    # Verify the persistent Windows build after winecfg exits. MSI properties
+    # are not suitable for this: Wine intentionally normalizes them for legacy
+    # installer compatibility even when its configured OS version is Windows 10.
+    if ! registry_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        timeout 30s wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' /v CurrentBuildNumber 2>&1)"; then
+        printf 'FAIL: %s could not read the configured Windows build from the Wine prefix\n%s\n' \
+            "$label" "$registry_output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    if [[ -n "$LOG_DIR" ]]; then
+        printf '%s\n' "$output" "$registry_output" > "$LOG_DIR/windows-version-\${architecture}.log"
+    fi
+    if ! grep -Eq 'CurrentBuildNumber[[:space:]]+REG_SZ[[:space:]]+19045([[:space:]]|$)' <<< "$registry_output"; then
+        printf 'FAIL: %s Wine prefix did not retain Windows 10 build 19045 after configuration\n%s\n' \
+            "$label" "$registry_output" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s modern real-app prefix configured to Windows 10 using winecfg\n' "$label"
+    printf 'PASS: %s modern real-app prefix registry confirms Windows 10 build 19045\n' "$label"
     return 0
 }
-
 run_real_app_suite() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     if [[ ! -d "$REAL_APP_DIR" || -L "$REAL_APP_DIR" ]]; then
