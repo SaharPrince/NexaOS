@@ -1285,12 +1285,12 @@ configure_modern_windows_prefix() {
         return 1
     fi
 
-    # Verify the persistent Windows build after winecfg exits. MSI properties
-    # are not suitable for this: Wine intentionally normalizes them for legacy
-    # installer compatibility even when its configured OS version is Windows 10.
+    # Wine versions intentionally use different representative Windows 10
+    # builds: Wine 10.0 maps win10 to 19043, while later Wine versions may use
+    # 19045. Validate the OS identity, not one release-specific build number.
     if ! registry_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 30s wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' /v CurrentBuildNumber 2>&1)"; then
-        printf 'FAIL: %s could not read the configured Windows build from the Wine prefix\n%s\n' \
+        timeout 30s wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' 2>&1)"; then
+        printf 'FAIL: %s could not read the configured Windows identity from the Wine prefix\n%s\n' \
             "$label" "$registry_output" >&2
         FAILED=$((FAILED + 1))
         return 1
@@ -1298,15 +1298,17 @@ configure_modern_windows_prefix() {
     if [[ -n "$LOG_DIR" ]]; then
         printf '%s\n' "$output" "$registry_output" > "$LOG_DIR/windows-version-$architecture.log"
     fi
-    if ! grep -Eq 'CurrentBuildNumber[[:space:]]+REG_SZ[[:space:]]+19045([[:space:]]|$)' <<< "$registry_output"; then
-        printf 'FAIL: %s Wine prefix did not retain Windows 10 build 19045 after configuration\n%s\n' \
+    if ! grep -Eiq 'ProductName[[:space:]]+REG_SZ[[:space:]]+Microsoft Windows 10([[:space:]]|$)' <<< "$registry_output" \
+        || ! grep -Eiq 'CurrentMajorVersionNumber[[:space:]]+REG_DWORD[[:space:]]+0x0*a([[:space:]]|$)' <<< "$registry_output" \
+        || ! grep -Eiq 'CurrentMinorVersionNumber[[:space:]]+REG_DWORD[[:space:]]+0x0*0([[:space:]]|$)' <<< "$registry_output"; then
+        printf 'FAIL: %s Wine prefix did not report the Windows 10 identity (expected ProductName=Microsoft Windows 10 and version 10.0)\n%s\n' \
             "$label" "$registry_output" >&2
         FAILED=$((FAILED + 1))
         return 1
     fi
 
     PASSED=$((PASSED + 1))
-    printf 'PASS: %s modern real-app prefix registry confirms Windows 10 build 19045\n' "$label"
+    printf 'PASS: %s modern real-app prefix registry confirms Windows 10 identity\n' "$label"
     return 0
 }
 run_real_app_suite() {
@@ -1687,16 +1689,23 @@ run_architecture() {
     fi
 
     if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
+        if [[ "$architecture" != "win64" ]]; then
+            return 0
+        fi
         if ! configure_modern_windows_prefix "$label" "$prefix" "$architecture"; then
             return 0
         fi
-        run_real_app_suite "$label" "$prefix" "$architecture" "$suffix"
+
+        # Debian's multiarch Wine setup runs 32-bit PE applications in the
+        # shared 64-bit WoW64 prefix. The first compatibility pass separately
+        # exercises a pure win32 prefix, so do not create a second one here.
+        run_real_app_suite "$label" "$prefix" "$architecture" "x64"
+        run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
         if [[ -n "$DOTNET_MONO_MSI" ]]; then
-            run_real_app_stage "$label KeePass" run_real_app_keepass "$label" "$prefix" "$architecture" "$suffix" || true
+            run_real_app_stage "$label KeePass" run_real_app_keepass "$label" "$prefix" "$architecture" "x64" || true
         fi
         return 0
     fi
-
     run_msi_installer_suite "$label" "$FIXTURE_DIR/nexaos-msi-smoke-$suffix.msi" \
         "$prefix" "$architecture" || true
     if [[ "$(printenv NEXAOS_SKIP_REAL_APPS 2>/dev/null || true)" != "1" ]]; then
@@ -1827,8 +1836,12 @@ printf 'Audio scope: device enumeration and multimedia timers only; playback req
 printf 'Scope: project-owned Win32/graphics fixtures plus real-app workflows for 7-Zip, Notepad++, SumatraPDF, Chrome Enterprise MSI, Firefox, LibreOffice, OpenTTD with OpenGFX, and Visual Studio Code; KeePass requires a separate Microsoft .NET Framework 4.5+ lane; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
-run_architecture "64-bit" "win64" "x64" "$PREFIX64"
-run_architecture "32-bit" "win32" "x86" "$PREFIX32"
+if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
+    run_architecture "64-bit WoW64" "win64" "x64" "$PREFIX64"
+else
+    run_architecture "64-bit" "win64" "x64" "$PREFIX64"
+    run_architecture "32-bit" "win32" "x86" "$PREFIX32"
+fi
 
 printf 'RESULT: %d total; %d passed; %d skipped; %d failed\n' "$TOTAL" "$PASSED" "$SKIPPED" "$FAILED"
 printf 'OPTIONAL: %d passed; %d skipped; %d failed\n' "$OPTIONAL_PASSED" "$OPTIONAL_SKIPPED" "$OPTIONAL_FAILED"
