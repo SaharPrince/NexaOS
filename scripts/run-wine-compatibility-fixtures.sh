@@ -1296,7 +1296,7 @@ configure_modern_windows_prefix() {
         return 1
     fi
     if [[ -n "$LOG_DIR" ]]; then
-        printf '%s\n' "$output" "$registry_output" > "$LOG_DIR/windows-version-\${architecture}.log"
+        printf '%s\n' "$output" "$registry_output" > "$LOG_DIR/windows-version-$architecture.log"
     fi
     if ! grep -Eq 'CurrentBuildNumber[[:space:]]+REG_SZ[[:space:]]+19045([[:space:]]|$)' <<< "$registry_output"; then
         printf 'FAIL: %s Wine prefix did not retain Windows 10 build 19045 after configuration\n%s\n' \
