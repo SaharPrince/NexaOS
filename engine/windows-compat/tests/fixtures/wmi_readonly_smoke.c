@@ -163,6 +163,27 @@ int main(void) {
         goto cleanup;
     }
 
+    if (!query_one_record(
+            services,
+            L"SELECT Name, State FROM Win32_Service",
+            L"Name")) {
+        goto cleanup;
+    }
+
+    if (!query_one_record(
+            services,
+            L"SELECT Name, NumberOfLogicalProcessors FROM Win32_Processor",
+            L"Name")) {
+        goto cleanup;
+    }
+
+    if (!query_one_record(
+            services,
+            L"SELECT Name, NumberOfLogicalProcessors FROM Win32_ComputerSystem",
+            L"Name")) {
+        goto cleanup;
+    }
+
     result = 0;
 
 cleanup:
