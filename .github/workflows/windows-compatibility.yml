@@ -88,6 +88,11 @@ jobs:
             vulkan-tools \
             zstd
 
+      - name: Record Wine runtime identity
+        run: |
+          wine --version
+          dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' wine wine64 wine32:i386
+
       - name: Build pinned upstream osslsigncode 2.16 verifier
         shell: bash
         run: |
