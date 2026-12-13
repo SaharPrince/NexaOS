@@ -550,13 +550,24 @@ run_wine_with_prefix_watchdog() {
     local watchdog_pid=$!
 
     local command_status=0
+    local cleanup_status=0
     # timeout creates a separate process group and applies a hard kill after
-    # the grace period, so a Windows GUI child cannot keep this captured pipe
-    # open after the prefix-level wineserver shutdown.
+    # the grace period. Wine can also leave a detached child that inherits the
+    # captured output pipe after the initial client exits, so the prefix must
+    # be shut down after every invocation, not only when the deadline expires.
     timeout --signal=TERM --kill-after=5s "$limit_seconds"s "$@" || command_status=$?
 
     kill -TERM "$watchdog_pid" >/dev/null 2>&1 || true
     wait "$watchdog_pid" 2>/dev/null || true
+
+    # -k selects only the wineserver associated with this disposable prefix.
+    # It closes any orphaned app/installer children and releases captured pipes.
+    if WINEPREFIX="$prefix" timeout --signal=TERM --kill-after=2s 10s \
+        wineserver -k >/dev/null 2>&1; then
+        :
+    else
+        cleanup_status=$?
+    fi
 
     if [[ -f "$timeout_marker" ]]; then
         rm -f -- "$timeout_marker"
@@ -566,6 +577,13 @@ run_wine_with_prefix_watchdog() {
     fi
 
     rm -f -- "$timeout_marker"
+    if [[ "$cleanup_status" -ne 0 ]]; then
+        printf 'NEXAOS_WINE_PREFIX_CLEANUP_FAILED: wineserver shutdown returned %s for disposable prefix %s.\n' \
+            "$cleanup_status" "$prefix" >&2
+        if [[ "$command_status" -eq 0 ]]; then
+            return 125
+        fi
+    fi
     return "$command_status"
 }
 
