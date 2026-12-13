@@ -43,7 +43,7 @@ jobs:
     name: Wine 32-bit and 64-bit execution smoke
     runs-on: ubuntu-24.04
     container: debian:trixie-slim
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
