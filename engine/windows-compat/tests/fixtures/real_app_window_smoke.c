@@ -86,7 +86,7 @@ static BOOL CALLBACK report_visible_window(HWND hwnd, LPARAM parameter) {
 
 static void report_matching_processes(const char *expected_process_path) {
     HANDLE snapshot;
-    PROCESSENTRY32A entry;
+    PROCESSENTRY32 entry;
     const char *expected_basename;
     const char *separator;
     unsigned int count = 0;
@@ -102,7 +102,7 @@ static void report_matching_processes(const char *expected_process_path) {
     }
     ZeroMemory(&entry, sizeof(entry));
     entry.dwSize = sizeof(entry);
-    if (Process32FirstA(snapshot, &entry)) {
+    if (Process32First(snapshot, &entry)) {
         do {
             if (lstrcmpiA(entry.szExeFile, expected_basename) == 0) {
                 fprintf(stderr,
@@ -112,7 +112,7 @@ static void report_matching_processes(const char *expected_process_path) {
                         entry.szExeFile);
                 count++;
             }
-        } while (count < 16U && Process32NextA(snapshot, &entry));
+        } while (count < 16U && Process32Next(snapshot, &entry));
     }
     CloseHandle(snapshot);
 }
