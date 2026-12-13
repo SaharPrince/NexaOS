@@ -1062,7 +1062,7 @@ run_real_app_libreoffice() {
     local msi_log="$work_dir/libreoffice-install.log"
     local msi_log_win_path='C:\NexaOSCompat\libreoffice-install.log'
     local calc_window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
-    local calc_app_win_path='C:\Program Files\LibreOffice\program\soffice.com'
+    local calc_app_win_path='C:\Program Files\LibreOffice\program\soffice.exe'
     local calc_doc_win_path='C:\NexaOSCompat\calc-smoke.csv'
     local calc_arguments='--calc --nologo --nodefault --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui'
     local output
