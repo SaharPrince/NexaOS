@@ -1,3 +1,9 @@
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#ifndef WINVER
+#define WINVER 0x0601
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winsvc.h>
@@ -302,18 +308,33 @@ static int run_service_controller(void) {
     CloseServiceHandle(service);
     service = NULL;
 
-    SetLastError(ERROR_SUCCESS);
-    service = OpenServiceW(manager, SERVICE_NAME, SERVICE_QUERY_STATUS);
-    if (service != NULL) {
-        CloseServiceHandle(service);
-        service = NULL;
-        fwprintf(stderr, L"FAIL: deleted service remained visible through OpenServiceW\n");
-        result = 1;
-        goto cleanup;
-    }
-    if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
-        result = report_failure(L"verify service deletion", GetLastError());
-        goto cleanup;
+    {
+        BOOL deletion_verified = FALSE;
+        DWORD elapsed = 0;
+        while (elapsed <= 5000u) {
+            SetLastError(ERROR_SUCCESS);
+            service = OpenServiceW(manager, SERVICE_NAME, SERVICE_QUERY_STATUS);
+            if (service == NULL) {
+                error = GetLastError();
+                if (error == ERROR_SERVICE_DOES_NOT_EXIST) {
+                    deletion_verified = TRUE;
+                    break;
+                }
+                if (error != ERROR_SERVICE_MARKED_FOR_DELETE) {
+                    result = report_failure(L"verify service deletion", error);
+                    goto cleanup;
+                }
+            } else {
+                CloseServiceHandle(service);
+                service = NULL;
+            }
+            Sleep(100);
+            elapsed += 100;
+        }
+        if (!deletion_verified) {
+            result = report_failure(L"wait for service deletion", ERROR_TIMEOUT);
+            goto cleanup;
+        }
     }
 
     result = 0;
