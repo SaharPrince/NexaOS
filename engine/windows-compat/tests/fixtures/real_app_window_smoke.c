@@ -153,7 +153,7 @@ int main(int argc, char **argv) {
     char *last_separator;
     static const char application_root[] = "C:\\NexaOSCompat\\real-apps\\";
     static const char document_root[] = "C:\\NexaOSCompat\\";
-    static const char libreoffice_app_path[] = "C:\\Program Files\\LibreOffice\\program\\soffice.com";
+    static const char libreoffice_app_path[] = "C:\\Program Files\\LibreOffice\\program\\soffice.exe";
     int command_length;
     DWORD wait_result, exit_code = 1;
     unsigned int attempt;
@@ -196,7 +196,7 @@ int main(int argc, char **argv) {
         // test still requires a visible, non-empty-titled window owned by the
         // exact Code.exe path launched with the smoke document.
         match_any_title = TRUE;
-    } else if (strcmp(application_basename, "soffice.com") == 0) {
+    } else if (strcmp(application_basename, "soffice.exe") == 0) {
         static const char expected[] =
             "--calc --nologo --nodefault --norestore --nolockcheck "
             "--nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui";
