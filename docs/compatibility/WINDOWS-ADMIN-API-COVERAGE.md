@@ -96,12 +96,20 @@ Four read-only fixtures have now been added to the x86/x64 Wine test payload:
   device types and names, and queries XInput state/capabilities for the documented controller slots.
   The fixture never injects input or actuates controller vibration.
 
-These fixtures are wired into the same unprivileged Wine run as the existing SCM fixture. CI must
-compile and execute them before their results can be counted as support. On the last completed run
-for the earlier revision, the fixture build passed but the execution step was skipped because the
-separate Microsoft VS Code timestamp certificate revocation fetch failed. That run provides build
-evidence only, not WMI/SetupAPI/token runtime results. The newly added input/device-interface tests
-have not yet completed a CI build.
+These fixtures are wired into the same unprivileged Wine run as the existing SCM fixture.
+On PR #37 head `0d946157`, the project-owned fixture phase completed on 2026-12-13 with
+**80 total; 76 passed; 4 explicitly skipped; 0 failed**. WMI, SetupAPI, process-token, and game-input
+fixtures passed in both the 32-bit and 64-bit Wine prefixes. The later real-application phase of that
+workflow was cancelled while LibreOffice testing was still running; it does not change the completed
+fixture result. Chrome Enterprise MSI recorded an INSTALL transaction but produced no `chrome.exe`
+in the prefix, so Chrome remains failed/unverified rather than being counted as compatible.
+
+The next SCM increment is a new fixture-owned user-mode service lifecycle test. It creates a
+prefix-local service executable, queries its configuration, starts it, verifies the RUNNING state,
+requests STOP, verifies STOPPED, deletes the service, and checks that it is no longer registered.
+The fixture is compiled for x86 and x64 and runs only in the disposable, unprivileged Wine prefixes.
+An upstream `ERROR_CALL_NOT_IMPLEMENTED` is reported as an explicit unsupported skip; other
+unexpected service failures remain test failures. No host service is created or modified.
 
 Event Log is deliberately not included in this passing test matrix yet. The reviewed Wine upstream
 implementation exposes the DLL but its core query/enumeration/render APIs are stubs. We must not turn
@@ -114,11 +122,13 @@ its COM class activates.
 
 ## Implementation sequence
 
-1. Compile and run the new x86/x64 WMI, SetupAPI, token, and game-input fixtures on the exact Wine
-   build and fix only evidenced failures.
+1. The x86/x64 WMI, SetupAPI, token, and game-input read-only fixtures now pass in CI on the
+   current PR branch. Continue adding fixtures only for documented operations and retain explicit
+   unsupported states.
 2. Add a bounded host-backed performance data provider for metrics NexaOS can measure reliably.
 3. Add query-only firewall and Security Center integrations backed by real host providers.
-4. Expand service and local policy fixtures after the read-only contracts pass.
+4. Validate the new fixture-owned SCM service lifecycle in both architectures, then extend reviewed
+   local policy fixtures only when their prefix-bound apply/rollback adapter is ready.
 5. Revisit Event Log only when the upstream APIs or a separately designed host bridge can provide
    truthful channel/query/event semantics.
 6. Keep kernel drivers, Secure Boot/TPM attestation, Windows Defender engine behavior, and publisher
