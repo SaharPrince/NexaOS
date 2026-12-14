@@ -198,6 +198,7 @@ int main(int argc, char **argv) {
     const char *application_arguments;
     const char *application_basename;
     const char *expected_image = NULL;
+    const char *expected_window_text = NULL;
     BOOL match_any_title = FALSE;
     char *last_separator;
     static const char application_root[] = "C:\\NexaOSCompat\\real-apps\\";
@@ -243,10 +244,15 @@ int main(int argc, char **argv) {
             "--extensions-dir=C:\\NexaOSCompat\\vscode-extensions --new-window";
         if (strcmp(application_arguments, expected) != 0) return 2;
         expected_image = argv[1];
-        // VS Code's Electron window title varies with workspace state. The
-        // test still requires a visible, non-empty-titled window owned by the
-        // exact Code.exe path launched with the smoke document.
-        match_any_title = TRUE;
+        if (strstr(argv[1], "\\electron-minimal\\") != NULL) {
+            // The minimal Electron control must show its own marker window,
+            // not the VS Code workbench or the Wine console.
+            expected_window_text = "NEXAOS_MINIMAL_ELECTRON_WINDOW";
+        } else {
+            // VS Code's title varies with workspace state, but its visible
+            // window must still belong to this exact Code.exe image.
+            match_any_title = TRUE;
+        }
     } else if (strcmp(application_basename, "soffice.exe") == 0) {
         static const char expected[] =
             "--calc --nologo --nodefault --norestore --nolockcheck "
@@ -278,6 +284,7 @@ int main(int argc, char **argv) {
             "\"%s\" %s \"%s\"", argv[1], application_arguments, argv[2]);
         search.window_text = document_name;
     }
+    if (expected_window_text != NULL) search.window_text = expected_window_text;
     if (command_length < 0 || (size_t)command_length >= sizeof(command_line)) {
         fprintf(stderr, "Could not construct application command line\n");
         return 2;
