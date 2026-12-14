@@ -164,11 +164,10 @@ static void probe_clsid(
             &IID_IUnknown,
             (void **)&instance
         );
-        printf("COCREATEINSTANCE label=%s process=%s context=LOCAL_SERVER hr=0x%08lx instance=%s\n",
 #if defined(_WIN64)
-               "x64",
+        printf("COCREATEINSTANCE process=x64 label=%s context=LOCAL_SERVER hr=0x%08lx instance=%s\n",
 #else
-               "x86",
+        printf("COCREATEINSTANCE process=x86 label=%s context=LOCAL_SERVER hr=0x%08lx instance=%s\n",
 #endif
                label,
                (unsigned long)hr,
