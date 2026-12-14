@@ -177,8 +177,35 @@ run_vscode_gui() {
     env WINEPREFIX="$p" WINEARCH=win64 WINEDEBUG=+process \
       timeout --signal=TERM --kill-after=5s 180s wine "$HELPER" "$winapp" \
       'C:\NexaOSCompat\vscode-smoke.txt' "$args" > "$OUT/$label/status.txt"
-  if [[ -f "$root/electron-debug.log" ]]; then cp "$root/electron-debug.log" "$OUT/$label/electron-debug.log"; else echo 'ELECTRON_LOG_NOT_CREATED' > "$OUT/$label/electron-log-status.txt"; fi
+  if [[ -f "$root/electron-debug.log" && ! -L "$root/electron-debug.log" ]]; then
+    cp "$root/electron-debug.log" "$OUT/$label/electron-debug.log"
+    limit_log "$OUT/$label/electron-debug.log"
+  else
+    echo 'ELECTRON_LOG_NOT_CREATED' > "$OUT/$label/electron-log-status.txt"
+  fi
   find "$root/vscode-profile" -maxdepth 4 -type f -printf '%P\t%s\n' 2>/dev/null | sort > "$OUT/$label/user-data-dir-files.txt" || true
+  if [[ -d "$root/vscode-profile" ]]; then
+    while IFS= read -r -d '' crash_file; do
+      rel="${crash_file#"$root"/}"
+      mkdir -p "$OUT/$label/crash-files/$(dirname "$rel")"
+      cp -- "$crash_file" "$OUT/$label/crash-files/$rel"
+    done < <(find "$root/vscode-profile" -type f \\( -iname '*.dmp' -o -ipath '*/crashes/*' -o -ipath '*/Crashpad/reports/*' \\) -print0 2>/dev/null)
+  fi
+  {
+    printf '=== Exact VS Code build metadata ===\\n'
+    cat "$OUT/vscode-version-metadata.txt"
+    printf '\\n=== Window helper and Wine combined stdout/stderr ===\\n'
+    cat "$OUT/$label/gui-output.log"
+    printf '\\n=== Window helper command exit status ===\\n'
+    cat "$OUT/$label/status.txt"
+    printf '\\n=== Electron/Chromium file log ===\\n'
+    if [[ -f "$OUT/$label/electron-debug.log" ]]; then
+      cat "$OUT/$label/electron-debug.log"
+    else
+      cat "$OUT/$label/electron-log-status.txt"
+    fi
+  } > "$OUT/$label/vscode-gui-x64.log"
+  limit_log "$OUT/$label/vscode-gui-x64.log"
   stop_prefix "$p"
 }
 
