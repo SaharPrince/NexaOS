@@ -40,6 +40,19 @@ new_prefix() {
   NEW_PREFIX="$p"
 }
 stop_prefix() { WINEPREFIX="$1" timeout 15s wineserver -k >/dev/null 2>&1 || true; }
+limit_log() {
+  local f="$1" bytes tmp
+  [[ -f "$f" ]] || return 0
+  bytes="$(stat -c '%s' "$f" 2>/dev/null || echo 0)"
+  (( bytes > 20971520 )) || return 0
+  tmp="$(mktemp "$f.trim.XXXXXX")"
+  {
+    head -c 16777216 "$f"
+    printf '\\n--- LOG TRUNCATED: retained first 16 MiB and last 4 MiB of %s bytes ---\\n' "$bytes"
+    tail -c 4194304 "$f"
+  } > "$tmp"
+  mv -- "$tmp" "$f"
+}
 
 sample_processes() {
   local pid="$1" log="$2" windows="$3"
@@ -60,6 +73,7 @@ run_capture() {
   sample_processes "$pid" "$process_log" "$window_log" & sampler=$!
   set +e; wait "$pid"; status=$?; set -e
   kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true
+  limit_log "$log"; limit_log "$process_log"; limit_log "$window_log"
   echo "COMMAND_EXIT_STATUS=$status" >> "$log"
   echo "$status"
 }
@@ -124,7 +138,8 @@ PY
   echo "CODE_EXE_SHA256=$(sha256sum "$root/Code.exe" | awk '{print $1}')" >> "$OUT/vscode-version-metadata.txt"
 }
 copy_vscode() {
-  local root="$1" p="$2" name="$3" dest="$p/drive_c/NexaOSCompat/real-apps/$3"
+  local root="$1" p="$2" name="$3" dest
+  dest="$p/drive_c/NexaOSCompat/real-apps/$name"
   mkdir -p "$dest"; cp -a "$root/." "$dest/"; echo "$dest"
 }
 make_minimal_electron() {
@@ -144,7 +159,8 @@ app.on('window-all-closed', () => app.quit());
 JS
 }
 run_vscode_gui() {
-  local label="$1" p="$2" winapp="$3" root="$p/drive_c/NexaOSCompat" args
+  local label="$1" p="$2" winapp="$3" root args
+  root="$p/drive_c/NexaOSCompat"
   mkdir -p "$root/vscode-profile" "$root/vscode-extensions"
   echo 'NexaCompat editor diagnostics: UTF-8 Greek pi and Japanese kana.' > "$root/vscode-smoke.txt"
   args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
