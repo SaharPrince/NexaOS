@@ -1244,7 +1244,7 @@ run_real_app_vscode() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     local archive="$REAL_APP_DIR/vscode-win32-x64-stable.zip"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/vscode-stable-x64"
-    local app_path app_relative app_relative_win app_win_path doc_path doc_win_path window_helper output app_manifest
+    local app_path app_relative app_relative_win app_win_path doc_path doc_win_path window_helper output app_manifest electron_log
 
     if [[ "$suffix" != "x64" || "$architecture" != "win64" ]]; then return 0; fi
     TOTAL=$((TOTAL + 1))
@@ -1287,22 +1287,39 @@ run_real_app_vscode() {
     printf 'Unicode check: Greek pi and Japanese kana are handled as UTF-8.\n' >> "$doc_path"
 
     window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
-    local vscode_args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
+    electron_log="$prefix/drive_c/NexaOSCompat/electron-debug.log"
+    rm -f -- "$electron_log"
+    local vscode_args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=file --log-file=C:\NexaOSCompat\electron-debug.log --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
     # --version tests the CLI bootstrapper rather than a user-facing editor
     # workflow, and can leave Electron's background process alive. Exercise the
     # actual GUI/document path directly and keep Wine diagnostics bounded.
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         run_wine_with_prefix_watchdog "$prefix" 180 wine "$window_helper" "$app_win_path" "$doc_win_path" "$vscode_args" 2>&1)"; then
         printf 'FAIL: %s Visual Studio Code editor GUI/document startup/shutdown\n%s\n' "$label" "$output" >&2
-        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"; fi
+        if [[ -n "$LOG_DIR" ]]; then
+            printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"
+            if [[ -s "$electron_log" && ! -L "$electron_log" ]]; then
+                cp -- "$electron_log" "$LOG_DIR/vscode-electron-debug-$suffix.log"
+            fi
+        fi
         FAILED=$((FAILED + 1)); return 1
     fi
     if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
         printf 'FAIL: %s Visual Studio Code did not confirm its editor window and clean close\n%s\n' "$label" "$output" >&2
-        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"; fi
+        if [[ -n "$LOG_DIR" ]]; then
+            printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"
+            if [[ -s "$electron_log" && ! -L "$electron_log" ]]; then
+                cp -- "$electron_log" "$LOG_DIR/vscode-electron-debug-$suffix.log"
+            fi
+        fi
         FAILED=$((FAILED + 1)); return 1
     fi
-    if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"; fi
+    if [[ -n "$LOG_DIR" ]]; then
+        printf '%s\n' "$output" > "$LOG_DIR/vscode-gui-$suffix.log"
+        if [[ -s "$electron_log" && ! -L "$electron_log" ]]; then
+            cp -- "$electron_log" "$LOG_DIR/vscode-electron-debug-$suffix.log"
+        fi
+    fi
     PASSED=$((PASSED + 1))
     printf 'PASS: %s Visual Studio Code stable x64 GUI text-editor workflow (version manifest verified)\n' "$label"
     return 0
