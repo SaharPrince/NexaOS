@@ -907,7 +907,7 @@ run_real_app_chrome() {
         fi
     fi
     if [[ -s "$msi_log" ]] &&
-        grep -Eq '^Action ended .*: INSTALL\. Return value 0\.$' "$msi_log"; then
+        grep -Eq '^Action ended .*: INSTALL\. Return value 1\.$' "$msi_log"; then
         msi_transaction_complete=1
     fi
     # Wine MSI deliberately reports VersionNT=603 / WindowsBuild=9600 for Windows 10+
@@ -1269,7 +1269,7 @@ run_real_app_vscode() {
     printf 'Unicode check: Greek pi and Japanese kana are handled as UTF-8.\n' >> "$doc_path"
 
     window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
-    local vscode_args='--disable-gpu --no-sandbox --disable-extensions --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
+    local vscode_args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
     # --version tests the CLI bootstrapper rather than a user-facing editor
     # workflow, and can leave Electron's background process alive. Exercise the
     # actual GUI/document path directly and keep Wine diagnostics bounded.

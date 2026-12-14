@@ -11,6 +11,7 @@ typedef struct window_search {
     const char *window_text;
     const char *expected_process_path;
     BOOL match_any_title;
+    BOOL reject_text_import_dialog;
     char matched_title[1024];
     HWND result;
 } window_search;
@@ -39,7 +40,26 @@ static BOOL CALLBACK find_target_window(HWND hwnd, LPARAM parameter) {
     GetWindowThreadProcessId(hwnd, &process_id);
     if (process_id == 0 || !IsWindowVisible(hwnd)) return TRUE;
     if (GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0) return TRUE;
+    if (search->reject_text_import_dialog && strncmp(title, "Text Import - [", 15) == 0) return TRUE;
     if (!search->match_any_title && strstr(title, search->window_text) == NULL) return TRUE;
+    if (process_id != search->process_id &&
+        !process_image_matches(process_id, search->expected_process_path)) return TRUE;
+    search->owner_process_id = process_id;
+    lstrcpynA(search->matched_title, title, (int)sizeof(search->matched_title));
+    search->result = hwnd;
+    return FALSE;
+}
+
+static BOOL CALLBACK find_text_import_dialog(HWND hwnd, LPARAM parameter) {
+    window_search *search = (window_search *)parameter;
+    DWORD process_id = 0;
+    char title[1024];
+
+    GetWindowThreadProcessId(hwnd, &process_id);
+    if (process_id == 0 || !IsWindowVisible(hwnd)) return TRUE;
+    if (GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0) return TRUE;
+    if (strncmp(title, "Text Import - [", 15) != 0 ||
+        strstr(title, search->window_text) == NULL) return TRUE;
     if (process_id != search->process_id &&
         !process_image_matches(process_id, search->expected_process_path)) return TRUE;
     search->owner_process_id = process_id;
@@ -160,6 +180,7 @@ int main(int argc, char **argv) {
     BOOL openttd_mode = FALSE;
     HANDLE owner_process = NULL;
     BOOL close_owner_handle = FALSE;
+    BOOL text_import_accepted = FALSE;
 
     if (argc != 4 || argv[1][0] == '\0' || argv[2][0] == '\0') {
         fprintf(stderr, "Usage: real-app-window-smoke.exe <fixed application> <document-or-window-token> <fixed application-arguments>\n");
@@ -187,7 +208,7 @@ int main(int argc, char **argv) {
         if (application_arguments[0] != '\0') return 2;
     } else if (strcmp(application_basename, "Code.exe") == 0) {
         static const char expected[] =
-            "--disable-gpu --no-sandbox --disable-extensions "
+            "--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 "
             "--user-data-dir=C:\\NexaOSCompat\\vscode-profile "
             "--extensions-dir=C:\\NexaOSCompat\\vscode-extensions --new-window";
         if (strcmp(application_arguments, expected) != 0) return 2;
@@ -202,7 +223,7 @@ int main(int argc, char **argv) {
             "--nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui";
         if (strcmp(argv[1], libreoffice_app_path) != 0 ||
             strcmp(application_arguments, expected) != 0) return 2;
-        strcpy(expected_process_path, "C:\\Program Files\\LibreOffice\\program\\soffice.exe");
+        strcpy(expected_process_path, "C:\\Program Files\\LibreOffice\\program\\soffice.bin");
         expected_image = expected_process_path;
     } else if (strcmp(application_basename, "openttd.exe") == 0) {
         static const char expected[] = "-I OpenGFX -g -v win32 -s null -m null -x";
@@ -245,6 +266,7 @@ int main(int argc, char **argv) {
     search.owner_process_id = process.dwProcessId;
     search.expected_process_path = expected_image;
     search.match_any_title = match_any_title;
+    search.reject_text_import_dialog = (strcmp(application_basename, "soffice.exe") == 0);
     search.matched_title[0] = '\0';
     search.result = NULL;
     (void)WaitForInputIdle(process.hProcess, 15000);
@@ -253,6 +275,29 @@ int main(int argc, char **argv) {
         EnumWindows(find_target_window, (LPARAM)&search);
         if (search.result != NULL) break;
         if (expected_image == NULL && WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0) break;
+        if (search.reject_text_import_dialog && !text_import_accepted) {
+            window_search import_search = search;
+            INPUT enter[2];
+            import_search.result = NULL;
+            EnumWindows(find_text_import_dialog, (LPARAM)&import_search);
+            if (import_search.result != NULL) {
+                BringWindowToTop(import_search.result);
+                (void)SetForegroundWindow(import_search.result);
+                ZeroMemory(enter, sizeof(enter));
+                enter[0].type = INPUT_KEYBOARD;
+                enter[0].ki.wVk = VK_RETURN;
+                enter[1] = enter[0];
+                enter[1].ki.dwFlags = KEYEVENTF_KEYUP;
+                if (SendInput(2U, enter, sizeof(INPUT)) != 2U) {
+                    fprintf(stderr, "Could not accept LibreOffice CSV text-import dialog: %lu\n",
+                            (unsigned long)GetLastError());
+                    break;
+                }
+                text_import_accepted = TRUE;
+                fprintf(stderr, "Accepted LibreOffice CSV text-import dialog; waiting for the Calc worksheet window.\n");
+                Sleep(500);
+            }
+        }
         Sleep(250);
     }
     if (search.result == NULL) {
