@@ -84,7 +84,7 @@ jobs:
           set -Eeuo pipefail
           source_dir="$RUNNER_TEMP/wine-source"
           cd "$source_dir"
-          make -j2 dlls/combase
+          make -C dlls/combase -j2
           test -s dlls/combase/combase.dll.so
           file dlls/combase/combase.dll.so
           sha256sum dlls/combase/combase.dll.so
