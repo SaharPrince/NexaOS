@@ -221,3 +221,103 @@ jobs:
           path: artifacts/controlled-diagnostics/wine11/
           if-no-files-found: warn
           retention-days: 14
+
+  wine1123-exploratory:
+    name: Wine 11.23 / Debian Experimental — newest upstream comparison (non-gating)
+    runs-on: ubuntu-24.04
+    container: debian:sid-slim
+    continue-on-error: true
+    timeout-minutes: 100
+    steps:
+      - name: Check out the PR branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install checksum-pinned Debian Experimental Wine 11.23
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          dpkg --add-architecture i386
+          printf '%s\n' 'deb http://deb.debian.org/debian experimental main' \
+            > /etc/apt/sources.list.d/experimental.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            ca-certificates curl mingw-w64 msitools procps python3 python3-pefile \
+            passwd util-linux unzip x11-utils xauth xvfb xfonts-base \
+            libgl1:amd64 libgl1:i386 libglx-mesa0:amd64 libglx-mesa0:i386 \
+            libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
+            -t experimental \
+            wine=11.23~repack-1 wine64=11.23~repack-1 wine32:i386=11.23~repack-1
+          test "$(dpkg-query --show wine | awk '{print $2}')" = "11.23~repack-1"
+          test "$(dpkg-query --show wine64 | awk '{print $2}')" = "11.23~repack-1"
+          test "$(dpkg-query --show wine32:i386 | awk '{print $2}')" = "11.23~repack-1"
+          wine --version
+          command -v msiinfo
+          command -v x86_64-w64-mingw32-gcc
+          command -v i686-w64-mingw32-gcc
+          python3 -c 'import pefile; print("pefile", pefile.__version__)'
+
+      - name: Download the same checksum-pinned Chrome MSI and VS Code build
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          input="$RUNNER_TEMP/nexaos-diagnostic-inputs"
+          mkdir -p "$input"
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 600 \
+            https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
+            --output "$input/googlechromestandaloneenterprise64.msi"
+          printf '%s  %s\n' \
+            c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a \
+            "$input/googlechromestandaloneenterprise64.msi" | sha256sum --check -
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 900 \
+            https://update.code.visualstudio.com/latest/win32-x64-archive/stable \
+            --output "$input/vscode-win32-x64-stable.zip"
+          printf '%s  %s\n' \
+            8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
+            "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
+          unzip -tqq "$input/vscode-win32-x64-stable.zip"
+          chmod 0644 "$input/googlechromestandaloneenterprise64.msi" "$input/vscode-win32-x64-stable.zip"
+
+      - name: Build strict window helper and x86 COM registry probe
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          x86_64-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/real_app_window_smoke.c \
+            -o "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+          i686-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/com_registry_view_probe.c \
+            -lole32 -luuid -ladvapi32 \
+            -o "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+          test -s "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+          test -s "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+
+      - name: Run identical Chrome and VS Code experiments under Wine 11.23
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/run-wine-real-app-diagnostics.sh
+          useradd --create-home --uid 1001 nexaosdiag
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine1123"
+          chown -R nexaosdiag:nexaosdiag "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics"
+          chown -R nexaosdiag:nexaosdiag "$RUNNER_TEMP/nexaos-diagnostic-inputs"
+          runuser -u nexaosdiag -- env \
+            HOME=/home/nexaosdiag \
+            NEXAOS_DIAGNOSTIC_DIR="$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine1123" \
+            NEXAOS_DIAGNOSTIC_INPUT_DIR="$RUNNER_TEMP/nexaos-diagnostic-inputs" \
+            NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
+            NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
+            xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+            bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --compare
+
+      - name: Upload Wine 11.23 exploratory evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-controlled-diagnostics-wine1123-${{ github.run_id }}
+          path: artifacts/controlled-diagnostics/wine1123/
+          if-no-files-found: warn
+          retention-days: 14
