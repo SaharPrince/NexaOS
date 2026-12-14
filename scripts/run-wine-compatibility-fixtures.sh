@@ -917,7 +917,25 @@ run_real_app_chrome() {
         printf 'FAIL: %s Google Chrome Enterprise MSI installation failed (Wine exit=%s; MSI transaction not confirmed)\n%s\n' \
             "$label" "$install_status" "$output" >&2
         if [[ -s "$msi_log" && ! -L "$msi_log" ]]; then
+            printf 'CHROME_MSI_DIAGNOSTIC wine_exit=%s log_bytes=%s prefix=%s\n' \
+                "$install_status" "$(stat -c '%s' "$msi_log" 2>/dev/null || printf unknown)" "$prefix" >&2
+            printf 'CHROME_MSI_ACTION_SUMMARY_BEGIN\n' >&2
+            grep -E '^Action ended .*: (DoInstall|InstallFinalize|INSTALL)\. Return value ' "$msi_log" >&2 || true
+            grep -E '^Property\(S\): (ProductName|ProductVersion|Manufacturer) =' "$msi_log" >&2 || true
+            printf 'CHROME_MSI_ACTION_SUMMARY_END\n' >&2
+            printf 'CHROME_MSI_ERROR_CONTEXT_BEGIN\n' >&2
+            grep -niE 'error|fail|rollback|aborted|could not|cannot|not found|failed' "$msi_log" | tail -n 80 >&2 || true
+            printf 'CHROME_MSI_ERROR_CONTEXT_END\n' >&2
+            printf 'CHROME_INSTALL_FILE_STATE_BEGIN\n' >&2
+            find "$prefix/drive_c" -maxdepth 8 -type f \
+                \( -iname 'chrome.exe' -o -iname 'GoogleUpdate.exe' -o -iname 'GoogleUpdateBroker.exe' -o -iname 'setup.exe' \) \
+                -print 2>/dev/null >&2 || true
+            find "$prefix/drive_c" -maxdepth 6 -type d -iname '*google*' -print 2>/dev/null >&2 || true
+            printf 'CHROME_INSTALL_FILE_STATE_END\n' >&2
             tail -n 120 "$msi_log" >&2
+        else
+            printf 'CHROME_MSI_DIAGNOSTIC wine_exit=%s no_usable_verbose_log=1 prefix=%s\n' \
+                "$install_status" "$prefix" >&2
         fi
         FAILED=$((FAILED + 1))
         return 1

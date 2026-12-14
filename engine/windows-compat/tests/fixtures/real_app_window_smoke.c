@@ -69,6 +69,7 @@ static BOOL CALLBACK find_text_import_dialog(HWND hwnd, LPARAM parameter) {
 }
 
 typedef struct window_diagnostic {
+    const char *stage;
     unsigned int count;
 } window_diagnostic;
 
@@ -85,23 +86,52 @@ static void read_process_image(DWORD process_id, char *path, DWORD path_size) {
     CloseHandle(process_handle);
 }
 
-static BOOL CALLBACK report_visible_window(HWND hwnd, LPARAM parameter) {
+static BOOL CALLBACK report_all_windows(HWND hwnd, LPARAM parameter) {
     window_diagnostic *diagnostic = (window_diagnostic *)parameter;
     DWORD process_id = 0;
     char title[512];
+    char class_name[128];
     char image_path[MAX_PATH];
+    HWND owner = GetWindow(hwnd, GW_OWNER);
+    int title_length;
+    int class_length;
 
-    if (!IsWindowVisible(hwnd) ||
-        GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0) {
-        return TRUE;
-    }
+    ZeroMemory(title, sizeof(title));
+    ZeroMemory(class_name, sizeof(class_name));
     GetWindowThreadProcessId(hwnd, &process_id);
     if (process_id == 0) return TRUE;
+    title_length = GetWindowTextA(hwnd, title, (int)sizeof(title));
+    class_length = GetClassNameA(hwnd, class_name, (int)sizeof(class_name));
     read_process_image(process_id, image_path, (DWORD)sizeof(image_path));
-    fprintf(stderr, "WINDOW_DIAGNOSTIC pid=%lu image=\"%s\" title=\"%s\"\n",
-            (unsigned long)process_id, image_path, title);
+    fprintf(stderr,
+            "WINDOW_DIAGNOSTIC stage=%s hwnd=%p owner=%p pid=%lu image=\"%s\" visible=%u class_len=%d class=\"%s\" title_len=%d title=\"%s\" style=0x%llx exstyle=0x%llx\n",
+            diagnostic->stage ? diagnostic->stage : "unspecified",
+            (void *)hwnd, (void *)owner, (unsigned long)process_id,
+            image_path, (unsigned int)(IsWindowVisible(hwnd) ? 1U : 0U),
+            class_length, class_name, title_length, title,
+            (unsigned long long)(ULONG_PTR)GetWindowLongPtrA(hwnd, GWL_STYLE),
+            (unsigned long long)(ULONG_PTR)GetWindowLongPtrA(hwnd, GWL_EXSTYLE));
     diagnostic->count++;
-    return diagnostic->count < 32U;
+    return diagnostic->count < 96U;
+}
+
+static void report_window_snapshot(const char *stage, HWND relevant_window) {
+    HWND foreground = GetForegroundWindow();
+    DWORD foreground_pid = 0;
+    window_diagnostic diagnostic;
+
+    if (foreground != NULL) GetWindowThreadProcessId(foreground, &foreground_pid);
+    fprintf(stderr,
+            "FOREGROUND_DIAGNOSTIC stage=%s foreground=%p foreground_pid=%lu relevant=%p relevant_is_window=%u relevant_visible=%u\n",
+            stage ? stage : "unspecified", (void *)foreground,
+            (unsigned long)foreground_pid, (void *)relevant_window,
+            (unsigned int)(relevant_window != NULL && IsWindow(relevant_window) ? 1U : 0U),
+            (unsigned int)(relevant_window != NULL && IsWindowVisible(relevant_window) ? 1U : 0U));
+    diagnostic.stage = stage;
+    diagnostic.count = 0;
+    EnumWindows(report_all_windows, (LPARAM)&diagnostic);
+    fprintf(stderr, "WINDOW_DIAGNOSTIC stage=%s top_level_window_count=%u\n",
+            stage ? stage : "unspecified", diagnostic.count);
 }
 
 static void report_matching_processes(const char *expected_process_path) {
@@ -125,14 +155,16 @@ static void report_matching_processes(const char *expected_process_path) {
     if (Process32First(snapshot, &entry)) {
         do {
             if (lstrcmpiA(entry.szExeFile, expected_basename) == 0) {
+                char image_path[MAX_PATH];
+                read_process_image(entry.th32ProcessID, image_path, (DWORD)sizeof(image_path));
                 fprintf(stderr,
-                        "PROCESS_DIAGNOSTIC pid=%lu parent=%lu image=%s\n",
+                        "PROCESS_DIAGNOSTIC pid=%lu parent=%lu image=%s path=\"%s\"\n",
                         (unsigned long)entry.th32ProcessID,
                         (unsigned long)entry.th32ParentProcessID,
-                        entry.szExeFile);
+                        entry.szExeFile, image_path);
                 count++;
             }
-        } while (count < 16U && Process32Next(snapshot, &entry));
+        } while (count < 32U && Process32Next(snapshot, &entry));
     }
     CloseHandle(snapshot);
 }
@@ -143,9 +175,7 @@ static void report_window_failure(
 ) {
     DWORD exit_code = STILL_ACTIVE;
     DWORD wait_state = WaitForSingleObject(launched_process, 0);
-    window_diagnostic diagnostic;
 
-    ZeroMemory(&diagnostic, sizeof(diagnostic));
     (void)GetExitCodeProcess(launched_process, &exit_code);
     fprintf(stderr,
             "APP_DIAGNOSTIC launched_pid=%lu wait_state=%lu exit_code=%lu expected_image=\"%s\" expected_title=\"%s\"\n",
@@ -154,8 +184,7 @@ static void report_window_failure(
             expected_process_path ? expected_process_path : "(launcher)",
             expected_title ? expected_title : "(any non-empty title)");
     report_matching_processes(expected_process_path);
-    EnumWindows(report_visible_window, (LPARAM)&diagnostic);
-    fprintf(stderr, "APP_DIAGNOSTIC visible_window_count=%u\n", diagnostic.count);
+    report_window_snapshot("failure", NULL);
 }
 
 int main(int argc, char **argv) {
@@ -281,21 +310,46 @@ int main(int argc, char **argv) {
             import_search.result = NULL;
             EnumWindows(find_text_import_dialog, (LPARAM)&import_search);
             if (import_search.result != NULL) {
-                BringWindowToTop(import_search.result);
-                (void)SetForegroundWindow(import_search.result);
+                BOOL brought_to_top;
+                BOOL set_foreground;
+                UINT input_count;
+                DWORD dialog_pid = import_search.owner_process_id;
+                brought_to_top = BringWindowToTop(import_search.result);
+                set_foreground = SetForegroundWindow(import_search.result);
+                fprintf(stderr,
+                        "DIALOG_DIAGNOSTIC stage=before_enter hwnd=%p pid=%lu visible=%u title=\"%s\" brought_to_top=%u set_foreground=%u foreground=%p\n",
+                        (void *)import_search.result, (unsigned long)dialog_pid,
+                        (unsigned int)(IsWindowVisible(import_search.result) ? 1U : 0U),
+                        import_search.matched_title,
+                        (unsigned int)(brought_to_top ? 1U : 0U),
+                        (unsigned int)(set_foreground ? 1U : 0U),
+                        (void *)GetForegroundWindow());
+                report_window_snapshot("calc_before_enter", import_search.result);
                 ZeroMemory(enter, sizeof(enter));
                 enter[0].type = INPUT_KEYBOARD;
                 enter[0].ki.wVk = VK_RETURN;
                 enter[1] = enter[0];
                 enter[1].ki.dwFlags = KEYEVENTF_KEYUP;
-                if (SendInput(2U, enter, sizeof(INPUT)) != 2U) {
+                input_count = SendInput(2U, enter, sizeof(INPUT));
+                fprintf(stderr,
+                        "INPUT_DIAGNOSTIC target=libreoffice_text_import hwnd=%p sent=%u expected=2\n",
+                        (void *)import_search.result, input_count);
+                if (input_count != 2U) {
                     fprintf(stderr, "Could not accept LibreOffice CSV text-import dialog: %lu\n",
                             (unsigned long)GetLastError());
+                    report_window_snapshot("calc_sendinput_failed", import_search.result);
                     break;
                 }
                 text_import_accepted = TRUE;
                 fprintf(stderr, "Accepted LibreOffice CSV text-import dialog; waiting for the Calc worksheet window.\n");
                 Sleep(500);
+                fprintf(stderr,
+                        "DIALOG_DIAGNOSTIC stage=after_enter hwnd=%p still_exists=%u visible=%u foreground=%p\n",
+                        (void *)import_search.result,
+                        (unsigned int)(IsWindow(import_search.result) ? 1U : 0U),
+                        (unsigned int)(IsWindowVisible(import_search.result) ? 1U : 0U),
+                        (void *)GetForegroundWindow());
+                report_window_snapshot("calc_after_enter", import_search.result);
             }
         }
         Sleep(250);
