@@ -65,6 +65,7 @@ jobs:
             libssl-dev \
             openssl \
             passwd \
+            python3 \
             zlib1g-dev \
             util-linux \
             wine \
