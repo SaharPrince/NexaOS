@@ -171,6 +171,8 @@ run_vscode_gui() {
   mkdir -p "$root/vscode-profile" "$root/vscode-extensions"
   echo 'NexaCompat editor diagnostics: UTF-8 Greek pi and Japanese kana.' > "$root/vscode-smoke.txt"
   args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
+  # The caller redirects status output before function execution; create the case directory first.
+  mkdir -p "$OUT/$label"
   run_capture "$OUT/$label/gui-output.log" "$OUT/$label/process-tree.log" "$OUT/$label/x11-windows.log" \
     env WINEPREFIX="$p" WINEARCH=win64 WINEDEBUG=+process ELECTRON_ENABLE_LOGGING=1 \
       ELECTRON_LOG_FILE='C:\NexaOSCompat\electron-debug.log' \
