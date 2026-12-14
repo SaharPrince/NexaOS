@@ -148,12 +148,19 @@ jobs:
           command -v x86_64-w64-mingw32-gcc
           python3 -c 'import pefile; print("pefile", pefile.__version__)'
 
-      - name: Download the exact same VS Code build
+      - name: Download the exact pinned Chrome MSI and VS Code build
         shell: bash
         run: |
           set -Eeuo pipefail
           input="$RUNNER_TEMP/nexaos-diagnostic-inputs"
           mkdir -p "$input"
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 600 \
+            https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
+            --output "$input/googlechromestandaloneenterprise64.msi"
+          printf '%s  %s\n' \
+            c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a \
+            "$input/googlechromestandaloneenterprise64.msi" | sha256sum --check -
           curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
             --connect-timeout 20 --max-time 900 \
             https://update.code.visualstudio.com/latest/win32-x64-archive/stable \
@@ -162,7 +169,7 @@ jobs:
             8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
             "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
           unzip -tqq "$input/vscode-win32-x64-stable.zip"
-          chmod 0644 "$input/vscode-win32-x64-stable.zip"
+          chmod 0644 "$input/googlechromestandaloneenterprise64.msi" "$input/vscode-win32-x64-stable.zip"
 
       - name: Build the existing strict Windows window helper
         shell: bash
