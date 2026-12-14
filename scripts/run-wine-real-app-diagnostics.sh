@@ -8,10 +8,12 @@ case "$MODE" in --baseline|--compare) ;; *) echo "Use --baseline or --compare" >
 : "${NEXAOS_DIAGNOSTIC_INPUT_DIR:?}"
 : "${NEXAOS_WINDOW_HELPER:?}"
 : "${NEXAOS_COM_PROBE_X86:?}"
+: "${NEXAOS_COM_PROBE_X64:?}"
 OUT="$NEXAOS_DIAGNOSTIC_DIR"
 INPUT="$NEXAOS_DIAGNOSTIC_INPUT_DIR"
 HELPER="$NEXAOS_WINDOW_HELPER"
 COM_PROBE="$NEXAOS_COM_PROBE_X86"
+COM_PROBE_X64="$NEXAOS_COM_PROBE_X64"
 WORK="$(mktemp -d /tmp/nexaos-diag.XXXXXX)"
 PREFIX_LIST=""
 NEW_PREFIX=""
@@ -24,6 +26,7 @@ trap cleanup EXIT
 for c in wine wineboot winecfg wineserver timeout msiinfo unzip ps find; do command -v "$c" >/dev/null || { echo "Missing $c" >&2; exit 2; }; done
 [[ -x "$HELPER" && ! -L "$HELPER" ]] || { echo "Invalid window helper" >&2; exit 2; }
 [[ -s "$COM_PROBE" && ! -L "$COM_PROBE" ]] || { echo "Invalid x86 COM probe" >&2; exit 2; }
+[[ -s "$COM_PROBE_X64" && ! -L "$COM_PROBE_X64" ]] || { echo "Invalid x64 COM probe" >&2; exit 2; }
 
 {
   echo "mode=$MODE"
@@ -80,14 +83,19 @@ run_capture() {
   echo "COMMAND_EXIT_STATUS=$status" >> "$log"
   echo "$status"
 }
+run_com_probe_one() {
+  local prefix="$1" label="$2" arch="$3" probe="$4"
+  run_capture "$OUT/$label-com-registry-probe-$arch.log" \
+    "$OUT/$label-com-registry-probe-$arch-process-tree.log" \
+    "$OUT/$label-com-registry-probe-$arch-windows.log" \
+    env WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=+ole,+reg \
+      timeout --signal=TERM --kill-after=5s 90s wine "$probe" \
+      > "$OUT/$label-com-registry-probe-$arch-status.txt"
+}
 run_com_probe() {
   local prefix="$1" label="$2"
-  run_capture "$OUT/$label-com-registry-probe-x86.log" \
-    "$OUT/$label-com-registry-probe-process-tree.log" \
-    "$OUT/$label-com-registry-probe-windows.log" \
-    env WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=+ole,+reg \
-      timeout --signal=TERM --kill-after=5s 90s wine "$COM_PROBE" \
-      > "$OUT/$label-com-registry-probe-status.txt"
+  run_com_probe_one "$prefix" "$label" x86 "$COM_PROBE"
+  run_com_probe_one "$prefix" "$label" x64 "$COM_PROBE_X64"
   stop_prefix "$prefix"
 }
 snapshot() {
