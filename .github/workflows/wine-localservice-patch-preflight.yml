@@ -17,7 +17,7 @@ jobs:
   validate-wine-localservice-patch:
     name: Apply candidate patch to pinned Wine upstream
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out NexaOS
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -48,3 +48,43 @@ jobs:
           grep -Fq 'RegQueryValueExW(hkey, L"LocalService", NULL, &type, NULL, &sz)' "$source_dir/dlls/combase/rpc.c"
           grep -Fq 'service_name[sz / sizeof(WCHAR)] = L' "$source_dir/dlls/combase/rpc.c"
           git -C "$source_dir" diff --check
+
+      - name: Install the minimal 64-bit Wine build toolchain
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential \
+            bison \
+            flex \
+            g++-mingw-w64-x86-64 \
+            gcc-mingw-w64-x86-64 \
+            perl \
+            pkg-config \
+            python3
+
+      - name: Configure the patched 64-bit Wine source tree
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/wine-source"
+          cd "$source_dir"
+          ./configure --enable-win64 --disable-tests \
+            --without-x --without-wayland --without-opengl --without-vulkan \
+            --without-alsa --without-pulse --without-gstreamer --without-ffmpeg \
+            --without-cups --without-freetype --without-fontconfig --without-dbus \
+            --without-gnutls --without-krb5 --without-gssapi --without-pcap \
+            --without-pcsclite --without-sane --without-usb --without-udev \
+            --without-v4l2 --without-capi --without-netapi
+
+      - name: Compile the patched COM base runtime module
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/wine-source"
+          cd "$source_dir"
+          make -j2 dlls/combase
+          test -s dlls/combase/combase.dll.so
+          file dlls/combase/combase.dll.so
+          sha256sum dlls/combase/combase.dll.so
