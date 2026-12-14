@@ -8,8 +8,6 @@ on:
       - scripts/run-wine-real-app-diagnostics.sh
       - engine/windows-compat/tests/fixtures/com_registry_view_probe.c
       - engine/windows-compat/tests/fixtures/real_app_window_smoke.c
-      - patches/wine/0001-combase-read-localservice-using-registry-size.patch
-      - docs/compatibility/WINE-LOCAL-SERVICE-BUFFER-DEFECT.md
       - .github/workflows/windows-compatibility-diagnostics.yml
   workflow_dispatch:
 
@@ -21,41 +19,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  wine-localservice-patch-preflight:
-    name: Validate candidate Wine LocalService patch against pinned upstream
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out NexaOS
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Fetch the exact Wine 12.0 RC2 source revision
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          source_dir="$RUNNER_TEMP/wine-source"
-          source_commit="a2dbe4e6354dfa797077a08d9674ddd274530a98"
-          git init "$source_dir"
-          git -C "$source_dir" remote add origin https://github.com/wine-mirror/wine.git
-          git -C "$source_dir" fetch --depth 1 origin "$source_commit"
-          git -C "$source_dir" checkout --detach FETCH_HEAD
-          test "$(git -C "$source_dir" rev-parse HEAD)" = "$source_commit"
-
-      - name: Apply and inspect the candidate LocalService patch
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          source_dir="$RUNNER_TEMP/wine-source"
-          patch_file="$GITHUB_WORKSPACE/patches/wine/0001-combase-read-localservice-using-registry-size.patch"
-          git -C "$source_dir" apply --check "$patch_file"
-          git -C "$source_dir" apply "$patch_file"
-          grep -Fq 'WCHAR *service_name = NULL;' "$source_dir/dlls/combase/rpc.c"
-          grep -Fq 'RegQueryValueExW(hkey, L"LocalService", NULL, &type, NULL, &sz)' "$source_dir/dlls/combase/rpc.c"
-          grep -Fq 'service_name[sz / sizeof(WCHAR)] = L' "$source_dir/dlls/combase/rpc.c"
-          git -C "$source_dir" diff --check
-
   wine10-baseline:
     name: Wine 10 / Debian Trixie — Chrome and VS Code experiments
     runs-on: ubuntu-24.04
