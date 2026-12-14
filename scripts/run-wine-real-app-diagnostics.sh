@@ -88,21 +88,21 @@ snapshot() {
   for f in system.reg user.reg userdef.reg; do [[ -f "$p/$f" ]] && cp "$p/$f" "$dest/hives/$f" || true; done
 }
 find_chrome_logs() {
-  local p="$1" dest="$2" f n=0
+  local p="$1" dest="$2" f n=0 pattern
   mkdir -p "$dest"
-  while IFS= read -r -d '' f; do
-    n=$((n+1))
-    printf '%s\n' "${f#"$p"/}" >> "$dest/paths.txt"
-    cp "$f" "$dest/$(basename "$f").$n"
-  done < <(find "$p/drive_c" -type f \(
-    -iname 'chrome_installer.log' -o
-    -iname '*omaha*.log' -o
-    -iname '*googleupdate*.log' -o
-    -iname 'updater.log' -o
-    -iname 'updater_history.jsonl' -o
-    -path '*/Google/GoogleUpdater/*/*.log'
-  \) -print0 2>/dev/null)
-  (( n > 0 )) || echo "No Chrome/Omaha/GoogleUpdater logs found." > "$dest/NONE_FOUND.txt"
+  # Separate filename searches avoid shell-escaping problems with grouped find expressions.
+  for pattern in chrome_installer.log '*omaha*.log' '*googleupdate*.log' updater.log updater_history.jsonl; do
+    while IFS= read -r -d ''; do
+      n=$((n+1))
+      printf '%s\\n' "${f#"$p"/}" >> "$dest/paths.txt"
+      cp -- "$f" "$dest/$(basename "$f").$n"
+    done < <(find "$p/drive_c" -type f -iname "$pattern" -print0 2>/dev/null)
+  done
+  if [[ "$n" -gt 0 ]]; then
+    printf 'COPIED_GOOGLE_UPDATER_LOG_COUNT=%s\\n' "$n" > "$dest/CAPTURE_SUMMARY.txt"
+  else
+    echo "No Chrome/Omaha/GoogleUpdater logs found." > "$dest/NONE_FOUND.txt"
+  fi
 }
 vscode_root() {
   local archive="$INPUT/vscode-win32-x64-stable.zip" dest="$WORK/vscode" code
@@ -207,7 +207,7 @@ run_vscode_gui() {
       rel="${crash_file#"$root"/}"
       mkdir -p "$OUT/$label/crash-files/$(dirname "$rel")"
       cp -- "$crash_file" "$OUT/$label/crash-files/$rel"
-    done < <(find "$root/vscode-profile" -type f \( -iname '*.dmp' -o -ipath '*/crashes/*' -o -ipath '*/Crashpad/reports/*' \) -print0 2>/dev/null)
+    done < <(find "$root/vscode-profile" -type f -name '*.dmp' -print0 2>/dev/null)
   fi
   {
     printf '=== Exact VS Code build metadata ===\n'
