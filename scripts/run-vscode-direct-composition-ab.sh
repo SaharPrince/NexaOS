@@ -143,22 +143,22 @@ prepare_prefix() {
 
     if ! WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all \
         timeout 30s winecfg -v win10 > "$windows_log" 2>&1; then
-        printf 'Could not configure the A/B prefix as Windows 10: %s\\n' "$prefix" >&2
+        printf 'Could not configure the A/B prefix as Windows 10: %s\n' "$prefix" >&2
         cat "$windows_log" >&2
         return 1
     fi
     if ! registry_output="$(WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all \
-        timeout 30s wine reg query 'HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion' 2>&1)"; then
-        printf 'Could not verify the Windows identity of the A/B prefix: %s\\n' "$prefix" >&2
-        printf '%s\\n' "$registry_output" >&2
+        timeout 30s wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' 2>&1)"; then
+        printf 'Could not verify the Windows identity of the A/B prefix: %s\n' "$prefix" >&2
+        printf '%s\n' "$registry_output" >&2
         return 1
     fi
-    printf '%s\\n' "$registry_output" >> "$windows_log"
+    printf '%s\n' "$registry_output" >> "$windows_log"
     if ! grep -Eiq 'ProductName[[:space:]]+REG_SZ[[:space:]]+Microsoft Windows 10([[:space:]]|$)' <<< "$registry_output" \
         || ! grep -Eiq 'CurrentMajorVersionNumber[[:space:]]+REG_DWORD[[:space:]]+0x0*a([[:space:]]|$)' <<< "$registry_output" \
         || ! grep -Eiq 'CurrentMinorVersionNumber[[:space:]]+REG_DWORD[[:space:]]+0x0*0([[:space:]]|$)' <<< "$registry_output"; then
-        printf 'A/B prefix did not report Windows 10 identity: %s\\n' "$prefix" >&2
-        printf '%s\\n' "$registry_output" >&2
+        printf 'A/B prefix did not report Windows 10 identity: %s\n' "$prefix" >&2
+        printf '%s\n' "$registry_output" >&2
         return 1
     fi
 
