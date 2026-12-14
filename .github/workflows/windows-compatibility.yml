@@ -12,6 +12,7 @@ on:
       - "scripts/fetch-wine-mono-runtime.sh"
       - "scripts/fetch-vkd3d-proton-runtime.sh"
       - "scripts/fetch-real-app-compatibility-fixtures.sh"
+      - "scripts/run-vscode-direct-composition-ab.sh"
       - "scripts/fetch-umu-runtime.sh"
       - "scripts/fetch-umu-proton-test-runtimes.sh"
       - "scripts/test-umu-proton-compatibility.sh"
@@ -25,6 +26,7 @@ on:
       - "scripts/fetch-wine-mono-runtime.sh"
       - "scripts/fetch-vkd3d-proton-runtime.sh"
       - "scripts/fetch-real-app-compatibility-fixtures.sh"
+      - "scripts/run-vscode-direct-composition-ab.sh"
       - "scripts/fetch-umu-runtime.sh"
       - "scripts/fetch-umu-proton-test-runtimes.sh"
       - "scripts/test-umu-proton-compatibility.sh"
@@ -148,6 +150,13 @@ jobs:
       - name: Fetch checksum-pinned real Windows applications for CI only
         run: bash "$GITHUB_WORKSPACE/scripts/fetch-real-app-compatibility-fixtures.sh" /usr/share/nexaos/real-apps
 
+      - name: Run controlled VS Code DirectComposition A/B in fresh Wine prefixes
+        run: |
+          set -o pipefail
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
+            bash "$GITHUB_WORKSPACE/scripts/run-vscode-direct-composition-ab.sh" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/vscode-directcomposition-ab.log"
+
       - name: Run checksum-pinned real applications in the same unprivileged Wine prefixes
         run: |
           set -o pipefail
@@ -163,6 +172,7 @@ jobs:
           name: nexaos-windows-compatibility-logs-${{ github.run_id }}
           path: |
             artifacts/nexaos-windows-compatibility.log
+            artifacts/vscode-directcomposition-ab.log
             artifacts/nexaos-windows-compatibility-logs/
           if-no-files-found: warn
           retention-days: 14
