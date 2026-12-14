@@ -170,12 +170,11 @@ run_vscode_gui() {
   root="$p/drive_c/NexaOSCompat"
   mkdir -p "$root/vscode-profile" "$root/vscode-extensions"
   echo 'NexaCompat editor diagnostics: UTF-8 Greek pi and Japanese kana.' > "$root/vscode-smoke.txt"
-  args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
+  args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=file --log-file=C:\NexaOSCompat\electron-debug.log --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
   # The caller redirects status output before function execution; create the case directory first.
   mkdir -p "$OUT/$label"
   run_capture "$OUT/$label/gui-output.log" "$OUT/$label/process-tree.log" "$OUT/$label/x11-windows.log" \
-    env WINEPREFIX="$p" WINEARCH=win64 WINEDEBUG=+process ELECTRON_ENABLE_LOGGING=1 \
-      ELECTRON_LOG_FILE='C:\NexaOSCompat\electron-debug.log' \
+    env WINEPREFIX="$p" WINEARCH=win64 WINEDEBUG=+process \
       timeout --signal=TERM --kill-after=5s 180s wine "$HELPER" "$winapp" \
       'C:\NexaOSCompat\vscode-smoke.txt' "$args" > "$OUT/$label/status.txt"
   if [[ -f "$root/electron-debug.log" ]]; then cp "$root/electron-debug.log" "$OUT/$label/electron-debug.log"; else echo 'ELECTRON_LOG_NOT_CREATED' > "$OUT/$label/electron-log-status.txt"; fi
