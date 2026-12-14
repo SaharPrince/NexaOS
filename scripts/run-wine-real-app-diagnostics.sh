@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+MODE="$1"
+case "$MODE" in --baseline|--compare) ;; *) echo "Use --baseline or --compare" >&2; exit 2 ;; esac
+: "${NEXAOS_DIAGNOSTIC_DIR:?}"
+: "${NEXAOS_DIAGNOSTIC_INPUT_DIR:?}"
+: "${NEXAOS_WINDOW_HELPER:?}"
+OUT="$NEXAOS_DIAGNOSTIC_DIR"
+INPUT="$NEXAOS_DIAGNOSTIC_INPUT_DIR"
+HELPER="$NEXAOS_WINDOW_HELPER"
+WORK="$(mktemp -d /tmp/nexaos-diag.XXXXXX)"
+PREFIX_LIST=""
+NEW_PREFIX=""
+mkdir -p "$OUT"; chmod 0700 "$WORK"
+cleanup() {
+  for p in $PREFIX_LIST; do WINEPREFIX="$p" timeout 10s wineserver -k >/dev/null 2>&1 || true; done
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+for c in wine wineboot winecfg wineserver timeout msiinfo unzip ps find; do command -v "$c" >/dev/null || { echo "Missing $c" >&2; exit 2; }; done
+[[ -x "$HELPER" && ! -L "$HELPER" ]] || { echo "Invalid window helper" >&2; exit 2; }
+
+{
+  echo "mode=$MODE"
+  date -u
+  wine --version
+  . /etc/os-release
+  echo "os=$PRETTY_NAME"
+  dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' wine wine64 wine32:i386 2>/dev/null || true
+} > "$OUT/environment.txt"
+
+new_prefix() {
+  local name="$1" p="$WORK/prefix-$1"
+  mkdir -m 0700 -p "$p"
+  PREFIX_LIST="$PREFIX_LIST $p"
+  WINEPREFIX="$p" WINEARCH=win64 WINEDEBUG=-all timeout 90s wineboot --init > "$OUT/$name-prefix.log" 2>&1
+  WINEPREFIX="$p" WINEARCH=win64 WINEDEBUG=-all timeout 45s winecfg -v win10 >> "$OUT/$name-prefix.log" 2>&1
+  NEW_PREFIX="$p"
+}
+stop_prefix() { WINEPREFIX="$1" timeout 15s wineserver -k >/dev/null 2>&1 || true; }
+
+sample_processes() {
+  local pid="$1" log="$2" windows="$3"
+  while kill -0 "$pid" 2>/dev/null; do
+    { date -u; ps -u "$(id -un)" -o pid,ppid,stat,etime,args --forest || true; } >> "$log"
+    if command -v xwininfo >/dev/null 2>&1; then
+      { date -u; xwininfo -root -tree 2>&1 || true; } >> "$windows"
+    fi
+    sleep 0.5
+  done
+}
+run_capture() {
+  local log="$1" process_log="$2" window_log="$3"
+  shift 3
+  mkdir -p "$(dirname "$log")"; : > "$process_log"; : > "$window_log"
+  "$@" > "$log" 2>&1 &
+  local pid=$! sampler status=0
+  sample_processes "$pid" "$process_log" "$window_log" & sampler=$!
+  set +e; wait "$pid"; status=$?; set -e
+  kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true
+  echo "COMMAND_EXIT_STATUS=$status" >> "$log"
+  echo "$status"
+}
+snapshot() {
+  local p="$1" name="$2" dest="$OUT/$2" rel f
+  mkdir -p "$dest/hives"; : > "$dest/files.txt"
+  for rel in 'drive_c/Program Files' 'drive_c/Program Files (x86)' 'drive_c/users' 'drive_c/windows/Temp'; do
+    [[ -d "$p/$rel" ]] || continue
+    find "$p/$rel" -type f -printf '%P\t%s\t%TY-%Tm-%TdT%TH:%TM:%TS\n' 2>/dev/null | sed "s#^#$rel/#" >> "$dest/files.txt" || true
+  done
+  sort -o "$dest/files.txt" "$dest/files.txt"
+  for f in system.reg user.reg userdef.reg; do [[ -f "$p/$f" ]] && cp "$p/$f" "$dest/hives/$f" || true; done
+}
+find_chrome_logs() {
+  local p="$1" dest="$2" f n=0
+  mkdir -p "$dest"
+  while IFS= read -r -d '' f; do
+    n=$((n+1))
+    printf '%s\n' "$(sed "s#^$p/##" <<< "$f")" >> "$dest/paths.txt"
+    cp "$f" "$dest/$(basename "$f").$n"
+  done < <(find "$p/drive_c" -type f \( -iname 'chrome_installer.log' -o -iname '*omaha*.log' -o -iname '*googleupdate*.log' \) -print0 2>/dev/null)
+  (( n > 0 )) || echo "No Chrome/Omaha logs found." > "$dest/NONE_FOUND.txt"
+}
+vscode_root() {
+  local archive="$INPUT/vscode-win32-x64-stable.zip" dest="$WORK/vscode" code
+  [[ -s "$archive" ]] || { echo "Missing VS Code archive" >&2; return 1; }
+  [[ "$(sha256sum "$archive" | awk '{print $1}')" == "8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01" ]] || {
+    echo "VS Code archive hash changed from verified baseline" >&2; return 1; }
+  unzip -tqq "$archive"
+  unzip -Z1 "$archive" | awk 'BEGIN{o=1} /^\// || /^[A-Za-z]:/ {o=0} {p=$0;gsub(/\\\\/,"/",p);if(p~/(^|\/)\.\.(\/|$)/)o=0} END{if(!o)exit 1}'
+  mkdir -p "$dest"; unzip -q "$archive" -d "$dest"
+  code="$(find "$dest" -type f -iname Code.exe -print -quit)"
+  [[ -n "$code" && -s "$code" ]] || { echo "Code.exe missing" >&2; return 1; }
+  [[ "$(sha256sum "$code" | awk '{print $1}')" == "5e7b5ef5514e5cbfe6011e374bc897f5f9afa7a6f4f05fadad9fc74036fc07f1" ]] || {
+    echo "Code.exe hash changed from Authenticode-verified baseline" >&2; return 1; }
+  dirname "$code"
+}
+record_vscode_version() {
+  local root="$1"
+  python3 - "$root" > "$OUT/vscode-version-metadata.txt" <<'PY'
+import json, pathlib, sys
+root=pathlib.Path(sys.argv[1])
+for rel in ("resources/app/package.json","resources/app/product.json"):
+ p=root/rel
+ print("["+rel+"]")
+ if not p.is_file(): print("MISSING"); continue
+ try: d=json.loads(p.read_text(encoding="utf-8"))
+ except Exception as e: print("JSON_ERROR",e); continue
+ for k in ("name","version","commit","date","quality","electronVersion"):
+  if k in d: print(k+"="+str(d[k]))
+try: import pefile
+except Exception as e: print("PEFILE_UNAVAILABLE",e); raise SystemExit(0)
+pe=pefile.PE(str(root/"Code.exe"))
+for fi in pe.FileInfo or []:
+ for ent in fi:
+  if getattr(ent,"Key",b"")==b"StringFileInfo":
+   for table in getattr(ent,"StringTable",[]):
+    for k,v in table.entries.items(): print(k.decode(errors="replace")+"="+v.decode(errors="replace"))
+pe.close()
+PY
+  echo "ARCHIVE_SHA256=$(sha256sum "$INPUT/vscode-win32-x64-stable.zip" | awk '{print $1}')" >> "$OUT/vscode-version-metadata.txt"
+  echo "CODE_EXE_SHA256=$(sha256sum "$root/Code.exe" | awk '{print $1}')" >> "$OUT/vscode-version-metadata.txt"
+}
+copy_vscode() {
+  local root="$1" p="$2" name="$3" dest="$p/drive_c/NexaOSCompat/real-apps/$3"
+  mkdir -p "$dest"; cp -a "$root/." "$dest/"; echo "$dest"
+}
+make_minimal_electron() {
+  local app="$1"
+  rm -rf "$app/resources/app" "$app/resources/app.asar"
+  mkdir -p "$app/resources/app"
+  cat > "$app/resources/app/package.json" <<'JSON'
+{"name":"nexaos-electron-window-probe","version":"1.0.0","main":"main.js"}
+JSON
+  cat > "$app/resources/app/main.js" <<'JS'
+const { app, BrowserWindow } = require('electron');
+app.whenReady().then(() => {
+  const win = new BrowserWindow({width:800,height:600,show:true,title:'NexaOS Electron probe'});
+  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<h1>NEXAOS_MINIMAL_ELECTRON_WINDOW_CREATED</h1>'));
+});
+app.on('window-all-closed', () => app.quit());
+JS
+}
+run_vscode_gui() {
+  local label="$1" p="$2" winapp="$3" root="$p/drive_c/NexaOSCompat" args
+  mkdir -p "$root/vscode-profile" "$root/vscode-extensions"
+  echo 'NexaCompat editor diagnostics: UTF-8 Greek pi and Japanese kana.' > "$root/vscode-smoke.txt"
+  args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
+  run_capture "$OUT/$label/gui-output.log" "$OUT/$label/process-tree.log" "$OUT/$label/x11-windows.log" \
+    env WINEPREFIX="$p" WINEARCH=win64 WINEDEBUG=+process ELECTRON_ENABLE_LOGGING=1 \
+      ELECTRON_LOG_FILE='C:\NexaOSCompat\electron-debug.log' \
+      timeout --signal=TERM --kill-after=5s 180s wine "$HELPER" "$winapp" \
+      'C:\NexaOSCompat\vscode-smoke.txt' "$args" > "$OUT/$label/status.txt"
+  if [[ -f "$root/electron-debug.log" ]]; then cp "$root/electron-debug.log" "$OUT/$label/electron-debug.log"; else echo 'ELECTRON_LOG_NOT_CREATED' > "$OUT/$label/electron-log-status.txt"; fi
+  find "$root/vscode-profile" -maxdepth 4 -type f -printf '%P\t%s\n' 2>/dev/null | sort > "$OUT/$label/user-data-dir-files.txt" || true
+  stop_prefix "$p"
+}
+
+if [[ "$MODE" == "--baseline" ]]; then
+  MSI="$INPUT/googlechromestandaloneenterprise64.msi"
+  [[ -s "$MSI" ]] || { echo "Missing Chrome MSI" >&2; exit 1; }
+  [[ "$(sha256sum "$MSI" | awk '{print $1}')" == "c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a" ]] || {
+    echo "Chrome MSI does not match 159.0.8154.59 baseline" >&2; exit 1; }
+  { echo "EXPERIMENT 3: MSI tables"; msiinfo suminfo "$MSI" 2>&1 || true; msiinfo tables "$MSI"; } > "$OUT/chrome-msi-tables.txt"
+  for table in Property CustomAction InstallExecuteSequence; do
+    msiinfo export "$MSI" "$table" > "$OUT/chrome-msi-$table.idt" 2>&1 || true
+  done
+
+  new_prefix chrome-msi; chrome="$NEW_PREFIX"; mkdir -p "$chrome/drive_c/NexaOSCompat"
+  snapshot "$chrome" chrome-before
+  echo "EXPERIMENT 1: WINEDEBUG=+msi,+process; timeout=300s" > "$OUT/chrome-msi-result.txt"
+  st="$(run_capture "$OUT/chrome-wine-debug.log" "$OUT/chrome-process-tree.log" "$OUT/chrome-x11-windows.log" \
+    env WINEPREFIX="$chrome" WINEARCH=win64 WINEDEBUG=+msi,+process \
+    timeout --signal=TERM --kill-after=5s 300s wine msiexec /i "$MSI" \
+    NOGOOGLEUPDATEPING=1 /qn /norestart /l*v 'C:\NexaOSCompat\chrome-msi-install.log')"
+  echo "MSI_PROCESS_EXIT=$st" >> "$OUT/chrome-msi-result.txt"
+  stop_prefix "$chrome"
+  [[ -s "$chrome/drive_c/NexaOSCompat/chrome-msi-install.log" ]] && \
+    cp "$chrome/drive_c/NexaOSCompat/chrome-msi-install.log" "$OUT/chrome-msi-verbose.log" || true
+  if [[ -s "$OUT/chrome-msi-verbose.log" ]]; then
+    { grep -E '^Action (start|ended) .*: (DoInstall|InstallFinalize|INSTALL)\.' "$OUT/chrome-msi-verbose.log" || true
+      grep -niE 'ProductState|ProductCode|ProductVersion|ProductName|Manufacturer|InstallCommand' "$OUT/chrome-msi-verbose.log" | tail -n 120 || true; } \
+      > "$OUT/chrome-msi-action-property-summary.txt"
+  fi
+  snapshot "$chrome" chrome-after
+  diff -u "$OUT/chrome-before/files.txt" "$OUT/chrome-after/files.txt" > "$OUT/chrome-files.diff" || true
+  for hive in system.reg user.reg userdef.reg; do
+    diff -u "$OUT/chrome-before/hives/$hive" "$OUT/chrome-after/hives/$hive" > "$OUT/chrome-$hive.diff" 2>/dev/null || true
+  done
+  find_chrome_logs "$chrome" "$OUT/chrome-temp-logs"
+  find "$chrome/drive_c" -type f \( -iname chrome.exe -o -iname GoogleUpdate.exe -o -iname GoogleUpdateBroker.exe \) \
+    -print > "$OUT/chrome-installed-executables.txt" 2>/dev/null || true
+  echo "Experiment 4 = file inventories + registry-hive diffs; Experiment 5 = temp-log search." >> "$OUT/chrome-msi-result.txt"
+  echo "ProductState in the install log is not treated as final product state." >> "$OUT/chrome-msi-result.txt"
+
+  if [[ -s "$INPUT/ChromeSetup.exe" ]] && command -v osslsigncode >/dev/null 2>&1 \
+      && osslsigncode verify -in "$INPUT/ChromeSetup.exe" > "$OUT/chrome-standard-signature.txt" 2>&1 \
+      && grep -Fq 'CN=Google LLC' "$OUT/chrome-standard-signature.txt"; then
+    new_prefix chrome-standard; setup="$NEW_PREFIX"; mkdir -p "$setup/drive_c/NexaOSCompat"
+    echo "EXPERIMENT 6: Google standard online meta-installer; moving version, not version-matched to MSI." > "$OUT/chrome-standard-result.txt"
+    echo "SHA256=$(sha256sum "$INPUT/ChromeSetup.exe" | awk '{print $1}')" >> "$OUT/chrome-standard-result.txt"
+    sst="$(run_capture "$OUT/chrome-standard-output.log" "$OUT/chrome-standard-process-tree.log" "$OUT/chrome-standard-windows.log" \
+      env WINEPREFIX="$setup" WINEARCH=win64 WINEDEBUG=-all \
+      timeout --signal=TERM --kill-after=5s 240s wine "$INPUT/ChromeSetup.exe")"
+    echo "BOOTSTRAPPER_EXIT=$sst" >> "$OUT/chrome-standard-result.txt"
+    stop_prefix "$setup"; snapshot "$setup" chrome-standard-after
+    find_chrome_logs "$setup" "$OUT/chrome-standard-temp-logs"
+  else
+    echo "SKIP: ChromeSetup.exe was absent or its Google LLC signature could not be verified; not executed." > "$OUT/chrome-standard-result.txt"
+  fi
+
+  root="$(vscode_root)"; record_vscode_version "$root"
+  new_prefix vscode-cli; cli="$NEW_PREFIX"; cliapp="$(copy_vscode "$root" "$cli" vscode-cli)"
+  run_capture "$OUT/vscode-cli-version.log" "$OUT/vscode-cli-process.log" "$OUT/vscode-cli-windows.log" \
+    env WINEPREFIX="$cli" WINEARCH=win64 WINEDEBUG=+process timeout 25s wine "$cliapp/Code.exe" --version \
+    > "$OUT/vscode-cli-status.txt"
+  stop_prefix "$cli"
+  new_prefix vscode-gui; gui="$NEW_PREFIX"; copy_vscode "$root" "$gui" vscode-stable-x64 >/dev/null
+  run_vscode_gui vscode-stable-gui "$gui" 'C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
+  new_prefix electron-mini10; mini="$NEW_PREFIX"; miniapp="$(copy_vscode "$root" "$mini" electron-minimal)"
+  make_minimal_electron "$miniapp"
+  run_vscode_gui electron-minimal-wine10 "$mini" 'C:\NexaOSCompat\real-apps\electron-minimal\Code.exe'
+fi
+
+if [[ "$MODE" == "--compare" ]]; then
+  root="$(vscode_root)"; record_vscode_version "$root"
+  new_prefix vscode-gui11; gui="$NEW_PREFIX"; copy_vscode "$root" "$gui" vscode-stable-x64 >/dev/null
+  run_vscode_gui vscode-stable-gui-wine11 "$gui" 'C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
+  new_prefix electron-mini11; mini="$NEW_PREFIX"; miniapp="$(copy_vscode "$root" "$mini" electron-minimal)"
+  make_minimal_electron "$miniapp"
+  run_vscode_gui electron-minimal-wine11 "$mini" 'C:\NexaOSCompat\real-apps\electron-minimal\Code.exe'
+  echo "Wine 10 uses Debian Trixie; Wine 11 uses Debian Sid. A difference is not proof Wine version alone caused it." \
+    > "$OUT/WINE_COMPARISON_LIMITATION.txt"
+fi
+echo "DIAGNOSTICS_CAPTURE_COMPLETE mode=$MODE output=$OUT"
