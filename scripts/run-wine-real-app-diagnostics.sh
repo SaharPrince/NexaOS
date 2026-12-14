@@ -7,9 +7,11 @@ case "$MODE" in --baseline|--compare) ;; *) echo "Use --baseline or --compare" >
 : "${NEXAOS_DIAGNOSTIC_DIR:?}"
 : "${NEXAOS_DIAGNOSTIC_INPUT_DIR:?}"
 : "${NEXAOS_WINDOW_HELPER:?}"
+: "${NEXAOS_COM_PROBE_X86:?}"
 OUT="$NEXAOS_DIAGNOSTIC_DIR"
 INPUT="$NEXAOS_DIAGNOSTIC_INPUT_DIR"
 HELPER="$NEXAOS_WINDOW_HELPER"
+COM_PROBE="$NEXAOS_COM_PROBE_X86"
 WORK="$(mktemp -d /tmp/nexaos-diag.XXXXXX)"
 PREFIX_LIST=""
 NEW_PREFIX=""
@@ -21,6 +23,7 @@ cleanup() {
 trap cleanup EXIT
 for c in wine wineboot winecfg wineserver timeout msiinfo unzip ps find; do command -v "$c" >/dev/null || { echo "Missing $c" >&2; exit 2; }; done
 [[ -x "$HELPER" && ! -L "$HELPER" ]] || { echo "Invalid window helper" >&2; exit 2; }
+[[ -s "$COM_PROBE" && ! -L "$COM_PROBE" ]] || { echo "Invalid x86 COM probe" >&2; exit 2; }
 
 {
   echo "mode=$MODE"
@@ -76,6 +79,16 @@ run_capture() {
   limit_log "$log"; limit_log "$process_log"; limit_log "$window_log"
   echo "COMMAND_EXIT_STATUS=$status" >> "$log"
   echo "$status"
+}
+run_com_probe() {
+  local prefix="$1" label="$2"
+  run_capture "$OUT/$label-com-registry-probe-x86.log" \\
+    "$OUT/$label-com-registry-probe-process-tree.log" \\
+    "$OUT/$label-com-registry-probe-windows.log" \\
+    env WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=+ole,+reg \\
+      timeout --signal=TERM --kill-after=5s 90s wine "$COM_PROBE" \\
+      > "$OUT/$label-com-registry-probe-status.txt"
+  stop_prefix "$prefix"
 }
 snapshot() {
   local p="$1" name="$2" dest="$OUT/$2" rel f
@@ -276,6 +289,13 @@ if [[ "$MODE" == "--baseline" ]]; then
       > "$OUT/chrome-msi-action-property-summary.txt"
   fi
   snapshot "$chrome" chrome-after
+  run_com_probe "$chrome" chrome
+  snapshot "$chrome" chrome-after-com-probe
+  diff -u "$OUT/chrome-after/files.txt" "$OUT/chrome-after-com-probe/files.txt" > "$OUT/chrome-com-probe-files.diff" || true
+  for hive in system.reg user.reg userdef.reg; do
+    diff -u "$OUT/chrome-after/hives/$hive" "$OUT/chrome-after-com-probe/hives/$hive" \\
+      > "$OUT/chrome-com-probe-$hive.diff" 2>/dev/null || true
+  done
   diff -u "$OUT/chrome-before/files.txt" "$OUT/chrome-after/files.txt" > "$OUT/chrome-files.diff" || true
   for hive in system.reg user.reg userdef.reg; do
     before_hive="$OUT/chrome-before/hives/$hive"
@@ -356,6 +376,14 @@ if [[ "$MODE" == "--compare" ]]; then
     echo "MSI_VERBOSE_LOG_NOT_CREATED=1" >> "$OUT/chrome-wine11-msi-result.txt"
   fi
   snapshot "$chrome" chrome-wine11-after
+  run_com_probe "$chrome" chrome-wine11
+  snapshot "$chrome" chrome-wine11-after-com-probe
+  diff -u "$OUT/chrome-wine11-after/files.txt" "$OUT/chrome-wine11-after-com-probe/files.txt" \\
+    > "$OUT/chrome-wine11-com-probe-files.diff" || true
+  for hive in system.reg user.reg userdef.reg; do
+    diff -u "$OUT/chrome-wine11-after/hives/$hive" "$OUT/chrome-wine11-after-com-probe/hives/$hive" \\
+      > "$OUT/chrome-wine11-com-probe-$hive.diff" 2>/dev/null || true
+  done
   diff -u "$OUT/chrome-wine11-before/files.txt" "$OUT/chrome-wine11-after/files.txt" \
     > "$OUT/chrome-wine11-files.diff" || true
   for hive in system.reg user.reg userdef.reg; do
