@@ -189,16 +189,16 @@ run_vscode_gui() {
       rel="${crash_file#"$root"/}"
       mkdir -p "$OUT/$label/crash-files/$(dirname "$rel")"
       cp -- "$crash_file" "$OUT/$label/crash-files/$rel"
-    done < <(find "$root/vscode-profile" -type f \\( -iname '*.dmp' -o -ipath '*/crashes/*' -o -ipath '*/Crashpad/reports/*' \\) -print0 2>/dev/null)
+    done < <(find "$root/vscode-profile" -type f \( -iname '*.dmp' -o -ipath '*/crashes/*' -o -ipath '*/Crashpad/reports/*' \) -print0 2>/dev/null)
   fi
   {
-    printf '=== Exact VS Code build metadata ===\\n'
+    printf '=== Exact VS Code build metadata ===\n'
     cat "$OUT/vscode-version-metadata.txt"
-    printf '\\n=== Window helper and Wine combined stdout/stderr ===\\n'
+    printf '\n=== Window helper and Wine combined stdout/stderr ===\n'
     cat "$OUT/$label/gui-output.log"
-    printf '\\n=== Window helper command exit status ===\\n'
+    printf '\n=== Window helper command exit status ===\n'
     cat "$OUT/$label/status.txt"
-    printf '\\n=== Electron/Chromium file log ===\\n'
+    printf '\n=== Electron/Chromium file log ===\n'
     if [[ -f "$OUT/$label/electron-debug.log" ]]; then
       cat "$OUT/$label/electron-debug.log"
     else
