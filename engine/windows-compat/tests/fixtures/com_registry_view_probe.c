@@ -40,6 +40,64 @@ static LONG read_string(
     return ERROR_SUCCESS;
 }
 
+static void inspect_local_service_buffer(HKEY key, const char *label) {
+    WCHAR guid_sized_buffer[39];
+    DWORD type = 0;
+    DWORD size = (DWORD)sizeof(guid_sized_buffer);
+    LONG status;
+
+    ZeroMemory(guid_sized_buffer, sizeof(guid_sized_buffer));
+    status = RegQueryValueExW(
+        key,
+        L"LocalService",
+        NULL,
+        &type,
+        (BYTE *)guid_sized_buffer,
+        &size
+    );
+
+    printf(
+        "LOCAL_SERVICE_FIXED_BUFFER label=%s capacity_chars=39 capacity_bytes=%lu status=%ld returned_type=%lu reported_bytes=%lu\n",
+        label,
+        (unsigned long)sizeof(guid_sized_buffer),
+        status,
+        (unsigned long)type,
+        (unsigned long)size
+    );
+
+    type = 0;
+    size = 0;
+    status = RegQueryValueExW(key, L"LocalService", NULL, &type, NULL, &size);
+    printf(
+        "LOCAL_SERVICE_SIZE_QUERY label=%s status=%ld type=%lu required_bytes=%lu required_chars=%lu\n",
+        label,
+        status,
+        (unsigned long)type,
+        (unsigned long)size,
+        (unsigned long)(size / sizeof(WCHAR))
+    );
+    if (status != ERROR_SUCCESS || size == 0) return;
+
+    {
+        BYTE *buffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+        if (buffer == NULL) {
+            printf("LOCAL_SERVICE_DYNAMIC_READ label=%s status=heap_alloc_failed\n", label);
+            return;
+        }
+
+        status = RegQueryValueExW(key, L"LocalService", NULL, &type, buffer, &size);
+        printf(
+            "LOCAL_SERVICE_DYNAMIC_READ label=%s status=%ld type=%lu bytes=%lu value=%ls\n",
+            label,
+            status,
+            (unsigned long)type,
+            (unsigned long)size,
+            status == ERROR_SUCCESS && type == REG_SZ ? (const WCHAR *)buffer : L"<unavailable>"
+        );
+        HeapFree(GetProcessHeap(), 0, buffer);
+    }
+}
+
 static void inspect_service(const char *service_name, const char *label) {
     SC_HANDLE manager;
     SC_HANDLE service;
@@ -124,6 +182,7 @@ static void inspect_one_view(
 
     snprintf(key_label, sizeof(key_label), "%s.%s.AppID.LocalService",
              label, view_name(view));
+    inspect_local_service_buffer(appid_key, key_label);
     if (read_string(appid_key, "LocalService", service_name,
                      (DWORD)sizeof(service_name), key_label) == ERROR_SUCCESS &&
         service_name[0] != '\0') {
