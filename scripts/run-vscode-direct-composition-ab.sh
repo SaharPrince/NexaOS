@@ -25,7 +25,7 @@ if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     exit 2
 fi
 
-for command in wine wineboot wineserver timeout unzip sha256sum realpath find python3; do
+for command in wine wineboot winecfg wineserver timeout unzip sha256sum realpath find python3; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Missing VS Code A/B dependency: %s\n' "$command" >&2
         exit 2
@@ -134,9 +134,34 @@ DIRECT_COMPOSITION_ARGS='--disable-gpu --disable-direct-composition --no-sandbox
 prepare_prefix() {
     local prefix="$1"
     local target_dir="$prefix/drive_c/NexaOSCompat/real-apps/vscode-stable-x64"
+    local windows_log="$LOG_DIR/$(basename "$prefix")-windows-version.log"
+    local registry_output=""
+
     mkdir -p -- "$prefix"
     WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all wineboot --init
     WINEPREFIX="$prefix" wineserver -w
+
+    if ! WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all \
+        timeout 30s winecfg -v win10 > "$windows_log" 2>&1; then
+        printf 'Could not configure the A/B prefix as Windows 10: %s\\n' "$prefix" >&2
+        cat "$windows_log" >&2
+        return 1
+    fi
+    if ! registry_output="$(WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all \
+        timeout 30s wine reg query 'HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion' 2>&1)"; then
+        printf 'Could not verify the Windows identity of the A/B prefix: %s\\n' "$prefix" >&2
+        printf '%s\\n' "$registry_output" >&2
+        return 1
+    fi
+    printf '%s\\n' "$registry_output" >> "$windows_log"
+    if ! grep -Eiq 'ProductName[[:space:]]+REG_SZ[[:space:]]+Microsoft Windows 10([[:space:]]|$)' <<< "$registry_output" \
+        || ! grep -Eiq 'CurrentMajorVersionNumber[[:space:]]+REG_DWORD[[:space:]]+0x0*a([[:space:]]|$)' <<< "$registry_output" \
+        || ! grep -Eiq 'CurrentMinorVersionNumber[[:space:]]+REG_DWORD[[:space:]]+0x0*0([[:space:]]|$)' <<< "$registry_output"; then
+        printf 'A/B prefix did not report Windows 10 identity: %s\\n' "$prefix" >&2
+        printf '%s\\n' "$registry_output" >&2
+        return 1
+    fi
+
     mkdir -p -- "$target_dir" "$prefix/drive_c/NexaOSCompat/vscode-profile" \
         "$prefix/drive_c/NexaOSCompat/vscode-extensions"
     cp -a -- "$SOURCE_DIR/." "$target_dir/"
