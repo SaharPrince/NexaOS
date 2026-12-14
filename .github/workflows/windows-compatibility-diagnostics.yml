@@ -1,0 +1,200 @@
+name: Windows compatibility controlled diagnostics
+
+on:
+  push:
+    branches:
+      - feature/wine-proton-compatibility
+    paths:
+      - scripts/run-wine-real-app-diagnostics.sh
+      - .github/workflows/windows-compatibility-diagnostics.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexaos-controlled-compat-diagnostics-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wine10-baseline:
+    name: Wine 10 / Debian Trixie — Chrome and VS Code experiments
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 100
+    steps:
+      - name: Check out the PR branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Wine 10 and diagnostic dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            ca-certificates curl file mingw-w64 msitools osslsigncode procps \
+            python3 python3-pefile passwd util-linux unzip x11-utils xauth \
+            xvfb xfonts-base libgl1:amd64 libgl1:i386 libglx-mesa0:amd64 \
+            libglx-mesa0:i386 libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
+            wine=10.0~repack-6 wine64=10.0~repack-6 wine32:i386=10.0~repack-6
+          test "$(dpkg-query --show wine | awk '{print $2}')" = "10.0~repack-6"
+          test "$(dpkg-query --show wine64 | awk '{print $2}')" = "10.0~repack-6"
+          test "$(dpkg-query --show wine32:i386 | awk '{print $2}')" = "10.0~repack-6"
+          wine --version
+          command -v msiinfo
+          command -v osslsigncode
+          command -v x86_64-w64-mingw32-gcc
+          python3 -c 'import pefile; print("pefile", pefile.__version__)'
+
+      - name: Download and verify exact baseline applications
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          input="$RUNNER_TEMP/nexaos-diagnostic-inputs"
+          mkdir -p "$input"
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 600 \
+            https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
+            --output "$input/googlechromestandaloneenterprise64.msi"
+          printf '%s  %s\n' \
+            c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a \
+            "$input/googlechromestandaloneenterprise64.msi" | sha256sum --check -
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 900 \
+            https://update.code.visualstudio.com/latest/win32-x64-archive/stable \
+            --output "$input/vscode-win32-x64-stable.zip"
+          printf '%s  %s\n' \
+            8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
+            "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
+          unzip -tqq "$input/vscode-win32-x64-stable.zip"
+          # This is an optional moving online bootstrapper, not a version-matched control.
+          if curl --fail --location --silent --show-error --retry 2 --retry-all-errors \
+              --connect-timeout 20 --max-time 300 \
+              https://dl.google.com/chrome/install/ChromeSetup.exe \
+              --output "$input/ChromeSetup.exe"; then
+            test -s "$input/ChromeSetup.exe"
+          else
+            rm -f "$input/ChromeSetup.exe"
+            echo "Optional ChromeSetup.exe unavailable; Experiment 6 will be skipped."
+          fi
+          chmod 0644 "$input"/*
+
+      - name: Build the existing strict Windows window helper
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          x86_64-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/real_app_window_smoke.c \
+            -o "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+          test -s "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+
+      - name: Run controlled Chrome and VS Code experiments in disposable prefixes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/run-wine-real-app-diagnostics.sh
+          useradd --create-home --uid 1001 nexaosdiag
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine10"
+          chown -R nexaosdiag:nexaosdiag "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics"
+          chown -R nexaosdiag:nexaosdiag "$RUNNER_TEMP/nexaos-diagnostic-inputs"
+          runuser -u nexaosdiag -- env \
+            HOME=/home/nexaosdiag \
+            NEXAOS_DIAGNOSTIC_DIR="$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine10" \
+            NEXAOS_DIAGNOSTIC_INPUT_DIR="$RUNNER_TEMP/nexaos-diagnostic-inputs" \
+            NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
+            xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+            bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --baseline
+
+      - name: Upload Wine 10 diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-controlled-diagnostics-wine10-${{ github.run_id }}
+          path: artifacts/controlled-diagnostics/wine10/
+          if-no-files-found: warn
+          retention-days: 14
+
+  wine11-comparison:
+    name: Wine 11 / Debian Sid — isolated VS Code and Electron comparison
+    runs-on: ubuntu-24.04
+    container: debian:sid-slim
+    timeout-minutes: 75
+    steps:
+      - name: Check out the PR branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Wine 11 and diagnostic dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            ca-certificates curl mingw-w64 msitools procps python3 python3-pefile \
+            passwd util-linux unzip x11-utils xauth xvfb xfonts-base \
+            libgl1:amd64 libgl1:i386 libglx-mesa0:amd64 libglx-mesa0:i386 \
+            libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
+            wine=11.0~repack-3 wine64=11.0~repack-3 wine32:i386=11.0~repack-3
+          test "$(dpkg-query --show wine | awk '{print $2}')" = "11.0~repack-3"
+          test "$(dpkg-query --show wine64 | awk '{print $2}')" = "11.0~repack-3"
+          test "$(dpkg-query --show wine32:i386 | awk '{print $2}')" = "11.0~repack-3"
+          wine --version
+          command -v msiinfo
+          command -v x86_64-w64-mingw32-gcc
+          python3 -c 'import pefile; print("pefile", pefile.__version__)'
+
+      - name: Download the exact same VS Code build
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          input="$RUNNER_TEMP/nexaos-diagnostic-inputs"
+          mkdir -p "$input"
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 900 \
+            https://update.code.visualstudio.com/latest/win32-x64-archive/stable \
+            --output "$input/vscode-win32-x64-stable.zip"
+          printf '%s  %s\n' \
+            8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
+            "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
+          unzip -tqq "$input/vscode-win32-x64-stable.zip"
+          chmod 0644 "$input/vscode-win32-x64-stable.zip"
+
+      - name: Build the existing strict Windows window helper
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          x86_64-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/real_app_window_smoke.c \
+            -o "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+          test -s "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+
+      - name: Run Wine 11 comparison in disposable prefixes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/run-wine-real-app-diagnostics.sh
+          useradd --create-home --uid 1001 nexaosdiag
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine11"
+          chown -R nexaosdiag:nexaosdiag "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics"
+          chown -R nexaosdiag:nexaosdiag "$RUNNER_TEMP/nexaos-diagnostic-inputs"
+          runuser -u nexaosdiag -- env \
+            HOME=/home/nexaosdiag \
+            NEXAOS_DIAGNOSTIC_DIR="$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine11" \
+            NEXAOS_DIAGNOSTIC_INPUT_DIR="$RUNNER_TEMP/nexaos-diagnostic-inputs" \
+            NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
+            xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+            bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --compare
+
+      - name: Upload Wine 11 diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-controlled-diagnostics-wine11-${{ github.run_id }}
+          path: artifacts/controlled-diagnostics/wine11/
+          if-no-files-found: warn
+          retention-days: 14
