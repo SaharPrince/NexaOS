@@ -85,7 +85,7 @@ jobs:
           fi
           chmod 0644 "$input"/*
 
-      - name: Build strict window helper and x86 COM registry probe
+      - name: Build strict window helper and dual-architecture COM registry probes
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -96,8 +96,13 @@ jobs:
             engine/windows-compat/tests/fixtures/com_registry_view_probe.c \
             -lole32 -luuid -ladvapi32 \
             -o "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+          x86_64-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/com_registry_view_probe.c \
+            -lole32 -luuid -ladvapi32 \
+            -o "$RUNNER_TEMP/com-registry-view-probe-x64.exe"
           test -s "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
           test -s "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+          test -s "$RUNNER_TEMP/com-registry-view-probe-x64.exe"
 
       - name: Run controlled Chrome and VS Code experiments in disposable prefixes
         shell: bash
@@ -114,6 +119,7 @@ jobs:
             NEXAOS_DIAGNOSTIC_INPUT_DIR="$RUNNER_TEMP/nexaos-diagnostic-inputs" \
             NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
             NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
+            NEXAOS_COM_PROBE_X64="$RUNNER_TEMP/com-registry-view-probe-x64.exe" \
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --baseline
 
@@ -181,7 +187,7 @@ jobs:
           unzip -tqq "$input/vscode-win32-x64-stable.zip"
           chmod 0644 "$input/googlechromestandaloneenterprise64.msi" "$input/vscode-win32-x64-stable.zip"
 
-      - name: Build strict window helper and x86 COM registry probe
+      - name: Build strict window helper and dual-architecture COM registry probes
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -192,8 +198,13 @@ jobs:
             engine/windows-compat/tests/fixtures/com_registry_view_probe.c \
             -lole32 -luuid -ladvapi32 \
             -o "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+          x86_64-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/com_registry_view_probe.c \
+            -lole32 -luuid -ladvapi32 \
+            -o "$RUNNER_TEMP/com-registry-view-probe-x64.exe"
           test -s "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
           test -s "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+          test -s "$RUNNER_TEMP/com-registry-view-probe-x64.exe"
 
       - name: Run Wine 11 comparison in disposable prefixes
         shell: bash
@@ -210,6 +221,7 @@ jobs:
             NEXAOS_DIAGNOSTIC_INPUT_DIR="$RUNNER_TEMP/nexaos-diagnostic-inputs" \
             NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
             NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
+            NEXAOS_COM_PROBE_X64="$RUNNER_TEMP/com-registry-view-probe-x64.exe" \
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --compare
 
@@ -281,7 +293,7 @@ jobs:
           unzip -tqq "$input/vscode-win32-x64-stable.zip"
           chmod 0644 "$input/googlechromestandaloneenterprise64.msi" "$input/vscode-win32-x64-stable.zip"
 
-      - name: Build strict window helper and x86 COM registry probe
+      - name: Build strict window helper and dual-architecture COM registry probes
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -292,8 +304,13 @@ jobs:
             engine/windows-compat/tests/fixtures/com_registry_view_probe.c \
             -lole32 -luuid -ladvapi32 \
             -o "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+          x86_64-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/com_registry_view_probe.c \
+            -lole32 -luuid -ladvapi32 \
+            -o "$RUNNER_TEMP/com-registry-view-probe-x64.exe"
           test -s "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
           test -s "$RUNNER_TEMP/com-registry-view-probe-x86.exe"
+          test -s "$RUNNER_TEMP/com-registry-view-probe-x64.exe"
 
       - name: Run identical Chrome and VS Code experiments under Wine 12.0 RC2
         shell: bash
@@ -310,6 +327,7 @@ jobs:
             NEXAOS_DIAGNOSTIC_INPUT_DIR="$RUNNER_TEMP/nexaos-diagnostic-inputs" \
             NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
             NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
+            NEXAOS_COM_PROBE_X64="$RUNNER_TEMP/com-registry-view-probe-x64.exe" \
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --compare
 
