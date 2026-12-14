@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: NexaOS Compatibility Team <nexaos@example.invalid>
+Date: Mon, 14 Dec 2026 14:00:00 +0500
+Subject: [PATCH] combase: read LocalService using its registry-reported size
+
+LocalService contains a service name, not a GUID. The GUID-sized fixed
+buffer is too small for valid service names such as
+GoogleUpdaterInternalService159.0.8140.0. Query the required registry
+size first and allocate a bounded buffer large enough for the value and
+its terminating WCHAR.
+
+Keep accepting only REG_SZ values, validate the returned byte count,
+and keep one extra WCHAR so the service name is terminated even if the
+registry value omits its terminator.
+
+---
+ dlls/combase/rpc.c | 42 ++++++++++++++++++++++++++++++++----------
+ 1 file changed, 32 insertions(+), 10 deletions(-)
+
+diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
+index 0000000000..1111111111 100644
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -424,10 +424,11 @@ static HRESULT create_local_service(REFCLSID rclsid)
+ {
+     HRESULT hr;
+-    WCHAR buf[CHARS_IN_GUID];
++    WCHAR *service_name = NULL;
+     HKEY hkey;
+     LONG r;
+     DWORD type, sz;
+ 
+     TRACE("Attempting to start Local service for %s\n", debugstr_guid(rclsid));
+@@ -437,10 +438,22 @@ static HRESULT create_local_service(REFCLSID rclsid)
+         return hr;
+ 
+     /* read the LocalService and ServiceParameters values from the AppID key */
+-    sz = sizeof buf;
+-    r = RegQueryValueExW(hkey, L"LocalService", NULL, &type, (LPBYTE)buf, &sz);
+-    if (r == ERROR_SUCCESS && type == REG_SZ)
++    sz = 0;
++    r = RegQueryValueExW(hkey, L"LocalService", NULL, &type, NULL, &sz);
++    if (r == ERROR_SUCCESS && type == REG_SZ && sz >= sizeof(WCHAR) &&
++        !(sz % sizeof(WCHAR)) && sz <= 1024 * 1024)
+     {
++        DWORD allocated_size = sz;
+         DWORD num_args = 0;
+         LPWSTR args[1] = { NULL };
+ 
++        service_name = calloc(1, allocated_size + sizeof(WCHAR));
++        if (!service_name)
++        {
++            hr = E_OUTOFMEMORY;
++            goto done;
++        }
++        r = RegQueryValueExW(hkey, L"LocalService", NULL, &type, (LPBYTE)service_name, &sz);
++        if (r != ERROR_SUCCESS || type != REG_SZ || sz < sizeof(WCHAR) ||
++            sz > allocated_size || (sz % sizeof(WCHAR)))
++        {
++            WARN("Failed to read LocalService value, error %ld\n", r);
++            hr = REGDB_E_CLASSNOTREG;
++            goto done;
++        }
++        service_name[sz / sizeof(WCHAR)] = L'\0';
++
+         /*
+          * FIXME: I'm not really sure how to deal with the service parameters.
+          *        I suspect that the string returned from RegQueryValueExW
+@@ -450,7 +463,7 @@ static HRESULT create_local_service(REFCLSID rclsid)
+             args[0] = calloc(1, sz);
+             num_args++;
+             RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, (LPBYTE)args[0], &sz);
+         }
+-        r = start_local_service(buf, num_args, (LPCWSTR *)args);
++        r = start_local_service(service_name, num_args, (LPCWSTR *)args);
+         if (r != ERROR_SUCCESS)
+             hr = REGDB_E_CLASSNOTREG; /* FIXME: check retval */
+         free(args[0]);
+@@ -468,6 +481,8 @@ static HRESULT create_local_service(REFCLSID rclsid)
+         hr = REGDB_E_CLASSNOTREG; /* FIXME: check retval */
+     }
++done:
++    free(service_name);
+     RegCloseKey(hkey);
+ 
+     return hr;
+-- 
+2.47.3
