@@ -48,7 +48,7 @@ limit_log() {
   tmp="$(mktemp "$f.trim.XXXXXX")"
   {
     head -c 16777216 "$f"
-    printf '\\n--- LOG TRUNCATED: retained first 16 MiB and last 4 MiB of %s bytes ---\\n' "$bytes"
+    printf '\n--- LOG TRUNCATED: retained first 16 MiB and last 4 MiB of %s bytes ---\n' "$bytes"
     tail -c 4194304 "$f"
   } > "$tmp"
   mv -- "$tmp" "$f"
@@ -92,14 +92,14 @@ find_chrome_logs() {
   mkdir -p "$dest"
   # Separate filename searches avoid shell-escaping problems with grouped find expressions.
   for pattern in chrome_installer.log '*omaha*.log' '*googleupdate*.log' updater.log updater_history.jsonl; do
-    while IFS= read -r -d ''; do
+    while IFS= read -r -d '' f; do
       n=$((n+1))
-      printf '%s\\n' "${f#"$p"/}" >> "$dest/paths.txt"
+      printf '%s\n' "${f#"$p"/}" >> "$dest/paths.txt"
       cp -- "$f" "$dest/$(basename "$f").$n"
     done < <(find "$p/drive_c" -type f -iname "$pattern" -print0 2>/dev/null)
   done
   if [[ "$n" -gt 0 ]]; then
-    printf 'COPIED_GOOGLE_UPDATER_LOG_COUNT=%s\\n' "$n" > "$dest/CAPTURE_SUMMARY.txt"
+    printf 'COPIED_GOOGLE_UPDATER_LOG_COUNT=%s\n' "$n" > "$dest/CAPTURE_SUMMARY.txt"
   else
     echo "No Chrome/Omaha/GoogleUpdater logs found." > "$dest/NONE_FOUND.txt"
   fi
@@ -263,11 +263,11 @@ if [[ "$MODE" == "--baseline" ]]; then
     if [[ -s "$before_hive" && -s "$after_hive" ]]; then
       diff -u "$before_hive" "$after_hive" > "$OUT/chrome-$hive.diff" || true
     elif [[ ! -s "$before_hive" && -s "$after_hive" ]]; then
-      printf 'BASELINE_HIVE_MISSING=%s\\n' "$hive" > "$OUT/chrome-$hive.diff"
+      printf 'BASELINE_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-$hive.diff"
     elif [[ -s "$before_hive" && ! -s "$after_hive" ]]; then
-      printf 'POST_HIVE_MISSING=%s\\n' "$hive" > "$OUT/chrome-$hive.diff"
+      printf 'POST_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-$hive.diff"
     else
-      printf 'HIVE_MISSING_BOTH_STATES=%s\\n' "$hive" > "$OUT/chrome-$hive.diff"
+      printf 'HIVE_MISSING_BOTH_STATES=%s\n' "$hive" > "$OUT/chrome-$hive.diff"
     fi
   done
   find_chrome_logs "$chrome" "$OUT/chrome-temp-logs"
