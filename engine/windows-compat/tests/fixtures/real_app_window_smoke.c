@@ -237,7 +237,8 @@ int main(int argc, char **argv) {
         if (application_arguments[0] != '\0') return 2;
     } else if (strcmp(application_basename, "Code.exe") == 0) {
         static const char expected[] =
-            "--disable-gpu --no-sandbox --disable-extensions --enable-logging=stderr --v=1 "
+            "--disable-gpu --no-sandbox --disable-extensions --enable-logging=file "
+            "--log-file=C:\\NexaOSCompat\\electron-debug.log --v=1 "
             "--user-data-dir=C:\\NexaOSCompat\\vscode-profile "
             "--extensions-dir=C:\\NexaOSCompat\\vscode-extensions --new-window";
         if (strcmp(application_arguments, expected) != 0) return 2;
