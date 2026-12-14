@@ -6,6 +6,8 @@ on:
       - feature/wine-proton-compatibility
     paths:
       - scripts/run-wine-real-app-diagnostics.sh
+      - engine/windows-compat/tests/fixtures/com_registry_view_probe.c
+      - engine/windows-compat/tests/fixtures/real_app_window_smoke.c
       - .github/workflows/windows-compatibility-diagnostics.yml
   workflow_dispatch:
 
