@@ -82,11 +82,11 @@ run_capture() {
 }
 run_com_probe() {
   local prefix="$1" label="$2"
-  run_capture "$OUT/$label-com-registry-probe-x86.log" \\
-    "$OUT/$label-com-registry-probe-process-tree.log" \\
-    "$OUT/$label-com-registry-probe-windows.log" \\
-    env WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=+ole,+reg \\
-      timeout --signal=TERM --kill-after=5s 90s wine "$COM_PROBE" \\
+  run_capture "$OUT/$label-com-registry-probe-x86.log" \
+    "$OUT/$label-com-registry-probe-process-tree.log" \
+    "$OUT/$label-com-registry-probe-windows.log" \
+    env WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=+ole,+reg \
+      timeout --signal=TERM --kill-after=5s 90s wine "$COM_PROBE" \
       > "$OUT/$label-com-registry-probe-status.txt"
   stop_prefix "$prefix"
 }
@@ -293,7 +293,7 @@ if [[ "$MODE" == "--baseline" ]]; then
   snapshot "$chrome" chrome-after-com-probe
   diff -u "$OUT/chrome-after/files.txt" "$OUT/chrome-after-com-probe/files.txt" > "$OUT/chrome-com-probe-files.diff" || true
   for hive in system.reg user.reg userdef.reg; do
-    diff -u "$OUT/chrome-after/hives/$hive" "$OUT/chrome-after-com-probe/hives/$hive" \\
+    diff -u "$OUT/chrome-after/hives/$hive" "$OUT/chrome-after-com-probe/hives/$hive" \
       > "$OUT/chrome-com-probe-$hive.diff" 2>/dev/null || true
   done
   diff -u "$OUT/chrome-before/files.txt" "$OUT/chrome-after/files.txt" > "$OUT/chrome-files.diff" || true
@@ -378,10 +378,10 @@ if [[ "$MODE" == "--compare" ]]; then
   snapshot "$chrome" chrome-wine11-after
   run_com_probe "$chrome" chrome-wine11
   snapshot "$chrome" chrome-wine11-after-com-probe
-  diff -u "$OUT/chrome-wine11-after/files.txt" "$OUT/chrome-wine11-after-com-probe/files.txt" \\
+  diff -u "$OUT/chrome-wine11-after/files.txt" "$OUT/chrome-wine11-after-com-probe/files.txt" \
     > "$OUT/chrome-wine11-com-probe-files.diff" || true
   for hive in system.reg user.reg userdef.reg; do
-    diff -u "$OUT/chrome-wine11-after/hives/$hive" "$OUT/chrome-wine11-after-com-probe/hives/$hive" \\
+    diff -u "$OUT/chrome-wine11-after/hives/$hive" "$OUT/chrome-wine11-after-com-probe/hives/$hive" \
       > "$OUT/chrome-wine11-com-probe-$hive.diff" 2>/dev/null || true
   done
   diff -u "$OUT/chrome-wine11-before/files.txt" "$OUT/chrome-wine11-after/files.txt" \
