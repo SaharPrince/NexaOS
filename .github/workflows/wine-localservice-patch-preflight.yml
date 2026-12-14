@@ -85,6 +85,6 @@ jobs:
           source_dir="$RUNNER_TEMP/wine-source"
           cd "$source_dir"
           make -C dlls/combase -j2
-          test -s dlls/combase/combase.dll.so
-          file dlls/combase/combase.dll.so
-          sha256sum dlls/combase/combase.dll.so
+          test -s dlls/combase/x86_64-windows/combase.dll
+          file dlls/combase/x86_64-windows/combase.dll
+          sha256sum dlls/combase/x86_64-windows/combase.dll
