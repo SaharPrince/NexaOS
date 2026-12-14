@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct window_search {
@@ -86,6 +87,33 @@ static void read_process_image(DWORD process_id, char *path, DWORD path_size) {
     CloseHandle(process_handle);
 }
 
+static BOOL CALLBACK report_child_window(HWND hwnd, LPARAM parameter) {
+    window_diagnostic *diagnostic = (window_diagnostic *)parameter;
+    DWORD process_id = 0;
+    char title[256];
+    char class_name[128];
+    int title_length;
+    int class_length;
+
+    if (diagnostic->count >= 96U) return FALSE;
+    ZeroMemory(title, sizeof(title));
+    ZeroMemory(class_name, sizeof(class_name));
+    GetWindowThreadProcessId(hwnd, &process_id);
+    if (process_id == 0) return TRUE;
+    title_length = GetWindowTextA(hwnd, title, (int)sizeof(title));
+    class_length = GetClassNameA(hwnd, class_name, (int)sizeof(class_name));
+    fprintf(stderr,
+            "CHILD_WINDOW_DIAGNOSTIC stage=%s hwnd=%p pid=%lu visible=%u class_len=%d class=\"%s\" title_len=%d title=\"%s\" style=0x%llx exstyle=0x%llx\n",
+            diagnostic->stage ? diagnostic->stage : "unspecified",
+            (void *)hwnd, (unsigned long)process_id,
+            (unsigned int)(IsWindowVisible(hwnd) ? 1U : 0U),
+            class_length, class_name, title_length, title,
+            (unsigned long long)(ULONG_PTR)GetWindowLongPtrA(hwnd, GWL_STYLE),
+            (unsigned long long)(ULONG_PTR)GetWindowLongPtrA(hwnd, GWL_EXSTYLE));
+    diagnostic->count++;
+    return diagnostic->count < 96U;
+}
+
 static BOOL CALLBACK report_all_windows(HWND hwnd, LPARAM parameter) {
     window_diagnostic *diagnostic = (window_diagnostic *)parameter;
     DWORD process_id = 0;
@@ -112,6 +140,9 @@ static BOOL CALLBACK report_all_windows(HWND hwnd, LPARAM parameter) {
             (unsigned long long)(ULONG_PTR)GetWindowLongPtrA(hwnd, GWL_STYLE),
             (unsigned long long)(ULONG_PTR)GetWindowLongPtrA(hwnd, GWL_EXSTYLE));
     diagnostic->count++;
+    if (diagnostic->count < 96U) {
+        EnumChildWindows(hwnd, report_child_window, (LPARAM)diagnostic);
+    }
     return diagnostic->count < 96U;
 }
 
@@ -187,6 +218,39 @@ static void report_window_failure(
     report_window_snapshot("failure", NULL);
 }
 
+static void report_vscode_ab_checkpoints(
+    const char *expected_process_path, DWORD started_at, unsigned int *next_checkpoint
+) {
+    static const DWORD checkpoints_ms[] = {5000U, 10000U, 16000U, 25000U, 40000U, 50000U};
+    static const char *checkpoint_names[] = {
+        "vscode_ab_5s", "vscode_ab_10s", "vscode_ab_16s",
+        "vscode_ab_25s", "vscode_ab_40s", "vscode_ab_50s"
+    };
+    DWORD elapsed_ms = GetTickCount() - started_at;
+
+    while (*next_checkpoint < (unsigned int)(sizeof(checkpoints_ms) / sizeof(checkpoints_ms[0])) &&
+           elapsed_ms >= checkpoints_ms[*next_checkpoint]) {
+        fprintf(stderr, "VSCODE_AB_CHECKPOINT stage=%s elapsed_ms=%lu\n",
+                checkpoint_names[*next_checkpoint], (unsigned long)elapsed_ms);
+        report_matching_processes(expected_process_path);
+        report_window_snapshot(checkpoint_names[*next_checkpoint], NULL);
+        (*next_checkpoint)++;
+    }
+}
+
+static BOOL probe_vscode_window(HWND hwnd, const char *stage) {
+    DWORD_PTR message_result = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (!SendMessageTimeoutA(hwnd, WM_NULL, 0, 0,
+                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &message_result)) {
+        fprintf(stderr, "VSCODE_AB_RESPONSIVENESS stage=%s result=failed error=%lu\n",
+                stage, (unsigned long)GetLastError());
+        return FALSE;
+    }
+    fprintf(stderr, "VSCODE_AB_RESPONSIVENESS stage=%s result=responsive\n", stage);
+    return TRUE;
+}
+
 int main(int argc, char **argv) {
     STARTUPINFOA startup;
     PROCESS_INFORMATION process;
@@ -211,6 +275,9 @@ int main(int argc, char **argv) {
     HANDLE owner_process = NULL;
     BOOL close_owner_handle = FALSE;
     BOOL text_import_accepted = FALSE;
+    BOOL vscode_ab_diagnostics = FALSE;
+    DWORD vscode_ab_started_at = 0;
+    unsigned int vscode_ab_next_checkpoint = 0;
 
     if (argc != 4 || argv[1][0] == '\0' || argv[2][0] == '\0') {
         fprintf(stderr, "Usage: real-app-window-smoke.exe <fixed application> <document-or-window-token> <fixed application-arguments>\n");
@@ -242,7 +309,16 @@ int main(int argc, char **argv) {
             "--log-file=C:\\NexaOSCompat\\electron-debug.log --v=1 "
             "--user-data-dir=C:\\NexaOSCompat\\vscode-profile "
             "--extensions-dir=C:\\NexaOSCompat\\vscode-extensions --new-window";
-        if (strcmp(application_arguments, expected) != 0) return 2;
+        static const char expected_direct_composition[] =
+            "--disable-gpu --disable-direct-composition --no-sandbox --disable-extensions --enable-logging=file "
+            "--log-file=C:\\NexaOSCompat\\electron-debug.log --v=1 "
+            "--user-data-dir=C:\\NexaOSCompat\\vscode-profile "
+            "--extensions-dir=C:\\NexaOSCompat\\vscode-extensions --new-window";
+        if (strcmp(application_arguments, expected) != 0 &&
+            strcmp(application_arguments, expected_direct_composition) != 0) return 2;
+        fprintf(stderr, "VSCODE_AB_PROFILE=%s\n",
+                strstr(application_arguments, "--disable-direct-composition") != NULL
+                    ? "disable-direct-composition" : "baseline");
         expected_image = argv[1];
         if (strstr(argv[1], "\\electron-minimal\\") != NULL) {
             // The minimal Electron control must show its own marker window,
@@ -299,6 +375,20 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    {
+        char diagnostics_value[8];
+        vscode_ab_diagnostics =
+            GetEnvironmentVariableA("NEXAOS_VSCODE_AB_DIAGNOSTICS",
+                                    diagnostics_value, (DWORD)sizeof(diagnostics_value)) > 0 &&
+            strcmp(diagnostics_value, "1") == 0 &&
+            strcmp(application_basename, "Code.exe") == 0;
+        if (vscode_ab_diagnostics) {
+            vscode_ab_started_at = GetTickCount();
+            fprintf(stderr, "VSCODE_AB_PROCESS_STARTED pid=%lu command_line=\"%s\"\n",
+                    (unsigned long)process.dwProcessId, command_line);
+        }
+    }
+
     search.process_id = process.dwProcessId;
     search.owner_process_id = process.dwProcessId;
     search.expected_process_path = expected_image;
@@ -306,8 +396,14 @@ int main(int argc, char **argv) {
     search.reject_text_import_dialog = (strcmp(application_basename, "soffice.exe") == 0);
     search.matched_title[0] = '\0';
     search.result = NULL;
-    (void)WaitForInputIdle(process.hProcess, 15000);
+    if (!vscode_ab_diagnostics) {
+        (void)WaitForInputIdle(process.hProcess, 15000);
+    }
     for (attempt = 0; attempt < (expected_image == NULL ? 100U : 200U); ++attempt) {
+        if (vscode_ab_diagnostics) {
+            report_vscode_ab_checkpoints(expected_image, vscode_ab_started_at,
+                                         &vscode_ab_next_checkpoint);
+        }
         search.result = NULL;
         EnumWindows(find_target_window, (LPARAM)&search);
         if (search.result != NULL) break;
@@ -362,6 +458,10 @@ int main(int argc, char **argv) {
         }
         Sleep(250);
     }
+    if (vscode_ab_diagnostics) {
+        report_vscode_ab_checkpoints(expected_image, vscode_ab_started_at,
+                                     &vscode_ab_next_checkpoint);
+    }
     if (search.result == NULL) {
         if (search.match_any_title) {
             fprintf(stderr, "No visible window owned by the exact target application process was found\n");
@@ -381,6 +481,57 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr, "Verified visible application window title: %s\n", search.matched_title);
+
+    if (vscode_ab_diagnostics) {
+        char soak_value[16];
+        char *end_pointer = NULL;
+        unsigned long soak_seconds = 55UL;
+        DWORD configured_length = GetEnvironmentVariableA(
+            "NEXAOS_VSCODE_AB_SOAK_SECONDS", soak_value, (DWORD)sizeof(soak_value));
+        DWORD_PTR message_result = 0;
+        DWORD elapsed_ms;
+
+        if (configured_length > 0 && configured_length < sizeof(soak_value)) {
+            unsigned long configured_seconds = strtoul(soak_value, &end_pointer, 10);
+            if (end_pointer != soak_value && *end_pointer == '\0' &&
+                configured_seconds >= 50UL && configured_seconds <= 60UL) {
+                soak_seconds = configured_seconds;
+            }
+        }
+        if (!probe_vscode_window(search.result, "before_soak")) {
+            report_window_failure(process.hProcess, process.dwProcessId,
+                                  expected_image, search.window_text);
+            TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 5000);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+            return 1;
+        }
+        fprintf(stderr, "VSCODE_AB_SOAK_BEGIN duration_seconds=%lu window=\"%s\"\n",
+                soak_seconds, search.matched_title);
+        while ((elapsed_ms = GetTickCount() - vscode_ab_started_at) <
+               (DWORD)(soak_seconds * 1000UL)) {
+            report_vscode_ab_checkpoints(expected_image, vscode_ab_started_at,
+                                         &vscode_ab_next_checkpoint);
+            Sleep(100);
+        }
+        report_vscode_ab_checkpoints(expected_image, vscode_ab_started_at,
+                                     &vscode_ab_next_checkpoint);
+        if (!SendMessageTimeoutA(search.result, WM_NULL, 0, 0,
+                                 SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &message_result)) {
+            fprintf(stderr, "VSCODE_AB_RESPONSIVENESS stage=after_soak result=failed error=%lu\n",
+                    (unsigned long)GetLastError());
+            report_window_failure(process.hProcess, process.dwProcessId,
+                                  expected_image, search.window_text);
+            TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 5000);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+            return 1;
+        }
+        fprintf(stderr, "VSCODE_AB_RESPONSIVENESS stage=after_soak result=responsive elapsed_ms=%lu\n",
+                (unsigned long)elapsed_ms);
+    }
 
     owner_process = process.hProcess;
     if (search.owner_process_id != process.dwProcessId) {
@@ -439,6 +590,10 @@ int main(int argc, char **argv) {
 
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
+    if (vscode_ab_diagnostics) {
+        report_matching_processes(expected_image);
+        fprintf(stderr, "VSCODE_AB_SHUTDOWN_OK: visible editor closed cleanly\n");
+    }
     printf("NEXAOS_REAL_APP_WINDOW_OK: verified application window was detected and closed cleanly\n");
     return 0;
 }
