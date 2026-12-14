@@ -157,10 +157,20 @@ make_minimal_electron() {
 {"name":"nexaos-electron-window-probe","version":"1.0.0","main":"main.js"}
 JSON
   cat > "$app/resources/app/main.js" <<'JS'
+const fs = require('fs');
 const { app, BrowserWindow } = require('electron');
 app.whenReady().then(() => {
-  const win = new BrowserWindow({width:800,height:600,show:true,title:'NexaOS Electron probe'});
-  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<h1>NEXAOS_MINIMAL_ELECTRON_WINDOW_CREATED</h1>'));
+  fs.writeFileSync('C:\\NexaOSCompat\\electron-minimal-main-ran.txt',
+    'NEXAOS_MINIMAL_ELECTRON_MAIN_RAN');
+  const win = new BrowserWindow({
+    width: 800,
+    height: 600,
+    show: true,
+    title: 'NEXAOS_MINIMAL_ELECTRON_WINDOW'
+  });
+  win.loadURL('data:text/html;charset=utf-8:' +
+    encodeURIComponent('<!doctype html><title>NEXAOS_MINIMAL_ELECTRON_WINDOW</title>' +
+      '<h1>NEXAOS_MINIMAL_ELECTRON_WINDOW</h1>'));
 });
 app.on('window-all-closed', () => app.quit());
 JS
@@ -184,6 +194,14 @@ run_vscode_gui() {
     echo 'ELECTRON_LOG_NOT_CREATED' > "$OUT/$label/electron-log-status.txt"
   fi
   find "$root/vscode-profile" -maxdepth 4 -type f -printf '%P\t%s\n' 2>/dev/null | sort > "$OUT/$label/user-data-dir-files.txt" || true
+  if [[ "$winapp" == *'\electron-minimal\Code.exe' ]]; then
+    if [[ -s "$root/electron-minimal-main-ran.txt" && ! -L "$root/electron-minimal-main-ran.txt" ]]; then
+      cp -- "$root/electron-minimal-main-ran.txt" "$OUT/$label/electron-minimal-main-ran.txt"
+      printf 'MINIMAL_ELECTRON_MAIN_MARKER=present\n' > "$OUT/$label/minimal-electron-control.txt"
+    else
+      printf 'MINIMAL_ELECTRON_MAIN_MARKER=missing\n' > "$OUT/$label/minimal-electron-control.txt"
+    fi
+  fi
   if [[ -d "$root/vscode-profile" ]]; then
     while IFS= read -r -d '' crash_file; do
       rel="${crash_file#"$root"/}"
