@@ -92,10 +92,17 @@ find_chrome_logs() {
   mkdir -p "$dest"
   while IFS= read -r -d '' f; do
     n=$((n+1))
-    printf '%s\n' "$(sed "s#^$p/##" <<< "$f")" >> "$dest/paths.txt"
+    printf '%s\n' "${f#"$p"/}" >> "$dest/paths.txt"
     cp "$f" "$dest/$(basename "$f").$n"
-  done < <(find "$p/drive_c" -type f \( -iname 'chrome_installer.log' -o -iname '*omaha*.log' -o -iname '*googleupdate*.log' \) -print0 2>/dev/null)
-  (( n > 0 )) || echo "No Chrome/Omaha logs found." > "$dest/NONE_FOUND.txt"
+  done < <(find "$p/drive_c" -type f \(
+    -iname 'chrome_installer.log' -o
+    -iname '*omaha*.log' -o
+    -iname '*googleupdate*.log' -o
+    -iname 'updater.log' -o
+    -iname 'updater_history.jsonl' -o
+    -path '*/Google/GoogleUpdater/*/*.log'
+  \) -print0 2>/dev/null)
+  (( n > 0 )) || echo "No Chrome/Omaha/GoogleUpdater logs found." > "$dest/NONE_FOUND.txt"
 }
 vscode_root() {
   local archive="$INPUT/vscode-win32-x64-stable.zip" dest="$WORK/vscode" code
@@ -185,6 +192,8 @@ if [[ "$MODE" == "--baseline" ]]; then
   done
 
   new_prefix chrome-msi; chrome="$NEW_PREFIX"; mkdir -p "$chrome/drive_c/NexaOSCompat"
+  # Stop Wine once so the initial registry hives are flushed before the baseline snapshot.
+  stop_prefix "$chrome"
   snapshot "$chrome" chrome-before
   echo "EXPERIMENT 1: WINEDEBUG=+msi,+process; timeout=300s" > "$OUT/chrome-msi-result.txt"
   st="$(run_capture "$OUT/chrome-wine-debug.log" "$OUT/chrome-process-tree.log" "$OUT/chrome-x11-windows.log" \
@@ -203,7 +212,17 @@ if [[ "$MODE" == "--baseline" ]]; then
   snapshot "$chrome" chrome-after
   diff -u "$OUT/chrome-before/files.txt" "$OUT/chrome-after/files.txt" > "$OUT/chrome-files.diff" || true
   for hive in system.reg user.reg userdef.reg; do
-    diff -u "$OUT/chrome-before/hives/$hive" "$OUT/chrome-after/hives/$hive" > "$OUT/chrome-$hive.diff" 2>/dev/null || true
+    before_hive="$OUT/chrome-before/hives/$hive"
+    after_hive="$OUT/chrome-after/hives/$hive"
+    if [[ -s "$before_hive" && -s "$after_hive" ]]; then
+      diff -u "$before_hive" "$after_hive" > "$OUT/chrome-$hive.diff" || true
+    elif [[ ! -s "$before_hive" && -s "$after_hive" ]]; then
+      printf 'BASELINE_HIVE_MISSING=%s\\n' "$hive" > "$OUT/chrome-$hive.diff"
+    elif [[ -s "$before_hive" && ! -s "$after_hive" ]]; then
+      printf 'POST_HIVE_MISSING=%s\\n' "$hive" > "$OUT/chrome-$hive.diff"
+    else
+      printf 'HIVE_MISSING_BOTH_STATES=%s\\n' "$hive" > "$OUT/chrome-$hive.diff"
+    fi
   done
   find_chrome_logs "$chrome" "$OUT/chrome-temp-logs"
   find "$chrome/drive_c" -type f \( -iname chrome.exe -o -iname GoogleUpdate.exe -o -iname GoogleUpdateBroker.exe \) \
