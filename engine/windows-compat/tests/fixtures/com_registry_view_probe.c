@@ -7,25 +7,13 @@
 #include <stdio.h>
 #include <string.h>
 
-static void print_registry_string(HKEY key, const char *value_name, const char *label) {
-    char value[2048] = "";
-    DWORD type = 0;
-    DWORD size = (DWORD)sizeof(value);
-    LONG status = RegQueryValueExA(key, value_name, NULL, &type, (BYTE *)value, &size);
-
-    if (status != ERROR_SUCCESS) {
-        printf("REG_VALUE label=%s status=%ld\n", label, status);
-        return;
-    }
-    if (type != REG_SZ && type != REG_EXPAND_SZ) {
-        printf("REG_VALUE label=%s unexpected_type=%lu\n", label, (unsigned long)type);
-        return;
-    }
-    value[sizeof(value) - 1] = '\0';
-    printf("REG_VALUE label=%s value=%s\n", label, value);
+static const char *view_name(REGSAM view) {
+    if (view & KEY_WOW64_32KEY) return "wow64-32";
+    if (view & KEY_WOW64_64KEY) return "wow64-64";
+    return "process-default";
 }
 
-static LONG read_registry_string(
+static LONG read_string(
     HKEY key,
     const char *value_name,
     char *value,
@@ -46,6 +34,7 @@ static LONG read_registry_string(
         printf("REG_VALUE label=%s unexpected_type=%lu\n", label, (unsigned long)type);
         return ERROR_INVALID_DATATYPE;
     }
+
     value[value_size - 1] = '\0';
     printf("REG_VALUE label=%s value=%s\n", label, value);
     return ERROR_SUCCESS;
@@ -56,7 +45,6 @@ static void inspect_service(const char *service_name, const char *label) {
     SC_HANDLE service;
     SERVICE_STATUS_PROCESS status;
     DWORD bytes_needed = 0;
-    DWORD error;
 
     manager = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
     if (manager == NULL) {
@@ -67,9 +55,8 @@ static void inspect_service(const char *service_name, const char *label) {
 
     service = OpenServiceA(manager, service_name, SERVICE_QUERY_STATUS);
     if (service == NULL) {
-        error = GetLastError();
         printf("SERVICE label=%s name=%s open_error=%lu\n",
-               label, service_name, (unsigned long)error);
+               label, service_name, (unsigned long)GetLastError());
         CloseServiceHandle(manager);
         return;
     }
@@ -81,9 +68,8 @@ static void inspect_service(const char *service_name, const char *label) {
             (BYTE *)&status,
             (DWORD)sizeof(status),
             &bytes_needed)) {
-        error = GetLastError();
         printf("SERVICE label=%s name=%s query_error=%lu\n",
-               label, service_name, (unsigned long)error);
+               label, service_name, (unsigned long)GetLastError());
     } else {
         printf(
             "SERVICE label=%s name=%s state=%lu win32_exit=%lu service_exit=%lu pid=%lu\n",
@@ -100,84 +86,116 @@ static void inspect_service(const char *service_name, const char *label) {
     CloseServiceHandle(manager);
 }
 
-static void inspect_clsid(const wchar_t *clsid_text, const char *clsid_ascii, const char *label) {
-    CLSID clsid;
-    HRESULT hr;
-    IUnknown *instance = NULL;
-    HKEY clsid_key = NULL;
-    HKEY appid_key = NULL;
-    char subkey[256];
+static void inspect_one_view(
+    const char *clsid_ascii,
+    const char *label,
+    REGSAM view
+) {
+    char path[256];
     char appid[128] = "";
     char service_name[256] = "";
+    HKEY clsid_key = NULL;
+    HKEY appid_key = NULL;
     LONG status;
+    char key_label[160];
+
+    printf("\n--- REGISTRY VIEW %s / %s ---\n", label, view_name(view));
+
+    if (snprintf(path, sizeof(path), "CLSID\\%s", clsid_ascii) < 0) {
+        printf("REG_KEY label=%s view=%s error=path_format\n", label, view_name(view));
+        return;
+    }
+
+    status = RegOpenKeyExA(HKEY_CLASSES_ROOT, path, 0, KEY_READ | view, &clsid_key);
+    printf("REG_KEY label=%s view=%s path=HKCR\\%s status=%ld\n",
+           label, view_name(view), path, status);
+    if (status != ERROR_SUCCESS) return;
+
+    snprintf(key_label, sizeof(key_label), "%s.%s.CLSID.AppID", label, view_name(view));
+    status = read_string(clsid_key, "AppID", appid, (DWORD)sizeof(appid), key_label);
+    RegCloseKey(clsid_key);
+    if (status != ERROR_SUCCESS || appid[0] == '\0') return;
+
+    if (snprintf(path, sizeof(path), "AppID\\%s", appid) < 0) return;
+    status = RegOpenKeyExA(HKEY_CLASSES_ROOT, path, 0, KEY_READ | view, &appid_key);
+    printf("APPID_KEY label=%s view=%s path=HKCR\\%s status=%ld\n",
+           label, view_name(view), path, status);
+    if (status != ERROR_SUCCESS) return;
+
+    snprintf(key_label, sizeof(key_label), "%s.%s.AppID.LocalService",
+             label, view_name(view));
+    if (read_string(appid_key, "LocalService", service_name,
+                     (DWORD)sizeof(service_name), key_label) == ERROR_SUCCESS &&
+        service_name[0] != '\0') {
+        inspect_service(service_name, label);
+    }
+
+    snprintf(key_label, sizeof(key_label), "%s.%s.AppID.ServiceParameters",
+             label, view_name(view));
+    read_string(appid_key, "ServiceParameters", service_name,
+                (DWORD)sizeof(service_name), key_label);
+
+    RegCloseKey(appid_key);
+}
+
+static void probe_clsid(
+    const wchar_t *clsid_text,
+    const char *clsid_ascii,
+    const char *label
+) {
+    CLSID clsid;
+    HRESULT hr;
 
     printf("\n=== COM PROBE %s ===\n", label);
-
     hr = CLSIDFromString((LPOLESTR)clsid_text, &clsid);
     printf("CLSID_PARSE label=%s hr=0x%08lx\n", label, (unsigned long)hr);
     if (FAILED(hr)) return;
 
-    if (snprintf(subkey, sizeof(subkey), "CLSID\\%s", clsid_ascii) < 0) {
-        printf("CLSID_KEY label=%s status=path_format_error\n", label);
-        return;
-    }
+    inspect_one_view(clsid_ascii, label, 0);
+    inspect_one_view(clsid_ascii, label, KEY_WOW64_32KEY);
+    inspect_one_view(clsid_ascii, label, KEY_WOW64_64KEY);
 
-    status = RegOpenKeyExA(HKEY_CLASSES_ROOT, subkey, 0, KEY_READ, &clsid_key);
-    printf("REG_KEY label=%s path=HKCR\\%s status=%ld\n", label, subkey, status);
-    if (status == ERROR_SUCCESS) {
-        print_registry_string(clsid_key, NULL, "CLSID.default");
-        status = read_registry_string(clsid_key, "AppID", appid, (DWORD)sizeof(appid), "CLSID.AppID");
-        RegCloseKey(clsid_key);
-        clsid_key = NULL;
+    {
+        IUnknown *instance = NULL;
+        hr = CoCreateInstance(
+            &clsid,
+            NULL,
+            CLSCTX_LOCAL_SERVER,
+            &IID_IUnknown,
+            (void **)&instance
+        );
+        printf("COCREATEINSTANCE label=%s process=%s context=LOCAL_SERVER hr=0x%08lx instance=%s\n",
+#if defined(_WIN64)
+               "x64",
+#else
+               "x86",
+#endif
+               label,
+               (unsigned long)hr,
+               instance != NULL ? "present" : "null");
+        if (instance != NULL) IUnknown_Release(instance);
     }
-
-    if (status == ERROR_SUCCESS && appid[0] != '\0') {
-        if (snprintf(subkey, sizeof(subkey), "AppID\\%s", appid) >= 0) {
-            status = RegOpenKeyExA(HKEY_CLASSES_ROOT, subkey, 0, KEY_READ, &appid_key);
-            printf("APPID_KEY label=%s path=HKCR\\%s status=%ld\n", label, subkey, status);
-            if (status == ERROR_SUCCESS) {
-                print_registry_string(appid_key, NULL, "AppID.default");
-                print_registry_string(appid_key, "ServiceParameters", "AppID.ServiceParameters");
-                if (read_registry_string(
-                        appid_key,
-                        "LocalService",
-                        service_name,
-                        (DWORD)sizeof(service_name),
-                        "AppID.LocalService") == ERROR_SUCCESS &&
-                    service_name[0] != '\0') {
-                    inspect_service(service_name, label);
-                }
-                RegCloseKey(appid_key);
-            }
-        }
-    }
-
-    /* This explicit path is diagnostic only; COM activation below uses the
-       process's normal 32-bit HKCR view, as the x86 updater does. */
-    if (snprintf(subkey, sizeof(subkey), "Wow6432Node\\CLSID\\%s", clsid_ascii) >= 0) {
-        HKEY explicit_view = NULL;
-        status = RegOpenKeyExA(HKEY_CLASSES_ROOT, subkey, 0, KEY_READ, &explicit_view);
-        printf("REG_KEY label=%s path=HKCR\\%s status=%ld\n", "explicit-Wow6432Node", subkey, status);
-        if (status == ERROR_SUCCESS) RegCloseKey(explicit_view);
-    }
-
-    hr = CoCreateInstance(&clsid, NULL, CLSCTX_LOCAL_SERVER, &IID_IUnknown, (void **)&instance);
-    printf("COCREATEINSTANCE label=%s context=LOCAL_SERVER hr=0x%08lx instance=%s\n",
-           label, (unsigned long)hr, instance != NULL ? "present" : "null");
-    if (instance != NULL) IUnknown_Release(instance);
 }
 
 int main(void) {
     HRESULT init_hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    SYSTEM_INFO info;
+    GetNativeSystemInfo(&info);
+
+#if defined(_WIN64)
+    printf("PROCESS_ARCH=x64\n");
+#else
     printf("PROCESS_ARCH=x86\n");
+#endif
+    printf("NATIVE_PROCESSOR_ARCH=%u\n", (unsigned int)info.wProcessorArchitecture);
     printf("COM_INITIALIZE hr=0x%08lx\n", (unsigned long)init_hr);
 
-    inspect_clsid(
+    probe_clsid(
         L"{8018F647-BF07-55BB-82BE-A2D7049F7CE4}",
         "{8018F647-BF07-55BB-82BE-A2D7049F7CE4}",
         "GoogleUpdaterSystemClass"
     );
-    inspect_clsid(
+    probe_clsid(
         L"{4B0E051D-1299-582C-BD97-9FDA419030B1}",
         "{4B0E051D-1299-582C-BD97-9FDA419030B1}",
         "GoogleUpdaterInternalSystemClass"
