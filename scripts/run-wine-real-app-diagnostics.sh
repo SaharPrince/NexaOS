@@ -150,13 +150,33 @@ copy_vscode() {
   mkdir -p "$dest"; cp -a "$root/." "$dest/"; echo "$dest"
 }
 make_minimal_electron() {
-  local app="$1"
-  rm -rf "$app/resources/app" "$app/resources/app.asar"
-  mkdir -p "$app/resources/app"
-  cat > "$app/resources/app/package.json" <<'JSON'
+  local app="$1" candidate target_app="" candidate_asar=""
+  # The archive's active VS Code app is nested in a versioned directory
+  # (for example, <hash>/resources/app). Replace that app, not an unused
+  # similarly named directory at the archive root.
+  while IFS= read -r -d '' candidate; do
+    if [[ -d "$candidate/out" && -s "$candidate/package.json" ]]; then
+      target_app="$candidate"
+      break
+    fi
+  done < <(find "$app" -type d -path '*/resources/app' -print0 2>/dev/null)
+  if [[ -z "$target_app" ]]; then
+    while IFS= read -r -d '' candidate_asar; do
+      target_app="$(dirname "$candidate_asar")/app"
+      break
+    done < <(find "$app" -type f -path '*/resources/app.asar' -print0 2>/dev/null)
+  fi
+  if [[ -z "$target_app" ]]; then
+    echo "Could not identify the active packaged Electron resources/app directory under $app" >&2
+    return 1
+  fi
+  printf '%s\n' "$target_app" > "$OUT/electron-minimal-effective-app-path.txt"
+  rm -rf -- "$target_app" "$(dirname "$target_app")/app.asar"
+  mkdir -p "$target_app"
+  cat > "$target_app/package.json" <<'JSON'
 {"name":"nexaos-electron-window-probe","version":"1.0.0","main":"main.js"}
 JSON
-  cat > "$app/resources/app/main.js" <<'JS'
+  cat > "$target_app/main.js" <<'JS'
 const fs = require('fs');
 const { app, BrowserWindow } = require('electron');
 app.whenReady().then(() => {
@@ -306,6 +326,67 @@ if [[ "$MODE" == "--baseline" ]]; then
 fi
 
 if [[ "$MODE" == "--compare" ]]; then
+  MSI="$INPUT/googlechromestandaloneenterprise64.msi"
+  [[ -s "$MSI" ]] || { echo "Missing Chrome MSI for Wine 11 comparison" >&2; exit 1; }
+  [[ "$(sha256sum "$MSI" | awk '{print $1}')" == "c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a" ]] || {
+    echo "Chrome MSI does not match pinned 159.0.8154.59 baseline" >&2; exit 1; }
+  new_prefix chrome-msi-wine11; chrome="$NEW_PREFIX"
+  mkdir -p "$chrome/drive_c/NexaOSCompat"
+  stop_prefix "$chrome"
+  snapshot "$chrome" chrome-wine11-before
+  echo "EXPERIMENT: exact Chrome Enterprise 159.0.8154.59 MSI under Wine 11; WINEDEBUG=+msi,+process." \
+    > "$OUT/chrome-wine11-msi-result.txt"
+  st="$(run_capture "$OUT/chrome-wine11-process-debug.log" "$OUT/chrome-wine11-process-tree.log" "$OUT/chrome-wine11-x11-windows.log" \
+    env WINEPREFIX="$chrome" WINEARCH=win64 WINEDEBUG=+msi,+process \
+    timeout --signal=TERM --kill-after=5s 300s wine msiexec /i "$MSI" \
+    NOGOOGLEUPDATEPING=1 /qn /norestart /l*v 'C:\NexaOSCompat\chrome-msi-install.log')"
+  printf 'WINE_MSI_COMMAND_EXIT_STATUS=%s\n' "$st" >> "$OUT/chrome-wine11-msi-result.txt"
+  stop_prefix "$chrome"
+  if [[ -s "$chrome/drive_c/NexaOSCompat/chrome-msi-install.log" ]]; then
+    cp -- "$chrome/drive_c/NexaOSCompat/chrome-msi-install.log" "$OUT/chrome-wine11-msi-verbose.log"
+    limit_log "$OUT/chrome-wine11-msi-verbose.log"
+    {
+      printf '\n--- action return sequence ---\n'
+      grep -E '^Action (start|ended) .*: (DoInstall|InstallFinalize|INSTALL)\.' "$OUT/chrome-wine11-msi-verbose.log" || true
+      printf '\n--- updater and installer property references ---\n'
+      grep -niE 'ProductState|ProductCode|ProductVersion|ProductName|Manufacturer|InstallCommand|Return value 3' \
+        "$OUT/chrome-wine11-msi-verbose.log" | tail -n 160 || true
+    } >> "$OUT/chrome-wine11-msi-result.txt"
+  else
+    echo "MSI_VERBOSE_LOG_NOT_CREATED=1" >> "$OUT/chrome-wine11-msi-result.txt"
+  fi
+  snapshot "$chrome" chrome-wine11-after
+  diff -u "$OUT/chrome-wine11-before/files.txt" "$OUT/chrome-wine11-after/files.txt" \
+    > "$OUT/chrome-wine11-files.diff" || true
+  for hive in system.reg user.reg userdef.reg; do
+    before_hive="$OUT/chrome-wine11-before/hives/$hive"
+    after_hive="$OUT/chrome-wine11-after/hives/$hive"
+    if [[ -s "$before_hive" && -s "$after_hive" ]]; then
+      diff -u "$before_hive" "$after_hive" > "$OUT/chrome-wine11-$hive.diff" || true
+    elif [[ ! -s "$before_hive" && -s "$after_hive" ]]; then
+      printf 'BASELINE_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-wine11-$hive.diff"
+    elif [[ -s "$before_hive" && ! -s "$after_hive" ]]; then
+      printf 'POST_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-wine11-$hive.diff"
+    else
+      printf 'HIVE_MISSING_BOTH_STATES=%s\n' "$hive" > "$OUT/chrome-wine11-$hive.diff"
+    fi
+  done
+  find_chrome_logs "$chrome" "$OUT/chrome-wine11-temp-logs"
+  find "$chrome/drive_c" -type f \( -iname chrome.exe -o -iname GoogleUpdate.exe -o -iname GoogleUpdateBroker.exe \) \
+    -print > "$OUT/chrome-wine11-installed-executables.txt" 2>/dev/null || true
+  {
+    printf 'Wine 11 Chrome MSI hash: %s\n' "$(sha256sum "$MSI" | awk '{print $1}')"
+    for hive in system.reg user.reg userdef.reg; do
+      file="$OUT/chrome-wine11-after/hives/$hive"
+      printf '\n[%s]\n' "$hive"
+      if grep -qiE '8018F647|4B0E051D|GoogleUpdaterInternalService|LocalService' "$file"; then
+        grep -niE '8018F647|4B0E051D|GoogleUpdaterInternalService|LocalService' "$file" || true
+      else
+        echo "No updater COM/service identifiers found in this hive."
+      fi
+    done
+  } > "$OUT/chrome-wine11-com-registration-summary.txt"
+
   root="$(vscode_root)"; record_vscode_version "$root"
   new_prefix vscode-gui11; gui="$NEW_PREFIX"; copy_vscode "$root" "$gui" vscode-stable-x64 >/dev/null
   run_vscode_gui vscode-stable-gui-wine11 "$gui" 'C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
