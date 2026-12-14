@@ -17,7 +17,7 @@ registry value omits its terminator.
 diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
 --- a/dlls/combase/rpc.c
 +++ b/dlls/combase/rpc.c
-@@ -424,9 +424,9 @@
+@@ -424,7 +424,7 @@
  static HRESULT create_local_service(REFCLSID rclsid)
  {
      HRESULT hr;
@@ -28,9 +28,7 @@ diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
      DWORD type, sz;
  
      TRACE("Attempting to start Local service for %s\n", debugstr_guid(rclsid));
-@@ -434,16 +434,35 @@
-     hr = open_appidkey_from_clsid(rclsid, KEY_READ, &hkey);
-     if (FAILED(hr))
+@@ -436,12 +436,31 @@
          return hr;
  
      /* read the LocalService and ServiceParameters values from the AppID key */
@@ -62,14 +60,10 @@ diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
 +            goto done;
 +        }
 +        service_name[sz / sizeof(WCHAR)] = L'\0';
-+
+ 
          /*
           * FIXME: I'm not really sure how to deal with the service parameters.
-          *        I suspect that the string returned from RegQueryValueExW
-          *        should be split into a number of arguments by spaces.
-@@ -453,22 +472,27 @@
-          */
-         r = RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, NULL, &sz);
+@@ -455,19 +474,24 @@
          if (r == ERROR_SUCCESS && type == REG_SZ && sz)
          {
              args[0] = calloc(1, sz);
