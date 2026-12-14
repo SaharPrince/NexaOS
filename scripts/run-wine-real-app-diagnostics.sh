@@ -168,7 +168,7 @@ app.whenReady().then(() => {
     show: true,
     title: 'NEXAOS_MINIMAL_ELECTRON_WINDOW'
   });
-  win.loadURL('data:text/html;charset=utf-8:' +
+  win.loadURL('data:text/html;charset=utf-8,' +
     encodeURIComponent('<!doctype html><title>NEXAOS_MINIMAL_ELECTRON_WINDOW</title>' +
       '<h1>NEXAOS_MINIMAL_ELECTRON_WINDOW</h1>'));
 });
