@@ -75,6 +75,15 @@ autoconf --warnings=all > "$OUTPUT_DIR/autoconf.log" 2>&1
 }
 echo "AUTOCONF_VERSION=$(autoconf --version | head -n 1)" >> "$OUTPUT_DIR/build.txt"
 
+# Debian's Wine 10 rules generate the server protocol header before configure;
+# config.status invokes makedep, which needs include/wine/server_protocol.h.
+./tools/make_requests > "$OUTPUT_DIR/server-requests.log" 2>&1
+[[ -s "$SOURCE_DIR/include/wine/server_protocol.h" ]] || {
+  echo "tools/make_requests did not generate include/wine/server_protocol.h" >&2
+  tail -n 80 "$OUTPUT_DIR/server-requests.log" >&2 || true
+  exit 1
+}
+
 ./configure --enable-archs=x86_64 --without-x --without-wayland --without-alsa \
   --without-cups --without-dbus --without-fontconfig --without-freetype \
   --without-gnutls --without-vulkan > "$OUTPUT_DIR/configure.log" 2>&1
