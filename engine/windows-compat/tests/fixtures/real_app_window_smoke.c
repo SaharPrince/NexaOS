@@ -325,6 +325,44 @@ static void report_matching_processes(
                 tracked->image_path);
     }
 }
+static void report_target_thread_windows(const char *stage) {
+    HANDLE snapshot;
+    THREADENTRY32 entry;
+    window_diagnostic diagnostic;
+    unsigned int matching_threads = 0;
+
+    diagnostic.stage = stage ? stage : "unspecified";
+    diagnostic.count = 0;
+    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "THREAD_WINDOW_DIAGNOSTIC stage=%s snapshot_failed=%lu\\n",
+                diagnostic.stage, (unsigned long)GetLastError());
+        return;
+    }
+
+    ZeroMemory(&entry, sizeof(entry));
+    entry.dwSize = sizeof(entry);
+    if (Thread32First(snapshot, &entry)) {
+        do {
+            tracked_process_diagnostic *tracked =
+                find_tracked_process(entry.th32OwnerProcessID);
+            if (tracked == NULL || !tracked->present_in_snapshot) continue;
+            matching_threads++;
+            fprintf(stderr,
+                    "THREAD_ENUM_DIAGNOSTIC stage=%s thread_id=%lu pid=%lu\\n",
+                    diagnostic.stage, (unsigned long)entry.th32ThreadID,
+                    (unsigned long)entry.th32OwnerProcessID);
+            (void)EnumThreadWindows(entry.th32ThreadID, report_all_windows,
+                                    (LPARAM)&diagnostic);
+            if (diagnostic.count >= 96U) break;
+        } while (Thread32Next(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    fprintf(stderr,
+            "THREAD_WINDOW_DIAGNOSTIC stage=%s matching_threads=%u enumerated_windows=%u\\n",
+            diagnostic.stage, matching_threads, diagnostic.count);
+}
+
 static void report_window_failure(
     HANDLE launched_process, DWORD launched_pid,
     const char *expected_process_path, const char *expected_title
@@ -341,6 +379,9 @@ static void report_window_failure(
             expected_title ? expected_title : "(any non-empty title)");
     report_matching_processes(expected_process_path, "failure", 0U);
     report_window_snapshot("failure", NULL);
+    if (expected_process_path != NULL) {
+        report_target_thread_windows("target_thread_failure");
+    }
     close_tracked_process_handles();
 }
 
