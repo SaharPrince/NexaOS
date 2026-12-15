@@ -84,6 +84,36 @@ echo "AUTOCONF_VERSION=$(autoconf --version | head -n 1)" >> "$OUTPUT_DIR/build.
   exit 1
 }
 
+# Match Debian wine 10.0~repack-6's generated-source prerequisites before
+# configure: Unicode tables, Wine specs, DirectSound FIR coefficients, and
+# OpenGL headers. These are test-build inputs, not NexaOS runtime changes.
+./tools/make_unicode > "$OUTPUT_DIR/unicode-generation.log" 2>&1
+./tools/make_specfiles > "$OUTPUT_DIR/specfile-generation.log" 2>&1
+(
+  cd "$SOURCE_DIR/dlls/dsound"
+  ./make_fir
+) > "$OUTPUT_DIR/directsound-generation.log" 2>&1
+
+# Debian's patched make_opengl reads the packaged Khronos XML registries and
+# emits include/wine/wgl.h, which Wine's makedep requires.
+OPENGL_REGISTRY="/usr/share/khronos-api"
+for registry in gl.xml wgl.xml; do
+  [[ -s "$OPENGL_REGISTRY/$registry" ]] || {
+    echo "Missing Khronos OpenGL registry input: $OPENGL_REGISTRY/$registry (khronos-api)" >&2
+    exit 2
+  }
+done
+perl -MXML::LibXML -e 'exit 0'
+(
+  cd "$SOURCE_DIR/dlls/opengl32"
+  ./make_opengl
+) > "$OUTPUT_DIR/opengl-generation.log" 2>&1
+[[ -s "$SOURCE_DIR/include/wine/wgl.h" ]] || {
+  echo "dlls/opengl32/make_opengl did not generate include/wine/wgl.h" >&2
+  tail -n 80 "$OUTPUT_DIR/opengl-generation.log" >&2 || true
+  exit 1
+}
+
 # Debian's Wine 10 rules generate the Vulkan headers before configure.
 VULKAN_REGISTRY="/usr/share/vulkan/registry"
 for registry in vk.xml video.xml; do
