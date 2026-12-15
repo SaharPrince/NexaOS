@@ -132,6 +132,50 @@ done
   exit 1
 }
 
+# Debian's Wine source package patches resource Makefiles to reference shared
+# SVG assets, then creates these symlinks before configure. Mirror that exact
+# build preparation so makedep sees the same resource tree as Debian's build.
+while IFS='|' read -r destination target; do
+  [[ -n "$destination" ]] || continue
+  link_path="$SOURCE_DIR/$destination"
+  target_path="$(dirname "$link_path")/$target"
+  [[ -s "$target_path" ]] || {
+    echo "Missing Wine SVG resource for $destination: $target_path" >&2
+    exit 2
+  }
+  mkdir -p "$(dirname "$link_path")"
+  ln -sfn "$target" "$link_path"
+  [[ -s "$link_path" ]] || {
+    echo "Wine SVG resource symlink did not resolve: $destination -> $target" >&2
+    exit 1
+  }
+  printf '%s -> %s\\n' "$destination" "$target"
+done > "$OUTPUT_DIR/resource-symlinks.log" <<'LINKS'
+dlls/display.drv16/oic_hand.svg|../../dlls/user32/resources/oic_hand.svg
+dlls/comctl32/idi_tt_info_md.svg|../../dlls/user32/resources/oic_note.svg
+dlls/comctl32/idi_tt_info_sm.svg|../../dlls/user32/resources/oic_note.svg
+dlls/comctl32/idi_tt_warn_md.svg|../../dlls/user32/resources/oic_bang.svg
+dlls/comctl32/idi_tt_warn_sm.svg|../../dlls/user32/resources/oic_bang.svg
+dlls/comctl32/idi_tt_error_md.svg|../../dlls/user32/resources/oic_hand.svg
+dlls/comctl32/idi_tt_error_sm.svg|../../dlls/user32/resources/oic_hand.svg
+dlls/comctl32/idi_dragarrow.svg|../../dlls/shell32/resources/move.svg
+programs/regedit/bin.svg|../../dlls/shell32/resources/image.svg
+programs/regedit/folder.svg|../../dlls/shell32/resources/folder.svg
+programs/regedit/string.svg|../../dlls/shell32/resources/document.svg
+programs/regedit/computer.svg|../../dlls/shell32/resources/mycomputer.svg
+programs/regedit/folderopen.svg|../../dlls/shell32/resources/folder_open.svg
+programs/taskmgr/window.svg|../../dlls/shell32/resources/window.svg
+programs/taskmgr/windowsm.svg|../../dlls/shell32/resources/window.svg
+dlls/comdlg32/hdisk.svg|../../dlls/shell32/resources/drive.svg
+dlls/comdlg32/folder.svg|../../dlls/shell32/resources/folder.svg
+dlls/comdlg32/network.svg|../../dlls/shell32/resources/network.svg
+dlls/comdlg32/folder2.svg|../../dlls/shell32/resources/folder_open.svg
+dlls/comdlg32/floppy.svg|../../dlls/shell32/resources/disk_drive.svg
+dlls/comdlg32/cdrom.svg|../../dlls/shell32/resources/optical_drive.svg
+LINKS
+
+test "$(wc -l < "$OUTPUT_DIR/resource-symlinks.log")" -eq 21
+
 ./configure --enable-archs=x86_64 --without-x --without-wayland --without-alsa \
   --without-cups --without-dbus --without-fontconfig --without-freetype \
   --without-gnutls --without-vulkan > "$OUTPUT_DIR/configure.log" 2>&1
