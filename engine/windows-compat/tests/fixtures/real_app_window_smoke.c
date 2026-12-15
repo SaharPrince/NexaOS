@@ -13,6 +13,7 @@ typedef struct window_search {
     const char *expected_process_path;
     BOOL match_any_title;
     BOOL reject_text_import_dialog;
+    const char *empty_title_window_class;
     char matched_title[1024];
     HWND result;
 } window_search;
@@ -37,14 +38,30 @@ static BOOL CALLBACK find_target_window(HWND hwnd, LPARAM parameter) {
     window_search *search = (window_search *)parameter;
     DWORD process_id = 0;
     char title[1024];
+    char class_name[128];
+    int title_length;
 
+    title[0] = '\0';
+    class_name[0] = '\0';
     GetWindowThreadProcessId(hwnd, &process_id);
     if (process_id == 0 || !IsWindowVisible(hwnd)) return TRUE;
-    if (GetWindowTextA(hwnd, title, (int)sizeof(title)) <= 0) return TRUE;
-    if (search->reject_text_import_dialog && strncmp(title, "Text Import - [", 15) == 0) return TRUE;
-    if (!search->match_any_title && strstr(title, search->window_text) == NULL) return TRUE;
-    if (process_id != search->process_id &&
-        !process_image_matches(process_id, search->expected_process_path)) return TRUE;
+    title_length = GetWindowTextA(hwnd, title, (int)sizeof(title));
+    if (title_length <= 0) {
+        /* LibreOffice's visible Calc frame can have no caption after the
+         * CSV import dialog closes. Permit only its SALFRAME class; process
+         * identity is still checked against the exact soffice.bin path below. */
+        if (search->empty_title_window_class == NULL ||
+            GetClassNameA(hwnd, class_name, (int)sizeof(class_name)) <= 0 ||
+            lstrcmpiA(class_name, search->empty_title_window_class) != 0) return TRUE;
+    } else {
+        if (search->reject_text_import_dialog && strncmp(title, "Text Import - [", 15) == 0) return TRUE;
+        if (!search->match_any_title && strstr(title, search->window_text) == NULL) return TRUE;
+    }
+    if (search->expected_process_path != NULL) {
+        if (!process_image_matches(process_id, search->expected_process_path)) return TRUE;
+    } else if (process_id != search->process_id) {
+        return TRUE;
+    }
     search->owner_process_id = process_id;
     lstrcpynA(search->matched_title, title, (int)sizeof(search->matched_title));
     search->result = hwnd;
@@ -382,6 +399,7 @@ int main(int argc, char **argv) {
     const char *expected_image = NULL;
     const char *expected_window_text = NULL;
     BOOL match_any_title = FALSE;
+    const char *empty_title_window_class = NULL;
     char *last_separator;
     static const char application_root[] = "C:\\NexaOSCompat\\real-apps\\";
     static const char document_root[] = "C:\\NexaOSCompat\\";
@@ -455,6 +473,7 @@ int main(int argc, char **argv) {
             strcmp(application_arguments, expected) != 0) return 2;
         strcpy(expected_process_path, "C:\\Program Files\\LibreOffice\\program\\soffice.bin");
         expected_image = expected_process_path;
+        empty_title_window_class = "SALFRAME";
     } else if (strcmp(application_basename, "openttd.exe") == 0) {
         static const char expected[] = "-I OpenGFX -g -v win32 -s null -m null -x";
         if (strcmp(application_arguments, expected) != 0) return 2;
@@ -511,6 +530,7 @@ int main(int argc, char **argv) {
     search.owner_process_id = process.dwProcessId;
     search.expected_process_path = expected_image;
     search.match_any_title = match_any_title;
+    search.empty_title_window_class = empty_title_window_class;
     search.reject_text_import_dialog = (strcmp(application_basename, "soffice.exe") == 0);
     search.matched_title[0] = '\0';
     search.result = NULL;
@@ -598,7 +618,12 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    fprintf(stderr, "Verified visible application window title: %s\n", search.matched_title);
+    if (search.matched_title[0] != '\0') {
+        fprintf(stderr, "Verified visible application window title: %s\n", search.matched_title);
+    } else {
+        fprintf(stderr, "Verified visible application window with approved empty-title class: %s\n",
+                search.empty_title_window_class ? search.empty_title_window_class : "(unexpected)");
+    }
 
     if (vscode_ab_diagnostics) {
         char soak_value[16];
