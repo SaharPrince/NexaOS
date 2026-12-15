@@ -185,7 +185,7 @@ run_arm() {
     printf '\n=== Arm: %s ===\n' "$arm"
     printf 'Prefix: %s\n' "$prefix"
     printf 'Only argument difference: %s\n' \
-        "$([[ "$arm" == "baseline" ]] && printf 'none' || printf '--disable-direct-composition')"
+        "$([[ "$arm" == "baseline" ]] && printf '%s' 'none' || printf '%s' '--disable-direct-composition')"
     if env HOME="${HOME:?HOME must be set for Wine}" \
         WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all \
         NEXAOS_VSCODE_AB_DIAGNOSTICS=1 NEXAOS_VSCODE_AB_SOAK_SECONDS=55 \
