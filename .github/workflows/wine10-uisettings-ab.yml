@@ -133,14 +133,60 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab"
           chmod 0644 "$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll"
           chown -R nexaosdiag:nexaosdiag "$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab"
-          runuser -u nexaosdiag -- env \
-            HOME=/home/nexaosdiag \
-            NEXAOS_UI_AB_OUTPUT="$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab" \
-            NEXAOS_UI_AB_INPUT="$RUNNER_TEMP/nexaos-textscale-input" \
-            NEXAOS_UI_AB_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
-            NEXAOS_UI_AB_PATCHED_DLL="$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll" \
-            xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
-            bash "$GITHUB_WORKSPACE/scripts/run-wine10-uisettings-ab.sh"
+
+          # Wine 10 searches its installed dll_dir before WINEDLLPATH. Swap
+          # only this ephemeral container's amd64 builtin, verify the hash
+          # before each case, and restore the Debian package file on exit.
+          builtin_dll="$(dpkg-query -L libwine:amd64 | awk '/\/x86_64-windows\/windows[.]ui[.]dll$/ {print; exit}')"
+          test -n "$builtin_dll" && test -s "$builtin_dll"
+          stock_dll="$RUNNER_TEMP/wine10-stock-windows.ui.dll"
+          stock_mode="$(stat -c '%a' "$builtin_dll")"
+          stock_owner="$(stat -c '%u:%g' "$builtin_dll")"
+          cp -- "$builtin_dll" "$stock_dll"
+          chmod 0644 "$stock_dll"
+          stock_sha="$(sha256sum "$stock_dll" | awk '{print $1}')"
+          patched_sha="$(sha256sum "$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll" | awk '{print $1}')"
+          test "$stock_sha" != "$patched_sha"
+
+          restore_stock_builtin() {
+            cp -- "$stock_dll" "$builtin_dll"
+            chown "$stock_owner" "$builtin_dll"
+            chmod "$stock_mode" "$builtin_dll"
+            cmp -s -- "$stock_dll" "$builtin_dll"
+          }
+          trap restore_stock_builtin EXIT
+
+          run_ab_case() {
+            local case_name="$1" source_dll expected_sha actual_sha
+            case "$case_name" in
+              baseline-*) source_dll="$stock_dll"; expected_sha="$stock_sha" ;;
+              patched-getter-*) source_dll="$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll"; expected_sha="$patched_sha" ;;
+              *) echo "Unknown A/B case: $case_name" >&2; return 2 ;;
+            esac
+            cp -- "$source_dll" "$builtin_dll"
+            chown "$stock_owner" "$builtin_dll"
+            chmod "$stock_mode" "$builtin_dll"
+            actual_sha="$(sha256sum "$builtin_dll" | awk '{print $1}')"
+            test "$actual_sha" = "$expected_sha"
+            printf 'WINE_BUILTIN_ARM=%s SHA256=%s\n' "$case_name" "$actual_sha"
+            runuser -u nexaosdiag -- env \
+              HOME=/home/nexaosdiag \
+              NEXAOS_UI_AB_OUTPUT="$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab" \
+              NEXAOS_UI_AB_INPUT="$RUNNER_TEMP/nexaos-textscale-input" \
+              NEXAOS_UI_AB_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
+              NEXAOS_UI_AB_PATCHED_DLL="$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll" \
+              NEXAOS_UI_AB_CASE="$case_name" \
+              xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+              bash "$GITHUB_WORKSPACE/scripts/run-wine10-uisettings-ab.sh"
+          }
+
+          run_ab_case baseline-minimal-electron
+          run_ab_case patched-getter-minimal-electron
+          run_ab_case baseline-vscode
+          run_ab_case patched-getter-vscode
+          restore_stock_builtin
+          trap - EXIT
+          test "$(sha256sum "$builtin_dll" | awk '{print $1}')" = "$stock_sha"
 
       - name: Upload isolated TextScaleFactor experiment evidence
         if: always()

@@ -156,21 +156,10 @@ JS
   [[ "$(sha256sum "$target_dir/$APP_RELATIVE" | awk '{print $1}')" == "$CODE_SHA" ]] || { echo "Staged Code.exe was hash mismatch" >&2; return 1; }
 
   local vscode_args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=file --log-file=C:\NexaOSCompat\electron-debug.log --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
-  local -a patch_env=()
-  if [[ "$arm" == "patched-getter" ]]; then
-    # Install only into this disposable prefix. Wine's packaged dll_dir is
-    # searched before WINEDLLPATH, so a search-path-only override cannot win.
-    # The PE carries the Wine builtin signature; n,b prefers the prefix copy
-    # and Wine's loader should still classify it as builtin.
-    local prefix_system32="$prefix/drive_c/windows/system32"
-    mkdir -p "$prefix_system32"
-    cp -- "$PATCHED_DLL" "$prefix_system32/windows.ui.dll"
-    cmp -s -- "$PATCHED_DLL" "$prefix_system32/windows.ui.dll" || {
-      echo "Patched windows.ui.dll copy does not match the verified build artifact" >&2
-      return 1
-    }
-    patch_env+=("WINEDLLOVERRIDES=windows.ui=n,b")
-  fi
+  # Both arms use the same builtin override. The workflow swaps only the
+  # installed Wine builtin in its disposable Debian container before each
+  # case, so the loaded module—not a native-prefix DLL—is the controlled input.
+  local -a patch_env=("WINEDLLOVERRIDES=windows.ui=b")
   printf 'CASE=%s APP=%s VERSION=%s CODE_SHA256=%s\n' "$arm" "$app_kind" "$APP_VERSION" "$CODE_SHA" | tee "$result_file"
   if [[ "$arm" == "patched-getter" ]]; then
     printf 'PATCHED_DLL_SHA256=%s\n' "$(sha256sum "$PATCHED_DLL" | awk '{print $1}')" | tee -a "$result_file"
@@ -235,11 +224,24 @@ JS
   return 0
 }
 
-# Each arm gets a separate fresh Windows 10 prefix for each application.
-run_case baseline minimal-electron
-run_case patched-getter minimal-electron
-run_case baseline vscode
-run_case patched-getter vscode
+# The workflow invokes one case per run so the disposable Wine container can
+# swap the installed builtin between stock and patched application launches.
+case "${NEXAOS_UI_AB_CASE:-all}" in
+  baseline-minimal-electron) run_case baseline minimal-electron ;;
+  patched-getter-minimal-electron) run_case patched-getter minimal-electron ;;
+  baseline-vscode) run_case baseline vscode ;;
+  patched-getter-vscode) run_case patched-getter vscode ;;
+  all)
+    run_case baseline minimal-electron
+    run_case patched-getter minimal-electron
+    run_case baseline vscode
+    run_case patched-getter vscode
+    ;;
+  *)
+    echo "Unknown NEXAOS_UI_AB_CASE: ${NEXAOS_UI_AB_CASE}" >&2
+    exit 2
+    ;;
+esac
 
 python3 - "$OUT" <<'PY'
 from pathlib import Path
@@ -277,4 +279,4 @@ with (root/"summary.txt").open("w") as f:
 print((root/"summary.txt").read_text())
 PY
 
-echo "TEXTSCALE_AB_COMPLETE=YES"
+echo "TEXTSCALE_AB_CASE_COMPLETE=${NEXAOS_UI_AB_CASE:-all}"
