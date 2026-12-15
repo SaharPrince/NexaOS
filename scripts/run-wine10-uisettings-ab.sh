@@ -185,17 +185,22 @@ JS
   fi
   [[ -s "$prefix/drive_c/NexaOSCompat/electron-debug.log" ]] && cp -- "$prefix/drive_c/NexaOSCompat/electron-debug.log" "$electron_log" || :
 
-  local getter_count stack_count marker_count loader_count main_marker
+  local getter_count stack_count marker_count loader_count main_marker caller_unique_count
   getter_count="$(grep -c 'uisettings2_get_TextScaleFactor' "$gui_log" || true)"
   stack_count="$(grep -c 'virtual_setup_exception stack overflow' "$gui_log" || true)"
   marker_count="$(grep -c 'NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0' "$gui_log" || true)"
   loader_count="$(grep -Eic 'loaddll.*Loaded .*windows[.]ui[.]dll.*: builtin' "$gui_log" || true)"
   grep -Ei 'loaddll.*windows[.]ui[.]dll' "$gui_log" > "$case_dir/windows-ui-loader.log" || true
+  grep -oE 'NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0 caller=0x[[:xdigit:]]+' "$gui_log" \
+    | sed 's/.*caller=//' | sort | uniq -c | sort -nr \
+    > "$case_dir/getter-caller-frequency.txt" || true
+  caller_unique_count="$(wc -l < "$case_dir/getter-caller-frequency.txt" | tr -d ' ')"
   if [[ -s "$prefix/drive_c/NexaOSCompat/electron-minimal-main-ran.txt" ]]; then main_marker=present; else main_marker=absent; fi
   {
     printf 'TEXT_SCALE_FACTOR_GETTER_CALLS=%s\n' "$getter_count"
     printf 'STACK_OVERFLOW_COUNT=%s\n' "$stack_count"
     printf 'PATCH_MARKER_COUNT=%s\n' "$marker_count"
+    printf 'GETTER_CALLER_UNIQUE_COUNT=%s\n' "$caller_unique_count"
     printf 'WINDOWS_UI_BUILTIN_LOADER_ENTRIES=%s\n' "$loader_count"
     printf 'MINIMAL_MAIN_MARKER=%s\n' "$main_marker"
     printf 'HOST_BROWSER_PROCESS_COUNT=%s\n' "$(grep -c -- '--type=browser' "$process_log" || true)"

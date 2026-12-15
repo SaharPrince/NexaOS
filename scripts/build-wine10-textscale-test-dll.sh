@@ -30,7 +30,7 @@ new='''static HRESULT WINAPI uisettings2_get_TextScaleFactor( IUISettings2 *ifac
     FIXME( "uisettings2_get_TextScaleFactor NEXAOS TEST-ONLY getter probe iface %p, value %p\\n", iface, value );
     if (!value) return E_POINTER;
     *value = 1.0;
-    TRACE( "NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0\\n" );
+    TRACE( "NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0 caller=%p\\n", __builtin_return_address(0) );
     return S_OK;
 }'''
 count=s.count(old)
