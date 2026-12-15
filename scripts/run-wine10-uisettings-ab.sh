@@ -191,7 +191,7 @@ JS
   marker_count="$(grep -c 'NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0' "$gui_log" || true)"
   loader_count="$(grep -Eic 'loaddll.*Loaded .*windows[.]ui[.]dll.*: builtin' "$gui_log" || true)"
   grep -Ei 'loaddll.*windows[.]ui[.]dll' "$gui_log" > "$case_dir/windows-ui-loader.log" || true
-  grep -oE 'NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0 caller=0x[[:xdigit:]]+' "$gui_log" \
+  grep -oE 'NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0 caller=0x?[[:xdigit:]]+' "$gui_log" \
     | sed 's/.*caller=//' | sort | uniq -c | sort -nr \
     > "$case_dir/getter-caller-frequency.txt" || true
   caller_unique_count="$(wc -l < "$case_dir/getter-caller-frequency.txt" | tr -d ' ')"
