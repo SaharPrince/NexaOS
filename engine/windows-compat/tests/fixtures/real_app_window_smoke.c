@@ -335,7 +335,7 @@ static void report_target_thread_windows(const char *stage) {
     diagnostic.count = 0;
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snapshot == INVALID_HANDLE_VALUE) {
-        fprintf(stderr, "THREAD_WINDOW_DIAGNOSTIC stage=%s snapshot_failed=%lu\\n",
+        fprintf(stderr, "THREAD_WINDOW_DIAGNOSTIC stage=%s snapshot_failed=%lu\n",
                 diagnostic.stage, (unsigned long)GetLastError());
         return;
     }
@@ -349,7 +349,7 @@ static void report_target_thread_windows(const char *stage) {
             if (tracked == NULL || !tracked->present_in_snapshot) continue;
             matching_threads++;
             fprintf(stderr,
-                    "THREAD_ENUM_DIAGNOSTIC stage=%s thread_id=%lu pid=%lu\\n",
+                    "THREAD_ENUM_DIAGNOSTIC stage=%s thread_id=%lu pid=%lu\n",
                     diagnostic.stage, (unsigned long)entry.th32ThreadID,
                     (unsigned long)entry.th32OwnerProcessID);
             (void)EnumThreadWindows(entry.th32ThreadID, report_all_windows,
@@ -359,7 +359,7 @@ static void report_target_thread_windows(const char *stage) {
     }
     CloseHandle(snapshot);
     fprintf(stderr,
-            "THREAD_WINDOW_DIAGNOSTIC stage=%s matching_threads=%u enumerated_windows=%u\\n",
+            "THREAD_WINDOW_DIAGNOSTIC stage=%s matching_threads=%u enumerated_windows=%u\n",
             diagnostic.stage, matching_threads, diagnostic.count);
 }
 
