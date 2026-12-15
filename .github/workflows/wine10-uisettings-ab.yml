@@ -38,7 +38,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
             autoconf autotools-dev bison build-essential ca-certificates curl dpkg-dev file flex \
-            gettext make mingw-w64 perl pkgconf procps python3 python3-pefile \
+            gettext libvulkan-dev make mingw-w64 perl pkgconf procps python3 python3-pefile \
             unzip util-linux x11-utils xauth xvfb xfonts-base \
             libgl1:amd64 libgl1:i386 libglx-mesa0:amd64 libglx-mesa0:i386 \
             libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \

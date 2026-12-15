@@ -84,6 +84,24 @@ echo "AUTOCONF_VERSION=$(autoconf --version | head -n 1)" >> "$OUTPUT_DIR/build.
   exit 1
 }
 
+# Debian's Wine 10 rules generate the Vulkan headers before configure.
+VULKAN_REGISTRY="/usr/share/vulkan/registry"
+for registry in vk.xml video.xml; do
+  [[ -s "$VULKAN_REGISTRY/$registry" ]] || {
+    echo "Missing Vulkan registry input: $VULKAN_REGISTRY/$registry (libvulkan-dev)" >&2
+    exit 2
+  }
+done
+(
+  cd "$SOURCE_DIR/dlls/winevulkan"
+  ./make_vulkan -x "$VULKAN_REGISTRY/vk.xml" -X "$VULKAN_REGISTRY/video.xml"
+) > "$OUTPUT_DIR/vulkan-generation.log" 2>&1
+[[ -s "$SOURCE_DIR/include/wine/vulkan.h" ]] || {
+  echo "dlls/winevulkan/make_vulkan did not generate include/wine/vulkan.h" >&2
+  tail -n 80 "$OUTPUT_DIR/vulkan-generation.log" >&2 || true
+  exit 1
+}
+
 ./configure --enable-archs=x86_64 --without-x --without-wayland --without-alsa \
   --without-cups --without-dbus --without-fontconfig --without-freetype \
   --without-gnutls --without-vulkan > "$OUTPUT_DIR/configure.log" 2>&1
