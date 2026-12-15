@@ -354,66 +354,75 @@ if [[ "$MODE" == "--baseline" ]]; then
 fi
 
 if [[ "$MODE" == "--compare" ]]; then
+  WINE_VERSION_RAW="$(wine --version)"
+  case "$WINE_VERSION_RAW" in
+    *12.0-rc2*) COMPARE_LABEL="wine12rc2"; WINE_VERSION_DISPLAY="Wine 12.0-rc2" ;;
+    *11.0*) COMPARE_LABEL="${COMPARE_LABEL}"; WINE_VERSION_DISPLAY="${WINE_VERSION_DISPLAY}" ;;
+    *10.0*) COMPARE_LABEL="wine10"; WINE_VERSION_DISPLAY="Wine 10" ;;
+    *) echo "Unrecognized Wine runtime for controlled comparison: $WINE_VERSION_RAW" >&2; exit 2 ;;
+  esac
+  . /etc/os-release
+  OS_DISPLAY="${PRETTY_NAME:-unknown Linux distribution}"
   MSI="$INPUT/googlechromestandaloneenterprise64.msi"
-  [[ -s "$MSI" ]] || { echo "Missing Chrome MSI for Wine 11 comparison" >&2; exit 1; }
+  [[ -s "$MSI" ]] || { echo "Missing Chrome MSI for ${WINE_VERSION_DISPLAY} comparison" >&2; exit 1; }
   [[ "$(sha256sum "$MSI" | awk '{print $1}')" == "c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a" ]] || {
     echo "Chrome MSI does not match pinned 159.0.8154.59 baseline" >&2; exit 1; }
-  new_prefix chrome-msi-wine11; chrome="$NEW_PREFIX"
+  new_prefix "chrome-msi-${COMPARE_LABEL}"; chrome="$NEW_PREFIX"
   mkdir -p "$chrome/drive_c/NexaOSCompat"
   stop_prefix "$chrome"
-  snapshot "$chrome" chrome-wine11-before
-  echo "EXPERIMENT: exact Chrome Enterprise 159.0.8154.59 MSI under Wine 11; WINEDEBUG=+msi,+process." \
-    > "$OUT/chrome-wine11-msi-result.txt"
-  st="$(run_capture "$OUT/chrome-wine11-process-debug.log" "$OUT/chrome-wine11-process-tree.log" "$OUT/chrome-wine11-x11-windows.log" \
+  snapshot "$chrome" chrome-${COMPARE_LABEL}-before
+  echo "EXPERIMENT: exact Chrome Enterprise 159.0.8154.59 MSI under ${WINE_VERSION_DISPLAY}; WINEDEBUG=+msi,+process." \
+    > "$OUT/chrome-${COMPARE_LABEL}-msi-result.txt"
+  st="$(run_capture "$OUT/chrome-${COMPARE_LABEL}-process-debug.log" "$OUT/chrome-${COMPARE_LABEL}-process-tree.log" "$OUT/chrome-${COMPARE_LABEL}-x11-windows.log" \
     env WINEPREFIX="$chrome" WINEARCH=win64 WINEDEBUG=+msi,+process \
     timeout --signal=TERM --kill-after=5s 300s wine msiexec /i "$MSI" \
     NOGOOGLEUPDATEPING=1 /qn /norestart /l*v 'C:\NexaOSCompat\chrome-msi-install.log')"
-  printf 'WINE_MSI_COMMAND_EXIT_STATUS=%s\n' "$st" >> "$OUT/chrome-wine11-msi-result.txt"
+  printf 'WINE_MSI_COMMAND_EXIT_STATUS=%s\n' "$st" >> "$OUT/chrome-${COMPARE_LABEL}-msi-result.txt"
   stop_prefix "$chrome"
   if [[ -s "$chrome/drive_c/NexaOSCompat/chrome-msi-install.log" ]]; then
-    cp -- "$chrome/drive_c/NexaOSCompat/chrome-msi-install.log" "$OUT/chrome-wine11-msi-verbose.log"
-    limit_log "$OUT/chrome-wine11-msi-verbose.log"
+    cp -- "$chrome/drive_c/NexaOSCompat/chrome-msi-install.log" "$OUT/chrome-${COMPARE_LABEL}-msi-verbose.log"
+    limit_log "$OUT/chrome-${COMPARE_LABEL}-msi-verbose.log"
     {
       printf '\n--- action return sequence ---\n'
-      grep -E '^Action (start|ended) .*: (DoInstall|InstallFinalize|INSTALL)\.' "$OUT/chrome-wine11-msi-verbose.log" || true
+      grep -E '^Action (start|ended) .*: (DoInstall|InstallFinalize|INSTALL)\.' "$OUT/chrome-${COMPARE_LABEL}-msi-verbose.log" || true
       printf '\n--- updater and installer property references ---\n'
       grep -niE 'ProductState|ProductCode|ProductVersion|ProductName|Manufacturer|InstallCommand|Return value 3' \
-        "$OUT/chrome-wine11-msi-verbose.log" | tail -n 160 || true
-    } >> "$OUT/chrome-wine11-msi-result.txt"
+        "$OUT/chrome-${COMPARE_LABEL}-msi-verbose.log" | tail -n 160 || true
+    } >> "$OUT/chrome-${COMPARE_LABEL}-msi-result.txt"
   else
-    echo "MSI_VERBOSE_LOG_NOT_CREATED=1" >> "$OUT/chrome-wine11-msi-result.txt"
+    echo "MSI_VERBOSE_LOG_NOT_CREATED=1" >> "$OUT/chrome-${COMPARE_LABEL}-msi-result.txt"
   fi
-  snapshot "$chrome" chrome-wine11-after
-  run_com_probe "$chrome" chrome-wine11
-  snapshot "$chrome" chrome-wine11-after-com-probe
-  diff -u "$OUT/chrome-wine11-after/files.txt" "$OUT/chrome-wine11-after-com-probe/files.txt" \
-    > "$OUT/chrome-wine11-com-probe-files.diff" || true
+  snapshot "$chrome" chrome-${COMPARE_LABEL}-after
+  run_com_probe "$chrome" chrome-${COMPARE_LABEL}
+  snapshot "$chrome" chrome-${COMPARE_LABEL}-after-com-probe
+  diff -u "$OUT/chrome-${COMPARE_LABEL}-after/files.txt" "$OUT/chrome-${COMPARE_LABEL}-after-com-probe/files.txt" \
+    > "$OUT/chrome-${COMPARE_LABEL}-com-probe-files.diff" || true
   for hive in system.reg user.reg userdef.reg; do
-    diff -u "$OUT/chrome-wine11-after/hives/$hive" "$OUT/chrome-wine11-after-com-probe/hives/$hive" \
-      > "$OUT/chrome-wine11-com-probe-$hive.diff" 2>/dev/null || true
+    diff -u "$OUT/chrome-${COMPARE_LABEL}-after/hives/$hive" "$OUT/chrome-${COMPARE_LABEL}-after-com-probe/hives/$hive" \
+      > "$OUT/chrome-${COMPARE_LABEL}-com-probe-$hive.diff" 2>/dev/null || true
   done
-  diff -u "$OUT/chrome-wine11-before/files.txt" "$OUT/chrome-wine11-after/files.txt" \
-    > "$OUT/chrome-wine11-files.diff" || true
+  diff -u "$OUT/chrome-${COMPARE_LABEL}-before/files.txt" "$OUT/chrome-${COMPARE_LABEL}-after/files.txt" \
+    > "$OUT/chrome-${COMPARE_LABEL}-files.diff" || true
   for hive in system.reg user.reg userdef.reg; do
-    before_hive="$OUT/chrome-wine11-before/hives/$hive"
-    after_hive="$OUT/chrome-wine11-after/hives/$hive"
+    before_hive="$OUT/chrome-${COMPARE_LABEL}-before/hives/$hive"
+    after_hive="$OUT/chrome-${COMPARE_LABEL}-after/hives/$hive"
     if [[ -s "$before_hive" && -s "$after_hive" ]]; then
-      diff -u "$before_hive" "$after_hive" > "$OUT/chrome-wine11-$hive.diff" || true
+      diff -u "$before_hive" "$after_hive" > "$OUT/chrome-${COMPARE_LABEL}-$hive.diff" || true
     elif [[ ! -s "$before_hive" && -s "$after_hive" ]]; then
-      printf 'BASELINE_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-wine11-$hive.diff"
+      printf 'BASELINE_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-${COMPARE_LABEL}-$hive.diff"
     elif [[ -s "$before_hive" && ! -s "$after_hive" ]]; then
-      printf 'POST_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-wine11-$hive.diff"
+      printf 'POST_HIVE_MISSING=%s\n' "$hive" > "$OUT/chrome-${COMPARE_LABEL}-$hive.diff"
     else
-      printf 'HIVE_MISSING_BOTH_STATES=%s\n' "$hive" > "$OUT/chrome-wine11-$hive.diff"
+      printf 'HIVE_MISSING_BOTH_STATES=%s\n' "$hive" > "$OUT/chrome-${COMPARE_LABEL}-$hive.diff"
     fi
   done
-  find_chrome_logs "$chrome" "$OUT/chrome-wine11-temp-logs"
+  find_chrome_logs "$chrome" "$OUT/chrome-${COMPARE_LABEL}-temp-logs"
   find "$chrome/drive_c" -type f \( -iname chrome.exe -o -iname GoogleUpdate.exe -o -iname GoogleUpdateBroker.exe \) \
-    -print > "$OUT/chrome-wine11-installed-executables.txt" 2>/dev/null || true
+    -print > "$OUT/chrome-${COMPARE_LABEL}-installed-executables.txt" 2>/dev/null || true
   {
-    printf 'Wine 11 Chrome MSI hash: %s\n' "$(sha256sum "$MSI" | awk '{print $1}')"
+    printf '${WINE_VERSION_DISPLAY} Chrome MSI hash: %s\n' "$(sha256sum "$MSI" | awk '{print $1}')"
     for hive in system.reg user.reg userdef.reg; do
-      file="$OUT/chrome-wine11-after/hives/$hive"
+      file="$OUT/chrome-${COMPARE_LABEL}-after/hives/$hive"
       printf '\n[%s]\n' "$hive"
       if grep -qiE '8018F647|4B0E051D|GoogleUpdaterInternalService|LocalService' "$file"; then
         grep -niE '8018F647|4B0E051D|GoogleUpdaterInternalService|LocalService' "$file" || true
@@ -421,15 +430,15 @@ if [[ "$MODE" == "--compare" ]]; then
         echo "No updater COM/service identifiers found in this hive."
       fi
     done
-  } > "$OUT/chrome-wine11-com-registration-summary.txt"
+  } > "$OUT/chrome-${COMPARE_LABEL}-com-registration-summary.txt"
 
   root="$(vscode_root)"; record_vscode_version "$root"
-  new_prefix vscode-gui11; gui="$NEW_PREFIX"; copy_vscode "$root" "$gui" vscode-stable-x64 >/dev/null
-  run_vscode_gui vscode-stable-gui-wine11 "$gui" 'C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
-  new_prefix electron-mini11; mini="$NEW_PREFIX"; miniapp="$(copy_vscode "$root" "$mini" electron-minimal)"
+  new_prefix "vscode-gui-${COMPARE_LABEL}"; gui="$NEW_PREFIX"; copy_vscode "$root" "$gui" vscode-stable-x64 >/dev/null
+  run_vscode_gui vscode-stable-gui-${COMPARE_LABEL} "$gui" 'C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
+  new_prefix "electron-mini-${COMPARE_LABEL}"; mini="$NEW_PREFIX"; miniapp="$(copy_vscode "$root" "$mini" electron-minimal)"
   make_minimal_electron "$miniapp"
-  run_vscode_gui electron-minimal-wine11 "$mini" 'C:\NexaOSCompat\real-apps\electron-minimal\Code.exe'
-  echo "Wine 10 uses Debian Trixie; Wine 11 uses Debian Sid. A difference is not proof Wine version alone caused it." \
+  run_vscode_gui electron-minimal-${COMPARE_LABEL} "$mini" 'C:\NexaOSCompat\real-apps\electron-minimal\Code.exe'
+  echo "Wine 10 uses Debian Trixie; ${WINE_VERSION_DISPLAY} uses Debian Sid. A difference is not proof Wine version alone caused it." \
     > "$OUT/WINE_COMPARISON_LIMITATION.txt"
 fi
 echo "DIAGNOSTICS_CAPTURE_COMPLETE mode=$MODE output=$OUT"
