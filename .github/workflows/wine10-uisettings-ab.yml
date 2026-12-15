@@ -62,7 +62,7 @@ jobs:
           URIs: http://deb.debian.org/debian
           Suites: trixie
           Components: main
-          Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+          Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
           SOURCES
           apt-get update
           cd "$RUNNER_TEMP"
