@@ -149,7 +149,7 @@ while IFS='|' read -r destination target; do
     echo "Wine SVG resource symlink did not resolve: $destination -> $target" >&2
     exit 1
   }
-  printf '%s -> %s\\n' "$destination" "$target"
+  printf '%s -> %s\n' "$destination" "$target"
 done > "$OUTPUT_DIR/resource-symlinks.log" <<'LINKS'
 dlls/display.drv16/oic_hand.svg|../../dlls/user32/resources/oic_hand.svg
 dlls/comctl32/idi_tt_info_md.svg|../../dlls/user32/resources/oic_note.svg
