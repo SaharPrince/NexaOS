@@ -499,7 +499,7 @@ static void report_vscode_ab_checkpoints(
         next_process_snapshot_ms += 2000U;
     }
 
-    while (*next_checkpoint < (unsigned int)(sizeof(checkpoints_ms) / sizeof(checkpoint_names[0])) &&
+    while (*next_checkpoint < (unsigned int)(sizeof(checkpoints_ms) / sizeof(checkpoints_ms[0])) &&
            elapsed_ms >= checkpoints_ms[*next_checkpoint]) {
         fprintf(stderr, "VSCODE_AB_CHECKPOINT stage=%s elapsed_ms=%lu\n",
                 checkpoint_names[*next_checkpoint], (unsigned long)elapsed_ms);
