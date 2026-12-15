@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          bash -n scripts/run-wine10-textscale-abs.sh
+          bash -n scripts/run-wine10-uisettings-ab.sh
           useradd --create-home --uid 1001 nexaosdiag
           mkdir -p "$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab"
           chmod 0644 "$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll"

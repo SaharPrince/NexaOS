@@ -157,7 +157,7 @@ JS
   local vscode_args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=file --log-file=C:\NexaOSCompat\electron-debug.log --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
   local -a patch_env=()
   if [[ "$arm" == "patched-getter" ]]; then
-    patch_env+=("WINEDLLPATH=$(dirname "$PATCHED_DLL")" "WINEDOVVIERRIDESwindows.ui=b")
+    patch_env+=("WINEDLLPATH=$(dirname "$PATCHED_DLL")" "WINEDLLOVERRIDES=windows.ui=b")
   fi
   printf 'CASE=%s APP=%s VERSION=%s CODE_SHA256=%s\n' "$arm" "$app_kind" "$APP_VERSION" "$CODE_SHA" | tee "$result_file"
   if [[ "$arm" == "patched-getter" ]]; then
