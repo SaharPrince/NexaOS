@@ -357,7 +357,7 @@ if [[ "$MODE" == "--compare" ]]; then
   WINE_VERSION_RAW="$(wine --version)"
   case "$WINE_VERSION_RAW" in
     *12.0-rc2*) COMPARE_LABEL="wine12rc2"; WINE_VERSION_DISPLAY="Wine 12.0-rc2" ;;
-    *11.0*) COMPARE_LABEL="${COMPARE_LABEL}"; WINE_VERSION_DISPLAY="${WINE_VERSION_DISPLAY}" ;;
+    *11.0*) COMPARE_LABEL="wine11"; WINE_VERSION_DISPLAY="Wine 11" ;;
     *10.0*) COMPARE_LABEL="wine10"; WINE_VERSION_DISPLAY="Wine 10" ;;
     *) echo "Unrecognized Wine runtime for controlled comparison: $WINE_VERSION_RAW" >&2; exit 2 ;;
   esac
@@ -420,7 +420,7 @@ if [[ "$MODE" == "--compare" ]]; then
   find "$chrome/drive_c" -type f \( -iname chrome.exe -o -iname GoogleUpdate.exe -o -iname GoogleUpdateBroker.exe \) \
     -print > "$OUT/chrome-${COMPARE_LABEL}-installed-executables.txt" 2>/dev/null || true
   {
-    printf '${WINE_VERSION_DISPLAY} Chrome MSI hash: %s\n' "$(sha256sum "$MSI" | awk '{print $1}')"
+    printf '%s Chrome MSI hash: %s\n' "$WINE_VERSION_DISPLAY" "$(sha256sum "$MSI" | awk '{print $1}')"
     for hive in system.reg user.reg userdef.reg; do
       file="$OUT/chrome-${COMPARE_LABEL}-after/hives/$hive"
       printf '\n[%s]\n' "$hive"
@@ -438,7 +438,10 @@ if [[ "$MODE" == "--compare" ]]; then
   new_prefix "electron-mini-${COMPARE_LABEL}"; mini="$NEW_PREFIX"; miniapp="$(copy_vscode "$root" "$mini" electron-minimal)"
   make_minimal_electron "$miniapp"
   run_vscode_gui electron-minimal-${COMPARE_LABEL} "$mini" 'C:\NexaOSCompat\real-apps\electron-minimal\Code.exe'
-  echo "Wine 10 uses Debian Trixie; ${WINE_VERSION_DISPLAY} uses Debian Sid. A difference is not proof Wine version alone caused it." \
-    > "$OUT/WINE_COMPARISON_LIMITATION.txt"
+  {
+    printf 'Wine runtime: %s\n' "$WINE_VERSION_RAW"
+    printf 'Operating system: %s\n' "$OS_DISPLAY"
+    printf '%s\n' 'This artifact captures one Wine runtime on one operating system. Cross-run differences must not be attributed to Wine version alone.'
+  } > "$OUT/WINE_COMPARISON_LIMITATION.txt"
 fi
 echo "DIAGNOSTICS_CAPTURE_COMPLETE mode=$MODE output=$OUT"
