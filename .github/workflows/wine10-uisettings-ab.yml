@@ -106,7 +106,7 @@ jobs:
           mkdir -p "$input"
           curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
             --connect-timeout 20 --max-time 900 \
-            https://update.code.visualstudio.com/latest/win32-x64-archive/stable \
+            https://update.code.visualstudio.com/1.150.0/win32-x64-archive/stable \
             --output "$input/vscode-win32-x64-stable.zip"
           printf '%s  %s\n' \
             8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
