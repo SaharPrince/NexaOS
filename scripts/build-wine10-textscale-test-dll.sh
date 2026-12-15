@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ "$#" -ne 2 ]]; then
+  echo "Usage: $0 <extracted-debian-wine-source-dir> <output-dir>" >&2
+  exit 2
+fi
+SOURCE_DIR="$(realpath "$1")"
+OUTPUT_DIR="$(realpath -m "$2")"
+SOURCE_FILE="$SOURCE_DIR/dlls/windows.ui/uisettings.c"
+
+[[ -f "$SOURCE_FILE" ]] || { echo "Wine windows.ui/uisettings.c missing" >&2; exit 2; }
+[[ -f "$SOURCE_DIR/debian/changelog" ]] || { echo "Expected Debian Wine source package, not a generic Wine tree" >&2; exit 2; }
+VERSION="$(dpkg-parsechangelog -l"$SOURCE_DIR/debian/changelog" -SVersion)"
+[[ "$VERSION" == "10.0~repack-6" ]] || { echo "Expected Debian Wine 10.0~repack-6 source; found $VERSION" >&2; exit 2; }
+mkdir -p "$OUTPUT_DIR"
+
+python3 - "$SOURCE_FILE" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+old='''static HRESULT WINAPI uisettings2_get_TextScaleFactor( IUISettings2 *iface, DOUBLE *value )
+{
+    FIXME( "iface %p, value %p stub!\\n", iface, value );
+    return E_NOTIMPL;
+}'''
+new='''static HRESULT WINAPI uisettings2_get_TextScaleFactor( IUISettings2 *iface, DOUBLE *value )
+{
+    FIXME( "uisettings2_get_TextScaleFactor NEXAOS TEST-ONLY getter probe iface %p, value %p\\n", iface, value );
+    if (!value) return E_POINTER;
+    *value = 1.0;
+    TRACE( "NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0\\n" );
+    return S_OK;
+}'''
+count=s.count(old)
+if count != 1:
+    raise SystemExit(f"Expected exactly one Wine 10 TextScaleFactor stub; found {count}")
+p.write_text(s.replace(old,new,1))
+PY
+
+printf 'SOURCE_VERSION=%s\n' "$VERSION" > "$OUTPUT_DIR/build.txt"
+printf 'SOURCE_FILE_SHA256=%s\n' "$(sha256sum "$SOURCE_FILE" | awk '{print $1}')" >> "$OUTPUT_DIR/build.txt"
+
+# Debian's matching wine64-tools package provides these version-matched generators.
+for tool in winebuild widl wmc wrc winegcc wineg++; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    candidate="/usr/bin/${tool}-stable"
+    [[ -x "$candidate" ]] || { echo "Missing Wine build tool: $tool" >&2; exit 2; }
+    ln -sf "$candidate" "/usr/local/bin/$tool"
+  fi
+done
+
+cd "$SOURCE_DIR"
+./configure --enable-archs=x86_64 --without-x --without-wayland --without-alsa \
+  --without-cups --without-dbus --without-fontconfig --without-freetype \
+  --without-gnutls --without-vulkan > "$OUTPUT_DIR/configure.log" 2>&1
+make depend > "$OUTPUT_DIR/dependency-generation.log" 2>&1
+make -C dlls/windows.ui -j2 > "$OUTPUT_DIR/module-build.log" 2>&1
+
+PATCHED_DLL="$(find "$SOURCE_DIR/dlls/windows.ui" -type f -path '*/x86_64-windows/windows.ui.dll' -print -quit)"
+if [[ -z "$PATCHED_DLL" ]]; then
+  PATCHED_DLL="$(find "$SOURCE_DIR/dlls/windows.ui" -type f -name windows.ui.dll -print -quit)"
+fi
+[[ -n "$PATCHED_DLL" && -s "$PATCHED_DLL" ]] || {
+  echo "Built PE windows.ui.dll was not found" >&2
+  find "$SOURCE_DIR/dlls/windows.ui" -maxdepth 4 -type f -print >&2 || true
+  exit 1
+}
+file "$PATCHED_DLL" | tee "$OUTPUT_DIR/patched-dll-file.txt"
+grep -q 'PE32+' "$OUTPUT_DIR/patched-dll-file.txt" || { echo "Test module is not a 64-bit PE DLL" >&2; exit 1; }
+cp -- "$PATCHED_DLL" "$OUTPUT_DIR/windows.ui.dll"
+printf 'PATCHED_DLL_SHA256=%s\n' "$(sha256sum "$OUTPUT_DIR/windows.ui.dll" | awk '{print $1}')" >> "$OUTPUT_DIR/build.txt"
+printf 'PATCHED_DLL_SOURCE=%s\n' "$PATCHED_DLL" >> "$OUTPUT_DIR/build.txt"
+printf 'NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0\n' >> "$OUTPUT_DIR/build.txt"
+echo "BUILT_TEST_ONLY_WINDOWS_UI_DLL=$OUTPUT_DIR/windows.ui.dll"

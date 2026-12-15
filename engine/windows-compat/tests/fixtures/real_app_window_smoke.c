@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdint.h>
 
 typedef struct window_search {
     DWORD process_id;
@@ -166,155 +165,23 @@ static void report_window_snapshot(const char *stage, HWND relevant_window) {
             stage ? stage : "unspecified", diagnostic.count);
 }
 
-typedef struct process_command_line_unicode_string {
-    USHORT Length;
-    USHORT MaximumLength;
-    PWSTR Buffer;
-} process_command_line_unicode_string;
-
-typedef LONG (WINAPI *nt_query_information_process_fn)(
-    HANDLE, ULONG, PVOID, ULONG, PULONG
-);
-
+/*
+ * Full command lines and Chromium --type roles are collected by the Linux
+ * CI host's ps sampler. This Windows helper only retains process identity
+ * and lifecycle; do not probe unsupported NT information class 60 here.
+ */
 typedef struct tracked_process_diagnostic {
     DWORD process_id;
     DWORD parent_process_id;
     HANDLE process_handle;
     BOOL present_in_snapshot;
     char image_path[MAX_PATH];
-    char role[64];
 } tracked_process_diagnostic;
 
-#define PROCESS_COMMAND_LINE_INFORMATION_CLASS 60U
 #define MAX_TRACKED_DIAGNOSTIC_PROCESSES 32U
-#define MAX_DIAGNOSTIC_COMMAND_LINE_BYTES 131072U
 
 static tracked_process_diagnostic tracked_processes[MAX_TRACKED_DIAGNOSTIC_PROCESSES];
 static unsigned int tracked_process_count = 0;
-
-static BOOL query_process_command_line(
-    HANDLE process_handle, char *output, DWORD output_size, ULONG *status_out
-) {
-    HMODULE ntdll;
-    nt_query_information_process_fn query_information_process;
-    ULONG required_size = 0;
-    ULONG returned_size = 0;
-    ULONG status;
-    BYTE *buffer;
-    process_command_line_unicode_string *command_line;
-    uintptr_t buffer_start;
-    uintptr_t buffer_end;
-    uintptr_t string_start;
-    int character_count;
-    int converted;
-    DWORD index;
-
-    if (output == NULL || output_size < 2U || status_out == NULL) return FALSE;
-    output[0] = '\0';
-    *status_out = 0xc000000dUL;
-
-    ntdll = GetModuleHandleA("ntdll.dll");
-    if (ntdll == NULL) {
-        *status_out = 0xc0000135UL;
-        return FALSE;
-    }
-    query_information_process = (nt_query_information_process_fn)
-        GetProcAddress(ntdll, "NtQueryInformationProcess");
-    if (query_information_process == NULL) {
-        *status_out = 0xc0000139UL;
-        return FALSE;
-    }
-
-    /*
-     * ProcessCommandLineInformation (60) is queried dynamically because
-     * NtQueryInformationProcess is an internal API. Failure is diagnostic
-     * only: it must never change the application-window test result.
-     */
-    status = (ULONG)query_information_process(
-        process_handle, PROCESS_COMMAND_LINE_INFORMATION_CLASS,
-        NULL, 0, &required_size
-    );
-    if (required_size < sizeof(process_command_line_unicode_string) ||
-        required_size > MAX_DIAGNOSTIC_COMMAND_LINE_BYTES) {
-        *status_out = status;
-        return FALSE;
-    }
-
-    buffer = (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, required_size);
-    if (buffer == NULL) {
-        *status_out = 0xc0000017UL;
-        return FALSE;
-    }
-    status = (ULONG)query_information_process(
-        process_handle, PROCESS_COMMAND_LINE_INFORMATION_CLASS,
-        buffer, required_size, &returned_size
-    );
-    *status_out = status;
-    if ((LONG)status < 0) {
-        HeapFree(GetProcessHeap(), 0, buffer);
-        return FALSE;
-    }
-
-    command_line = (process_command_line_unicode_string *)buffer;
-    buffer_start = (uintptr_t)buffer;
-    buffer_end = buffer_start + required_size;
-    string_start = (uintptr_t)command_line->Buffer;
-    if (command_line->Buffer == NULL ||
-        command_line->Length > command_line->MaximumLength ||
-        (command_line->Length % sizeof(WCHAR)) != 0 ||
-        string_start < buffer_start || string_start > buffer_end ||
-        (uintptr_t)command_line->Length > buffer_end - string_start) {
-        *status_out = 0xc000000dUL;
-        HeapFree(GetProcessHeap(), 0, buffer);
-        return FALSE;
-    }
-
-    character_count = (int)(command_line->Length / sizeof(WCHAR));
-    converted = WideCharToMultiByte(
-        CP_UTF8, 0, command_line->Buffer, character_count,
-        output, (int)(output_size - 1U), NULL, NULL
-    );
-    if (converted < 0 || (converted == 0 && character_count != 0)) {
-        *status_out = GetLastError();
-        HeapFree(GetProcessHeap(), 0, buffer);
-        return FALSE;
-    }
-    output[converted] = '\0';
-
-    /* Keep every process record on one bounded log line. */
-    for (index = 0; index < (DWORD)converted; ++index) {
-        unsigned char value = (unsigned char)output[index];
-        if (value < 0x20U || value == 0x7fU) output[index] = ' ';
-    }
-    HeapFree(GetProcessHeap(), 0, buffer);
-    return TRUE;
-}
-
-static void classify_process_role(const char *command_line, char *role, DWORD role_size) {
-    const char *type;
-    const char *end;
-    size_t length;
-
-    if (role == NULL || role_size == 0) return;
-    lstrcpynA(role, "unknown", (int)role_size);
-    if (command_line == NULL || command_line[0] == '\0') return;
-
-    type = strstr(command_line, "--type=");
-    if (type == NULL) {
-        lstrcpynA(role, "browser", (int)role_size);
-        return;
-    }
-    type += 7;
-    end = type;
-    while (*end != '\0' && *end != ' ' && *end != '\t' && *end != '"' && *end != '\'') {
-        ++end;
-    }
-    length = (size_t)(end - type);
-    if (length == 0) return;
-    if (length >= role_size) length = role_size - 1U;
-    memcpy(role, type, length);
-    role[length] = '\0';
-}
 
 static tracked_process_diagnostic *find_tracked_process(DWORD process_id) {
     unsigned int index;
@@ -366,8 +233,6 @@ static void report_matching_processes(
         do {
             tracked_process_diagnostic *tracked;
             char image_path[MAX_PATH];
-            char command_line[MAX_DIAGNOSTIC_COMMAND_LINE_BYTES];
-            ULONG command_line_status = 0;
 
             if (lstrcmpiA(entry.szExeFile, expected_basename) != 0) continue;
             read_process_image(entry.th32ProcessID, image_path, (DWORD)sizeof(image_path));
@@ -376,7 +241,6 @@ static void report_matching_processes(
             current_count++;
             tracked = find_tracked_process(entry.th32ProcessID);
             if (tracked == NULL) {
-                BOOL command_line_available = FALSE;
                 if (tracked_process_count >= MAX_TRACKED_DIAGNOSTIC_PROCESSES) {
                     fprintf(stderr,
                             "PROCESS_DIAGNOSTIC stage=%s process_tracking_cap_reached=%u\n",
@@ -390,34 +254,19 @@ static void report_matching_processes(
                 lstrcpynA(tracked->image_path,
                           image_path[0] ? image_path : "(unavailable)",
                           (int)sizeof(tracked->image_path));
-                lstrcpynA(tracked->role, "unknown", (int)sizeof(tracked->role));
                 tracked->process_handle = OpenProcess(
                     PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
                     FALSE, entry.th32ProcessID
                 );
-                if (tracked->process_handle != NULL) {
-                    command_line_available = query_process_command_line(
-                        tracked->process_handle, command_line,
-                        (DWORD)sizeof(command_line), &command_line_status
-                    );
-                    if (command_line_available) {
-                        classify_process_role(command_line, tracked->role,
-                                              (DWORD)sizeof(tracked->role));
-                        fprintf(stderr,
-                                "PROCESS_COMMAND_LINE_DIAGNOSTIC stage=%s pid=%lu role=%s status=available command_line=%s\n",
-                                stage ? stage : "unspecified",
-                                (unsigned long)entry.th32ProcessID,
-                                tracked->role, command_line);
-                    } else {
-                        fprintf(stderr,
-                                "PROCESS_COMMAND_LINE_DIAGNOSTIC stage=%s pid=%lu role=unknown status=unavailable ntstatus=0x%08lx\n",
-                                stage ? stage : "unspecified",
-                                (unsigned long)entry.th32ProcessID,
-                                (unsigned long)command_line_status);
-                    }
-                } else {
+                fprintf(stderr,
+                        "PROCESS_TRACKING_DIAGNOSTIC stage=%s pid=%lu parent_pid=%lu image_path=\"%s\" command_line_source=host_process_tree\n",
+                        stage ? stage : "unspecified",
+                        (unsigned long)entry.th32ProcessID,
+                        (unsigned long)entry.th32ParentProcessID,
+                        tracked->image_path);
+                if (tracked->process_handle == NULL) {
                     fprintf(stderr,
-                            "PROCESS_COMMAND_LINE_DIAGNOSTIC stage=%s pid=%lu role=unknown status=process_open_failed winerr=%lu\n",
+                            "PROCESS_TRACKING_OPEN_DIAGNOSTIC stage=%s pid=%lu winerr=%lu\n",
                             stage ? stage : "unspecified",
                             (unsigned long)entry.th32ProcessID,
                             (unsigned long)GetLastError());
@@ -430,7 +279,7 @@ static void report_matching_processes(
     CloseHandle(snapshot);
 
     fprintf(stderr,
-            "PROCESS_SNAPSHOT_DIAGNOSTIC stage=%s elapsed_ms=%lu matching_processes=%u tracked_processes=%u\n",
+            "PROCESS_SNAPSHOT_DIAGNOSTIC stage=%s elapsed_ms=%lu matching_processes=%u tracked_processes=%u command_line_source=host_process_tree\n",
             stage ? stage : "unspecified", (unsigned long)elapsed_ms,
             current_count, tracked_process_count);
 
@@ -448,7 +297,7 @@ static void report_matching_processes(
             else if (wait_state == WAIT_OBJECT_0) state = "exited";
         }
         fprintf(stderr,
-                "PROCESS_LIFECYCLE_DIAGNOSTIC stage=%s elapsed_ms=%lu pid=%lu parent_pid=%lu present_in_snapshot=%u state=%s wait_state=%lu exit_code=%s%lu role=%s image_path=\"%s\"\n",
+                "PROCESS_LIFECYCLE_DIAGNOSTIC stage=%s elapsed_ms=%lu pid=%lu parent_pid=%lu present_in_snapshot=%u state=%s wait_state=%lu exit_code=%s%lu image_path=\"%s\" command_line_source=host_process_tree\n",
                 stage ? stage : "unspecified", (unsigned long)elapsed_ms,
                 (unsigned long)tracked->process_id,
                 (unsigned long)tracked->parent_process_id,
@@ -456,10 +305,9 @@ static void report_matching_processes(
                 state, (unsigned long)wait_state,
                 exit_code_available ? "" : "unavailable/",
                 (unsigned long)exit_code,
-                tracked->role, tracked->image_path);
+                tracked->image_path);
     }
 }
-
 static void report_window_failure(
     HANDLE launched_process, DWORD launched_pid,
     const char *expected_process_path, const char *expected_title

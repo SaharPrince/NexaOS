@@ -1,0 +1,137 @@
+name: Wine 10 UISettings TextScaleFactor controlled A/B
+
+on:
+  push:
+    branches:
+      - feature/wine-proton-compatibility
+    paths:
+      - scripts/build-wine10-textscale-test-dll.sh
+      - scripts/run-wine10-uisettings-ab.sh
+      - engine/windows-compat/tests/fixtures/real_app_window_smoke.c
+      - .github/workflows/wine10-uisettings-ab.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexaos-wine10-uisettings-ab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wine10-textscale-ab:
+    name: Wine 10 / Debian Trixie — TextScaleFactor getter-only experiment
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 100
+    steps:
+      - name: Check out the PR branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install exact Wine 10 runtime and test/build dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            autoconf bison build-essential ca-certificates curl dpkg-dev file flex \
+            gettext make mingw-w64 perl pkgconf procps python3 python3-pefile \
+            unzip util-linux x11-utils xauth xvfb xfonts-base \
+            libgl1:amd64 libgl1:i386 libglx-mesa0:amd64 libglx-mesa0:i386 \
+            libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
+            libwine-dev=10.0~repack-6 wine64-tools=10.0~repack-6 \
+            wine=10.0~repack-6 wine64=10.0~repack-6 wine32:i386=10.0~repack-6
+          test "$(dpkg-query --show wine | awk '{print $2}')" = "10.0~repack-6"
+          test "$(dpkg-query --show wine64 | awk '{print $2}')" = "10.0~repack-6"
+          test "$(dpkg-query --show wine32:i386 | awk '{print $2}')" = "10.0~repack-6"
+          test "$(dpkg-query --show wine64-tools | awk '{print $2}')" = "10.0~repack-6"
+          wine --version
+          command -v x86_64-w64-mingw32-gcc
+          command -v widl-stable
+          command -v winebuild-stable
+
+      - name: Fetch and build the matching Debian Wine 10 source with only the test getter changed
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cat > /etc/apt/sources.list.d/debian-src.sources <<'SOURCES'
+          Types: deb-src
+          URIs: http://deb.debian.org/debian
+          Suites: trixie
+          Components: main
+          Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+          SOURCES
+          apt-get update
+          cd "$RUNNER_TEMP"
+          apt-get source wine=10.0~repack-6
+          source_dir="$(find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -type d -name 'wine-*' -print -quit)"
+          test -n "$source_dir"
+          bash "$GITHUB_WORKSPACE/scripts/build-wine10-textscale-test-dll.sh" \
+            "$source_dir" "$RUNNER_TEMP/wine10-patched-ui"
+          test -s "$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll"
+
+      - name: Preserve temporary Wine module build diagnostics
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab/build"
+          if [[ -d "$RUNNER_TEMP/wine10-patched-ui" ]]; then
+            cp -a "$RUNNER_TEMP/wine10-patched-ui/." \
+              "$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab/build/" || true
+          fi
+
+      - name: Download and verify the pinned VS Code 1.150.0 archive
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          input="$RUNNER_TEMP/nexaos-textscale-input"
+          mkdir -p "$input"
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 900 \
+            https://update.code.visualstudio.com/latest/win32-x64-archive/stable \
+            --output "$input/vscode-win32-x64-stable.zip"
+          printf '%s  %s\n' \
+            8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
+            "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
+          unzip -tqq "$input/vscode-win32-x64-stable.zip"
+          chmod 0644 "$input/vscode-win32-x64-stable.zip"
+
+      - name: Build the unchanged strict visible-window helper
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          x86_64-w64-mingw32-gcc -static -O2 \
+            engine/windows-compat/tests/fixtures/real_app_window_smoke.c \
+            -o "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+          test -s "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+          chmod 0644 "$RUNNER_TEMP/real-app-window-smoke-x64.exe"
+
+      - name: Run stock and getter-only patched DLL arms in fresh disposable prefixes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/run-wine10-textscale-abs.sh
+          useradd --create-home --uid 1001 nexaosdiag
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab"
+          chmod 0644 "$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll"
+          chown -R nexaosdiag:nexaosdiag "$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab"
+          runuser -u nexaosdiag -- env \
+            HOME=/home/nexaosdiag \
+            NEXAOS_UI_AB_OUTPUT="$GITHUB_WORKSPACE/artifacts/wine10-textscale-ab" \
+            NEXAOS_UI_AB_INPUT="$RUNNER_TEMP/nexaos-textscale-input" \
+            NEXAOS_UI_AB_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
+            NEXAOS_UI_AB_PATCHED_DLL="$RUNNER_TEMP/wine10-patched-ui/windows.ui.dll" \
+            xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+            bash "$GITHUB_WORKSPACE/scripts/run-wine10-uisettings-ab.sh"
+
+      - name: Upload isolated TextScaleFactor experiment evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-wine10-textscale-ab-${{ github.run_id }}
+          path: artifacts/wine10-textscale-ab/
+          if-no-files-found: warn
+          retention-days: 14
