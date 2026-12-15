@@ -52,6 +52,23 @@ for tool in winebuild widl wmc wrc winegcc wineg++; do
 done
 
 cd "$SOURCE_DIR"
+
+# Debian's Wine source package ships configure.ac rather than a generated
+# configure script. Match Debian's packaging setup: provide config.sub/guess
+# and generate configure from this exact source tree with Autoconf.
+for helper in config.sub config.guess; do
+  system_helper="/usr/share/misc/$helper"
+  [[ -s "$system_helper" ]] || { echo "Missing Autoconf helper: $system_helper (install autotools-dev)" >&2; exit 2; }
+  ln -sfn "$system_helper" "$SOURCE_DIR/tools/$helper"
+done
+autoconf --warnings=all > "$OUTPUT_DIR/autoconf.log" 2>&1
+[[ -s "$SOURCE_DIR/configure" && -x "$SOURCE_DIR/configure" ]] || {
+  echo "Autoconf did not generate an executable Wine configure script" >&2
+  tail -n 80 "$OUTPUT_DIR/autoconf.log" >&2 || true
+  exit 1
+}
+echo "AUTOCONF_VERSION=$(autoconf --version | head -n 1)" >> "$OUTPUT_DIR/build.txt"
+
 ./configure --enable-archs=x86_64 --without-x --without-wayland --without-alsa \
   --without-cups --without-dbus --without-fontconfig --without-freetype \
   --without-gnutls --without-vulkan > "$OUTPUT_DIR/configure.log" 2>&1
