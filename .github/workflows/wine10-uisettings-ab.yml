@@ -65,9 +65,13 @@ jobs:
           Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
           SOURCES
           apt-get update
-          cd "$RUNNER_TEMP"
+          source_work="$(mktemp -d /tmp/nexaos-wine-source.XXXXXX)"
+          chown _apt "$source_work"
+          chmod 0755 "$source_work"
+          runuser -u _apt -- test -r "$source_work" -a -w "$source_work" -a -x "$source_work"
+          cd "$source_work"
           apt-get source wine=10.0~repack-6
-          source_dir="$(find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -type d -name 'wine-*' -print -quit)"
+          source_dir="$(find "$source_work" -mindepth 1 -maxdepth 1 -type d -name 'wine-*' -print -quit)"
           test -n "$source_dir"
           bash "$GITHUB_WORKSPACE/scripts/build-wine10-textscale-test-dll.sh" \
             "$source_dir" "$RUNNER_TEMP/wine10-patched-ui"
