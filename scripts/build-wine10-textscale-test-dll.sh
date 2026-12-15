@@ -61,6 +61,12 @@ for helper in config.sub config.guess; do
   [[ -s "$system_helper" ]] || { echo "Missing Autoconf helper: $system_helper (install autotools-dev)" >&2; exit 2; }
   ln -sfn "$system_helper" "$SOURCE_DIR/tools/$helper"
 done
+autoheader --warnings=all > "$OUTPUT_DIR/autoheader.log" 2>&1
+[[ -s "$SOURCE_DIR/include/config.h.in" ]] || {
+  echo "Autoheader did not generate include/config.h.in" >&2
+  tail -n 80 "$OUTPUT_DIR/autoheader.log" >&2 || true
+  exit 1
+}
 autoconf --warnings=all > "$OUTPUT_DIR/autoconf.log" 2>&1
 [[ -s "$SOURCE_DIR/configure" && -x "$SOURCE_DIR/configure" ]] || {
   echo "Autoconf did not generate an executable Wine configure script" >&2
