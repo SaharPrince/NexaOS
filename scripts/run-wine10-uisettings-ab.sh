@@ -32,6 +32,7 @@ done
 [[ -f "$ARCHIVE" && ! -L "$ARCHIVE" && -s "$ARCHIVE" ]] || { echo "Pinned VS Code archive missing" >&2; exit 2; }
 [[ -f "$HELPER" && ! -L "$HELPER" && -s "$HELPER" ]] || { echo "Strict GUI helper missing" >&2; exit 2; }
 [[ -f "$PATCHED_DLL" && ! -L "$PATCHED_DLL" && -s "$PATCHED_DLL" ]] || { echo "Test-only patched windows.ui.dll missing" >&2; exit 2; }
+grep -aFq 'Wine builtin DLL' "$PATCHED_DLL" || { echo "Patched PE is missing Wine's builtin-DLL signature" >&2; exit 2; }
 [[ "$(wine --version)" == *"10.0"* ]] || { echo "Expected Wine 10.0; found $(wine --version)" >&2; exit 2; }
 printf '%s  %s\n' '8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01' "$ARCHIVE" | sha256sum --check -
 unzip -tqq "$ARCHIVE"
@@ -157,14 +158,25 @@ JS
   local vscode_args='--disable-gpu --no-sandbox --disable-extensions --enable-logging=file --log-file=C:\NexaOSCompat\electron-debug.log --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
   local -a patch_env=()
   if [[ "$arm" == "patched-getter" ]]; then
-    patch_env+=("WINEDLLPATH=$(dirname "$PATCHED_DLL")" "WINEDLLOVERRIDES=windows.ui=b")
+    # Install only into this disposable prefix. Wine's packaged dll_dir is
+    # searched before WINEDLLPATH, so a search-path-only override cannot win.
+    # The PE carries the Wine builtin signature; n,b prefers the prefix copy
+    # and Wine's loader should still classify it as builtin.
+    local prefix_system32="$prefix/drive_c/windows/system32"
+    mkdir -p "$prefix_system32"
+    cp -- "$PATCHED_DLL" "$prefix_system32/windows.ui.dll"
+    cmp -s -- "$PATCHED_DLL" "$prefix_system32/windows.ui.dll" || {
+      echo "Patched windows.ui.dll copy does not match the verified build artifact" >&2
+      return 1
+    }
+    patch_env+=("WINEDLLOVERRIDES=windows.ui=n,b")
   fi
   printf 'CASE=%s APP=%s VERSION=%s CODE_SHA256=%s\n' "$arm" "$app_kind" "$APP_VERSION" "$CODE_SHA" | tee "$result_file"
   if [[ "$arm" == "patched-getter" ]]; then
     printf 'PATCHED_DLL_SHA256=%s\n' "$(sha256sum "$PATCHED_DLL" | awk '{print $1}')" | tee -a "$result_file"
   fi
 
-  env WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=+process,+ui,+virtual,+seh \
+  env WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=+process,+ui,+virtual,+seh,+loaddll \
     NEXAOS_VSCODE_AB_DIAGNOSTICS=1 NEXAOS_VSCODE_AB_SOAK_SECONDS=55 \
     "${patch_env[@]}" timeout --signal=TERM --kill-after=5s 100s \
     wine "$HELPER" "$win_path" "$doc_path" "$vscode_args" > "$gui_log" 2>&1 &
@@ -184,15 +196,18 @@ JS
   fi
   [[ -s "$prefix/drive_c/NexaOSCompat/electron-debug.log" ]] && cp -- "$prefix/drive_c/NexaOSCompat/electron-debug.log" "$electron_log" || :
 
-  local getter_count stack_count marker_count main_marker
+  local getter_count stack_count marker_count loader_count main_marker
   getter_count="$(grep -c 'uisettings2_get_TextScaleFactor' "$gui_log" || true)"
   stack_count="$(grep -c 'virtual_setup_exception stack overflow' "$gui_log" || true)"
   marker_count="$(grep -c 'NEXAOS_TEST_ONLY_TEXT_SCALE_FACTOR=1.0' "$gui_log" || true)"
+  loader_count="$(grep -Eic 'loaddll.*Loaded .*windows[.]ui[.]dll.*: builtin' "$gui_log" || true)"
+  grep -Ei 'loaddll.*windows[.]ui[.]dll' "$gui_log" > "$case_dir/windows-ui-loader.log" || true
   if [[ -s "$prefix/drive_c/NexaOSCompat/electron-minimal-main-ran.txt" ]]; then main_marker=present; else main_marker=absent; fi
   {
     printf 'TEXT_SCALE_FACTOR_GETTER_CALLS=%s\n' "$getter_count"
     printf 'STACK_OVERFLOW_COUNT=%s\n' "$stack_count"
     printf 'PATCH_MARKER_COUNT=%s\n' "$marker_count"
+    printf 'WINDOWS_UI_BUILTIN_LOADER_ENTRIES=%s\n' "$loader_count"
     printf 'MINIMAL_MAIN_MARKER=%s\n' "$main_marker"
     printf 'HOST_BROWSER_PROCESS_COUNT=%s\n' "$(grep -c -- '--type=browser' "$process_log" || true)"
     printf 'HOST_RENDERER_PROCESS_COUNT=%s\n' "$(grep -c -- '--type=renderer' "$process_log" || true)"
