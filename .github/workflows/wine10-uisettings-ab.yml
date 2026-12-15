@@ -42,7 +42,7 @@ jobs:
             -o DPkg::Options::=--path-include=/usr/share/doc/unicode-data/changelog.Debian.gz \
             install --no-install-recommends -y \
             autoconf autotools-dev bison build-essential ca-certificates curl dpkg-dev file flex \
-            gettext khronos-api libvulkan-dev libxml-libxml-perl make mingw-w64 unicode-data perl pkgconf procps python3 python3-pefile \
+            gettext khronos-api libvulkan-dev libxml-libxml-perl make mingw-w64 unicode-cldr-core unicode-data unicode-idna perl pkgconf procps python3 python3-pefile \
             unzip util-linux x11-utils xauth xvfb xfonts-base \
             libgl1:amd64 libgl1:i386 libglx-mesa0:amd64 libglx-mesa0:i386 \
             libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
@@ -52,6 +52,9 @@ jobs:
           changelog_version="$(dpkg-parsechangelog --file /usr/share/doc/unicode-data/changelog.Debian.gz --show-field Version)"
           package_version="$(dpkg-query --show --showformat='${Version}' unicode-data)"
           test "${changelog_version%%-*}" = "${package_version%%-*}"
+          # Wine's make_unicode reads these two system-provided datasets.
+          test -s /usr/share/unicode/idna/IdnaMappingTable.txt
+          test -s /usr/share/unicode/cldr/common/supplemental/supplementalData.xml
           test "$(dpkg-query --show wine | awk '{print $2}')" = "10.0~repack-6"
           test "$(dpkg-query --show wine64 | awk '{print $2}')" = "10.0~repack-6"
           test "$(dpkg-query --show wine32:i386 | awk '{print $2}')" = "10.0~repack-6"
