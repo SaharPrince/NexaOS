@@ -181,11 +181,26 @@ jobs:
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash /home/nexaos-umu/nexaos-smoke/scripts/test-umu-vscode-gui-compatibility.sh
 
+      - name: Stage private test evidence for the runner's artifact uploader
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="/home/nexaos-umu/nexaos-smoke/vscode-gui-results"
+          archive="$RUNNER_TEMP/nexaos-umu-vscode-gui-evidence.tar.gz"
+          if [[ -d "$source_dir" ]]; then
+            sudo tar -C "$source_dir" -czf "$archive" .
+            sudo chown "$(id -u):$(id -g)" "$archive"
+            chmod 0600 "$archive"
+          else
+            echo "No private GUI evidence directory was created." >&2
+          fi
+
       - name: Upload strict GUI and runtime evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nexaos-umu-vscode-gui-evidence
-          path: /home/nexaos-umu/nexaos-smoke/vscode-gui-results/
+          path: ${{ runner.temp }}/nexaos-umu-vscode-gui-evidence.tar.gz
           if-no-files-found: warn
           retention-days: 14
