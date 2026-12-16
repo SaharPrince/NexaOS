@@ -595,6 +595,7 @@ set follow-fork-mode parent
 set detach-on-fork on
 handle SIGSEGV nostop noprint pass
 handle SIGBUS nostop noprint pass
+handle SIGUSR1 nostop noprint pass
 break abort_thread
 commands
   silent
