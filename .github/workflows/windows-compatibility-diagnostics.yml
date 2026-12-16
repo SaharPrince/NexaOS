@@ -142,7 +142,6 @@ jobs:
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --baseline
 
       - name: Capture Wine 10 native stack-overflow backtrace
-        if: always()
         shell: bash
         run: |
           set -Eeuo pipefail
