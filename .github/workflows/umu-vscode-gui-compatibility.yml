@@ -41,6 +41,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate shell syntax before provisioning the test runtime
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/test-umu-proton-compatibility.sh
+          bash -n scripts/test-umu-vscode-gui-compatibility.sh
+          bash -n scripts/fetch-umu-runtime.sh
+          bash -n scripts/fetch-umu-proton-test-runtimes.sh
+
       - name: Install UMU, graphics, Xvfb, and isolated-runtime dependencies
         shell: bash
         run: |
