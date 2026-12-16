@@ -143,7 +143,7 @@ export PROTON_USE_XALIA=0
 export PROTON_LOG=1
 export PROTON_LOG_DIR
 export WINEDEBUG=-all
-export STEAM_COMPAT_INSTALL_PATH="$TEMP_DIR"
+export STEAM_COMPAT_INSTALL_PATH="$PREFIX/drive_c"
 
 printf 'Initializing a fresh isolated prefix through the pinned UMU/Proton runtime...\n'
 if ! timeout --signal=TERM --kill-after=20s 240s \
@@ -178,7 +178,7 @@ printf 'NexaOS UMU/Proton real GUI compatibility test.\n' > "$DOC_HOST"
 
 # Use the exact VS Code command-line profile already used by the Wine GUI test.
 APP_ARGS='--disable-gpu --no-sandbox --disable-extensions --enable-logging=file --log-file=C:\NexaOSCompat\electron-debug.log --v=1 --user-data-dir=C:\NexaOSCompat\vscode-profile --extensions-dir=C:\NexaOSCompat\vscode-extensions --new-window'
-HELPER_WIN="Z:${HELPER//§//§}"
+HELPER_WIN="Z:${HELPER//\//\\}"
 CODE_WIN='C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
 DOC_WIN='C:\NexaOSCompat\vscode-smoke.txt'
 
