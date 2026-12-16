@@ -760,7 +760,7 @@ try:
             image_file.seek(0x3c)
             pe_offset = struct.unpack("<I", image_file.read(4))[0]
             image_file.seek(pe_offset)
-            if image_file.read(4) != b"PE\\0\\0":
+            if image_file.read(4) != b"PE\0\0":
                 raise RuntimeError("mapped Code.exe has no valid PE signature")
             image_file.seek(pe_offset + 24 + 56)
             image_size = struct.unpack("<I", image_file.read(4))[0]
@@ -813,9 +813,9 @@ try:
                 report.append("DISASSEMBLY_{}_END".format(index))
             except Exception as exc:
                 report.append("DISASSEMBLY_{} unavailable: {}".format(index, exc))
-        report_text = "\\n".join(report) + "\\n"
+        report_text = "\n".join(report) + "\n"
         if len(report_text) > 65536:
-            report_text = report_text[:65536] + "\\nANALYSIS_OUTPUT_TRUNCATED_AT_65536_BYTES\\n"
+            report_text = report_text[:65536] + "\nANALYSIS_OUTPUT_TRUNCATED_AT_65536_BYTES\n"
         analysis_path = os.environ.get("NEXAOS_STACK_RETURN_ADDRESS_ANALYSIS")
         if analysis_path:
             with open(analysis_path, "w", encoding="utf-8") as analysis_file:
