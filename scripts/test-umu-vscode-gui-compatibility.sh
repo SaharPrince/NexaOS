@@ -27,6 +27,12 @@ VS_CODE_URL="https://update.code.visualstudio.com/${VS_CODE_VERSION}/win32-x64-a
 mkdir -p -- "$OUTPUT_DIR" "$XDG_CACHE_HOME"
 chmod 0700 "$OUTPUT_DIR" "$XDG_CACHE_HOME"
 
+# UMU 1.4.4 resolves a Z:-drive executable through pathlib.Path.resolve().
+# This job is started by sudo from the runner's private workspace, which the
+# unprivileged test user cannot traverse. Use an owned, accessible cwd before
+# passing the helper to UMU; otherwise path resolution fails before Proton runs.
+cd -- "$HOME"
+
 for command in curl sha256sum unzip python3 x86_64-w64-mingw32-gcc timeout ps xwininfo dpkg-query; do
     command -v "$command" >/dev/null 2>&1 || {
         printf 'Missing required GUI compatibility test dependency: %s\n' "$command" >&2
