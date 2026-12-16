@@ -182,7 +182,7 @@ PY
 }
 record_vscode_callsite() {
   local label="$1" p="$2" root="$p/drive_c/NexaOSCompat"
-  local exe load_line load_base caller_va="0000000141B0A8FC"
+  local exe load_line load_base caller_rva="1b0a8fc"
   local metadata="$OUT/$label/callsite-metadata.txt"
   local disassembly="$OUT/$label/callsite-disassembly.txt"
   exe="$(find "$root/real-apps" -type f -iname Code.exe -print -quit 2>/dev/null || true)"
@@ -200,16 +200,16 @@ record_vscode_callsite() {
   if [[ -z "$load_base" ]]; then
     {
       echo 'CALLSITE_STATUS=RUNTIME_MODULE_BASE_NOT_FOUND'
-      echo "CALLER_VA=$caller_va"
+      echo "REFERENCE_CALLER_RVA=0x$caller_rva"
       echo 'WINEDEBUG_EXPECTED=+loaddll'
     } > "$metadata"
     return 0
   fi
   {
-    echo "CALLER_VA=$caller_va"
+    echo "REFERENCE_CALLER_RVA=0x$caller_rva"
     echo "RUNTIME_CODE_EXE_BASE=0x$load_base"
     echo "LOADER_RECORD=$load_line"
-    python3 - "$exe" "$caller_va" "$load_base" <<'PY'
+    python3 - "$exe" "$caller_rva" "$load_base" <<'PY'
 import hashlib, pathlib, sys
 try:
     import pefile
@@ -217,24 +217,26 @@ except Exception as exc:
     print("PEFILE_STATUS=UNAVAILABLE", repr(exc))
     raise SystemExit(0)
 image = pathlib.Path(sys.argv[1])
-va = int(sys.argv[2], 16)
+rva = int(sys.argv[2], 16)
 runtime_base = int(sys.argv[3], 16)
 pe = pefile.PE(str(image), fast_load=True)
 preferred_base = int(pe.OPTIONAL_HEADER.ImageBase)
-rva = va - runtime_base
+image_size = int(pe.OPTIONAL_HEADER.SizeOfImage)
 print(f"CODE_EXE_SHA256={hashlib.sha256(image.read_bytes()).hexdigest()}")
 print(f"PE_IMAGE_BASE=0x{preferred_base:x}")
 print(f"PE_RUNTIME_BASE=0x{runtime_base:x}")
 print(f"CALLER_RVA=0x{rva:x}")
-if rva < 0 or rva >= int(pe.OPTIONAL_HEADER.SizeOfImage):
+if rva < 0 or rva >= image_size:
     print("CALLSITE_STATUS=RVA_OUTSIDE_CODE_EXE_IMAGE")
     raise SystemExit(0)
+runtime_va = runtime_base + rva
+print(f"CALLER_RUNTIME_VA=0x{runtime_va:x}")
 offset = pe.get_offset_from_rva(rva)
 print(f"CALLER_FILE_OFFSET=0x{offset:x}")
 for section in pe.sections:
-    start = int(section.VirtualAddress)
-    end = start + max(int(section.Misc_VirtualSize), int(section.SizeOfRawData))
-    if start <= rva < end:
+    section_start = int(section.VirtualAddress)
+    section_end = section_start + max(int(section.Misc_VirtualSize), int(section.SizeOfRawData))
+    if section_start <= rva < section_end:
         print(f"CALLER_SECTION={section.Name.rstrip(bytes([0])).decode(errors='replace')}")
         break
 print(f"DISASSEMBLY_START=0x{max(preferred_base, preferred_base + rva - 96):x}")
