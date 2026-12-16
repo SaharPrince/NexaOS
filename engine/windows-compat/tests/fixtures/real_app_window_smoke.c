@@ -775,6 +775,17 @@ int main(int argc, char **argv) {
         !GetExitCodeProcess(owner_process, &exit_code) || exit_code != 0) {
         fprintf(stderr, "Application window process did not close cleanly (wait=%lu, exit=%lu)\n",
                 wait_result, exit_code);
+        fprintf(stderr,
+                "WINDOW_CLOSE_DIAGNOSTIC hwnd=%p is_window=%u visible=%u foreground=%p method=WM_CLOSE\n",
+                (void *)search.result,
+                (unsigned int)(IsWindow(search.result) ? 1U : 0U),
+                (unsigned int)(IsWindowVisible(search.result) ? 1U : 0U),
+                (void *)GetForegroundWindow());
+        report_window_snapshot("close_timeout", search.result);
+        if (expected_process_path != NULL) {
+            report_matching_processes(expected_process_path, "close_timeout", 15000U);
+            report_target_thread_windows("close_timeout");
+        }
         TerminateProcess(owner_process, 1);
         WaitForSingleObject(owner_process, 5000);
         if (close_owner_handle) CloseHandle(owner_process);
