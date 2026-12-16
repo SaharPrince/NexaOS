@@ -13,6 +13,7 @@ on:
   push:
     branches:
       - main
+      - research/umu-vscode-gui-compatibility
     paths:
       - "scripts/test-umu-vscode-gui-compatibility.sh"
       - "scripts/test-umu-proton-compatibility.sh"
