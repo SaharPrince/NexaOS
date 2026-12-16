@@ -762,11 +762,51 @@ try:
             image_file.seek(pe_offset)
             if image_file.read(4) != b"PE\0\0":
                 raise RuntimeError("mapped Code.exe has no valid PE signature")
-            image_file.seek(pe_offset + 24 + 56)
-            image_size = struct.unpack("<I", image_file.read(4))[0]
+            coff = image_file.read(20)
+            machine, section_count, _, _, _, optional_size, _ = struct.unpack("<HHIIIHH", coff)
+            optional_offset = pe_offset + 24
+            image_file.seek(optional_offset)
+            optional_header = image_file.read(optional_size)
+            if len(optional_header) != optional_size or struct.unpack_from("<H", optional_header, 0)[0] != 0x20b:
+                raise RuntimeError("Code.exe is not a complete PE32+ image")
+            preferred_base = struct.unpack_from("<Q", optional_header, 24)[0]
+            image_size = struct.unpack_from("<I", optional_header, 56)[0]
+            directory_count = struct.unpack_from("<I", optional_header, 108)[0]
+            if directory_count <= 3 or optional_size < 136:
+                raise RuntimeError("Code.exe has no PE exception data directory")
+            exception_rva, exception_size = struct.unpack_from("<II", optional_header, 112 + 3 * 8)
+            if exception_rva == 0 or exception_size < 12 or exception_size > 32 * 1024 * 1024:
+                raise RuntimeError("Code.exe exception directory is absent or outside the 32 MiB cap")
+            section_table = optional_offset + optional_size
+            exception_file_offset = None
+            image_file.seek(section_table)
+            for section_index in range(section_count):
+                section = image_file.read(40)
+                if len(section) != 40:
+                    raise RuntimeError("Code.exe section table is truncated")
+                virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from("<IIII", section, 8)
+                if virtual_address <= exception_rva and exception_rva + exception_size <= virtual_address + raw_size:
+                    exception_file_offset = raw_pointer + exception_rva - virtual_address
+                    break
+            if exception_file_offset is None:
+                raise RuntimeError("Code.exe exception directory is not backed by a complete file section")
+            if exception_size % 12:
+                raise RuntimeError("Code.exe exception directory size is not a multiple of IMAGE_RUNTIME_FUNCTION_ENTRY")
+            image_file.seek(exception_file_offset)
+            exception_bytes = image_file.read(exception_size)
+            if len(exception_bytes) != exception_size:
+                raise RuntimeError("Code.exe exception directory data is truncated")
+            runtime_functions = []
+            for begin_rva, end_rva, unwind_rva in struct.iter_unpack("<III", exception_bytes):
+                if begin_rva < end_rva <= image_size and unwind_rva < image_size:
+                    runtime_functions.append((begin_rva, end_rva, unwind_rva))
+            runtime_functions.sort()
         code_base = code_map[0]
         if image_size <= 0 or image_size > 2 * 1024 * 1024 * 1024:
             raise RuntimeError("Code.exe PE image size is outside the 2 GiB safety bound")
+        if not runtime_functions:
+            raise RuntimeError("Code.exe exception directory contains no valid runtime function entries")
+        function_starts = [entry[0] for entry in runtime_functions]
         code_end = code_base + image_size
         executable_ranges = [(row[0], row[1]) for row in rows
                              if "x" in row[2] and code_base <= row[0] < code_end]
@@ -787,6 +827,8 @@ try:
             "CODE_EXE_PATH={}".format(code_path),
             "CODE_EXE_BASE=0x{:x}".format(code_base),
             "CODE_EXE_SIZE=0x{:x}".format(image_size),
+            "CODE_EXE_PREFERRED_BASE=0x{:x}".format(preferred_base),
+            "PE_RUNTIME_FUNCTION_ENTRIES={}".format(len(runtime_functions)),
             "CODE_EXE_EXECUTABLE_RANGES={}".format(len(executable_ranges)),
             "STACK_BYTES={}".format(len(data)),
             "ALIGNED_QWORDS_SCANNED={}".format(scanned_words),
@@ -806,8 +848,33 @@ try:
             except Exception as exc:
                 report.append("SYMBOL_{} unavailable: {}".format(index, exc))
             try:
-                start = max(address - 0x30, executable_ranges[0][0])
-                disassembly = gdb.execute("x/12i 0x{:x}".format(start), to_string=True).strip()
+                import bisect
+                caller_rva = address - code_base - 1
+                function_index = bisect.bisect_right(function_starts, caller_rva) - 1
+                if function_index < 0 or not (runtime_functions[function_index][0] <= caller_rva < runtime_functions[function_index][1]):
+                    raise RuntimeError("return address is not covered by Code.exe x64 unwind metadata")
+                begin_rva, end_rva, unwind_rva = runtime_functions[function_index]
+                function_start = code_base + begin_rva
+                function_end = code_base + end_rva
+                function_size = end_rva - begin_rva
+                report.append("FUNCTION_{} rva=0x{:x}-0x{:x} runtime=0x{:x}-0x{:x} size=0x{:x} unwind_rva=0x{:x}".format(
+                    index, begin_rva, end_rva, function_start, function_end, function_size, unwind_rva))
+                if function_size > 0x10000:
+                    raise RuntimeError("caller function exceeds the 64 KiB disassembly safety cap")
+                disassembly = gdb.execute(
+                    "disassemble /r 0x{:x},0x{:x}".format(function_start, function_end),
+                    to_string=True).strip()
+                instruction_lines = []
+                for dis_line in disassembly.splitlines():
+                    match = re.match(r"^\s*(0x[0-9a-fA-F]+):", dis_line)
+                    if match:
+                        instruction_lines.append((int(match.group(1), 16), dis_line.strip()))
+                preceding = [line for instruction_address, line in instruction_lines if instruction_address < address]
+                exact = [line for instruction_address, line in instruction_lines if instruction_address == address]
+                report.append("RETURN_ADDRESS_INSTRUCTION_{} {}".format(
+                    index, exact[0] if exact else "not emitted at an instruction boundary"))
+                report.append("PRECEDING_INSTRUCTION_{} {}".format(
+                    index, preceding[-1] if preceding else "not available within caller function"))
                 report.append("DISASSEMBLY_{}_BEGIN".format(index))
                 report.append(disassembly)
                 report.append("DISASSEMBLY_{}_END".format(index))
