@@ -130,6 +130,7 @@ x86_64-w64-mingw32-gcc -static -O2 "$SOURCE_FILE" -o "$HELPER"
 }
 printf 'GUI_HELPER_SHA256=%s\n' "$(sha256sum "$HELPER" | awk '{print $1}')" >> "$ENV_LOG"
 
+# Experimental promotion gate: preserve this exact runtime/app identity in each run.
 # Match NexaOS WindowsAppRunner._prepare_umu_prefix(): UMU initializes the
 # selected WINEPREFIX with a real Windows command before the application runs.
 export HOME XDG_DATA_HOME XDG_CACHE_HOME
