@@ -370,9 +370,7 @@ run_vscode_gui() {
 
 if [[ "$MODE" == "--baseline" ]]; then
   MSI="$INPUT/googlechromestandaloneenterprise64.msi"
-  [[ -s "$MSI" ]] || { echo "Missing Chrome MSI" >&2; exit 1; }
-  [[ "$(sha256sum "$MSI" | awk '{print $1}')" == "c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a" ]] || {
-    echo "Chrome MSI does not match 159.0.8154.59 baseline" >&2; exit 1; }
+  if [[ -s "$MSI" ]] && [[ "$(sha256sum "$MSI" | awk '{print $1}')" == "c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a" ]]; then
   { echo "EXPERIMENT 3: MSI tables"; msiinfo suminfo "$MSI" 2>&1 || true; msiinfo tables "$MSI"; } > "$OUT/chrome-msi-tables.txt"
   for table in Property CustomAction InstallExecuteSequence; do
     msiinfo export "$MSI" "$table" > "$OUT/chrome-msi-$table.idt" 2>&1 || true
@@ -423,6 +421,14 @@ if [[ "$MODE" == "--baseline" ]]; then
     -print > "$OUT/chrome-installed-executables.txt" 2>/dev/null || true
   echo "Experiment 4 = file inventories + registry-hive diffs; Experiment 5 = temp-log search." >> "$OUT/chrome-msi-result.txt"
   echo "ProductState in the install log is not treated as final product state." >> "$OUT/chrome-msi-result.txt"
+  else
+    {
+      echo "SKIPPED: exact Chrome Enterprise MSI 159.0.8154.59 was unavailable or failed SHA-256 verification."
+      echo "The current moving Google download URL is not accepted as a substitute."
+      echo "No MSI install or Chrome updater COM conclusion is drawn from this run."
+    } > "$OUT/chrome-msi-result.txt"
+    echo "SKIPPED_UNVERIFIED_CHROME_MSI" > "$OUT/chrome-installed-executables.txt"
+  fi
 
   if [[ -s "$INPUT/ChromeSetup.exe" ]] && command -v osslsigncode >/dev/null 2>&1 \
       && osslsigncode verify -in "$INPUT/ChromeSetup.exe" > "$OUT/chrome-standard-signature.txt" 2>&1 \
@@ -464,9 +470,7 @@ if [[ "$MODE" == "--compare" ]]; then
   . /etc/os-release
   OS_DISPLAY="${PRETTY_NAME:-unknown Linux distribution}"
   MSI="$INPUT/googlechromestandaloneenterprise64.msi"
-  [[ -s "$MSI" ]] || { echo "Missing Chrome MSI for ${WINE_VERSION_DISPLAY} comparison" >&2; exit 1; }
-  [[ "$(sha256sum "$MSI" | awk '{print $1}')" == "c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a" ]] || {
-    echo "Chrome MSI does not match pinned 159.0.8154.59 baseline" >&2; exit 1; }
+  if [[ -s "$MSI" ]] && [[ "$(sha256sum "$MSI" | awk '{print $1}')" == "c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a" ]]; then
   new_prefix "chrome-msi-${COMPARE_LABEL}"; chrome="$NEW_PREFIX"
   mkdir -p "$chrome/drive_c/NexaOSCompat"
   stop_prefix "$chrome"
@@ -531,6 +535,14 @@ if [[ "$MODE" == "--compare" ]]; then
       fi
     done
   } > "$OUT/chrome-${COMPARE_LABEL}-com-registration-summary.txt"
+  else
+    {
+      echo "SKIPPED: exact Chrome Enterprise MSI 159.0.8154.59 was unavailable or failed SHA-256 verification."
+      echo "The current moving Google download URL is not accepted as a substitute."
+      echo "No MSI install or Chrome updater COM conclusion is drawn from this run."
+    } > "$OUT/chrome-${COMPARE_LABEL}-msi-result.txt"
+    echo "SKIPPED_UNVERIFIED_CHROME_MSI" > "$OUT/chrome-${COMPARE_LABEL}-installed-executables.txt"
+  fi
 
   root="$(vscode_root)"; record_vscode_version "$root"
   new_prefix "vscode-gui-${COMPARE_LABEL}"; gui="$NEW_PREFIX"; copy_vscode "$root" "$gui" vscode-stable-x64 >/dev/null

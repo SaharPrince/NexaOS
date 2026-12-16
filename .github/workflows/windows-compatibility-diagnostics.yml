@@ -52,19 +52,30 @@ jobs:
           command -v i686-w64-mingw32-gcc
           python3 -c 'import pefile; print("pefile", pefile.__version__)'
 
-      - name: Download and verify exact baseline applications
+      - name: Download verified VS Code and optional Chrome test input
         shell: bash
         run: |
           set -Eeuo pipefail
           input="$RUNNER_TEMP/nexaos-diagnostic-inputs"
           mkdir -p "$input"
-          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
-            --connect-timeout 20 --max-time 600 \
-            https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
-            --output "$input/googlechromestandaloneenterprise64.msi"
-          printf '%s  %s\n' \
-            c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a \
-            "$input/googlechromestandaloneenterprise64.msi" | sha256sum --check -
+          expected_msi_sha="c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a"
+          if curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+              --connect-timeout 20 --max-time 600 \
+              https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
+              --output "$input/googlechromestandaloneenterprise64.msi"; then
+            actual_msi_sha="$(sha256sum "$input/googlechromestandaloneenterprise64.msi" | awk '{print $1}')"
+            if [[ "$actual_msi_sha" == "$expected_msi_sha" ]]; then
+              echo "Verified pinned Chrome Enterprise MSI: $actual_msi_sha"
+            else
+              echo "SKIP Chrome MSI: upstream URL returned an unpinned binary."
+              echo "Expected SHA-256: $expected_msi_sha"
+              echo "Actual SHA-256:   $actual_msi_sha"
+              rm -f "$input/googlechromestandaloneenterprise64.msi"
+            fi
+          else
+            echo "SKIP Chrome MSI: download failed; no unverified installer will be used."
+            rm -f "$input/googlechromestandaloneenterprise64.msi"
+          fi
           curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
             --connect-timeout 20 --max-time 900 \
             https://update.code.visualstudio.com/1.150.0/win32-x64-archive/stable \
@@ -73,7 +84,7 @@ jobs:
             8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
             "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
           unzip -tqq "$input/vscode-win32-x64-stable.zip"
-          # This is an optional moving online bootstrapper, not a version-matched control.
+          # Moving bootstrapper is optional; execute only after Google signature verification.
           if curl --fail --location --silent --show-error --retry 2 --retry-all-errors \
               --connect-timeout 20 --max-time 300 \
               https://dl.google.com/chrome/install/ChromeSetup.exe \
@@ -81,9 +92,11 @@ jobs:
             test -s "$input/ChromeSetup.exe"
           else
             rm -f "$input/ChromeSetup.exe"
-            echo "Optional ChromeSetup.exe unavailable; Experiment 6 will be skipped."
+            echo "Optional ChromeSetup.exe unavailable; bootstrapper experiment will be skipped."
           fi
-          chmod 0644 "$input"/*
+          chmod 0644 "$input/vscode-win32-x64-stable.zip"
+          [[ ! -s "$input/googlechromestandaloneenterprise64.msi" ]] || chmod 0644 "$input/googlechromestandaloneenterprise64.msi"
+          [[ ! -s "$input/ChromeSetup.exe" ]] || chmod 0644 "$input/ChromeSetup.exe"
 
       - name: Build strict window helper and dual-architecture COM registry probes
         shell: bash
@@ -164,19 +177,30 @@ jobs:
           command -v i686-w64-mingw32-gcc
           python3 -c 'import pefile; print("pefile", pefile.__version__)'
 
-      - name: Download the exact pinned Chrome MSI and VS Code build
+      - name: Download verified VS Code and optional Chrome test input
         shell: bash
         run: |
           set -Eeuo pipefail
           input="$RUNNER_TEMP/nexaos-diagnostic-inputs"
           mkdir -p "$input"
-          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
-            --connect-timeout 20 --max-time 600 \
-            https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
-            --output "$input/googlechromestandaloneenterprise64.msi"
-          printf '%s  %s\n' \
-            c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a \
-            "$input/googlechromestandaloneenterprise64.msi" | sha256sum --check -
+          expected_msi_sha="c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a"
+          if curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+              --connect-timeout 20 --max-time 600 \
+              https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
+              --output "$input/googlechromestandaloneenterprise64.msi"; then
+            actual_msi_sha="$(sha256sum "$input/googlechromestandaloneenterprise64.msi" | awk '{print $1}')"
+            if [[ "$actual_msi_sha" == "$expected_msi_sha" ]]; then
+              echo "Verified pinned Chrome Enterprise MSI: $actual_msi_sha"
+            else
+              echo "SKIP Chrome MSI: upstream URL returned an unpinned binary."
+              echo "Expected SHA-256: $expected_msi_sha"
+              echo "Actual SHA-256:   $actual_msi_sha"
+              rm -f "$input/googlechromestandaloneenterprise64.msi"
+            fi
+          else
+            echo "SKIP Chrome MSI: download failed; no unverified installer will be used."
+            rm -f "$input/googlechromestandaloneenterprise64.msi"
+          fi
           curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
             --connect-timeout 20 --max-time 900 \
             https://update.code.visualstudio.com/1.150.0/win32-x64-archive/stable \
@@ -185,7 +209,8 @@ jobs:
             8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
             "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
           unzip -tqq "$input/vscode-win32-x64-stable.zip"
-          chmod 0644 "$input/googlechromestandaloneenterprise64.msi" "$input/vscode-win32-x64-stable.zip"
+          chmod 0644 "$input/vscode-win32-x64-stable.zip"
+          [[ ! -s "$input/googlechromestandaloneenterprise64.msi" ]] || chmod 0644 "$input/googlechromestandaloneenterprise64.msi"
 
       - name: Build strict window helper and dual-architecture COM registry probes
         shell: bash
@@ -270,19 +295,30 @@ jobs:
           command -v i686-w64-mingw32-gcc
           python3 -c 'import pefile; print("pefile", pefile.__version__)'
 
-      - name: Download the same checksum-pinned Chrome MSI and VS Code build
+      - name: Download verified VS Code and optional Chrome test input
         shell: bash
         run: |
           set -Eeuo pipefail
           input="$RUNNER_TEMP/nexaos-diagnostic-inputs"
           mkdir -p "$input"
-          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
-            --connect-timeout 20 --max-time 600 \
-            https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
-            --output "$input/googlechromestandaloneenterprise64.msi"
-          printf '%s  %s\n' \
-            c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a \
-            "$input/googlechromestandaloneenterprise64.msi" | sha256sum --check -
+          expected_msi_sha="c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a"
+          if curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+              --connect-timeout 20 --max-time 600 \
+              https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi \
+              --output "$input/googlechromestandaloneenterprise64.msi"; then
+            actual_msi_sha="$(sha256sum "$input/googlechromestandaloneenterprise64.msi" | awk '{print $1}')"
+            if [[ "$actual_msi_sha" == "$expected_msi_sha" ]]; then
+              echo "Verified pinned Chrome Enterprise MSI: $actual_msi_sha"
+            else
+              echo "SKIP Chrome MSI: upstream URL returned an unpinned binary."
+              echo "Expected SHA-256: $expected_msi_sha"
+              echo "Actual SHA-256:   $actual_msi_sha"
+              rm -f "$input/googlechromestandaloneenterprise64.msi"
+            fi
+          else
+            echo "SKIP Chrome MSI: download failed; no unverified installer will be used."
+            rm -f "$input/googlechromestandaloneenterprise64.msi"
+          fi
           curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
             --connect-timeout 20 --max-time 900 \
             https://update.code.visualstudio.com/1.150.0/win32-x64-archive/stable \
@@ -291,7 +327,8 @@ jobs:
             8c9d11299e55e46248c344542a9aa0b4943297ff06665fed4c3033b1c6e30f01 \
             "$input/vscode-win32-x64-stable.zip" | sha256sum --check -
           unzip -tqq "$input/vscode-win32-x64-stable.zip"
-          chmod 0644 "$input/googlechromestandaloneenterprise64.msi" "$input/vscode-win32-x64-stable.zip"
+          chmod 0644 "$input/vscode-win32-x64-stable.zip"
+          [[ ! -s "$input/googlechromestandaloneenterprise64.msi" ]] || chmod 0644 "$input/googlechromestandaloneenterprise64.msi"
 
       - name: Build strict window helper and dual-architecture COM registry probes
         shell: bash
