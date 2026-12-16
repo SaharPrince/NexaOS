@@ -717,7 +717,7 @@ try:
     if mappings is None:
         raise RuntimeError("process mappings are unavailable")
     rows = []
-    pattern = re.compile(r"^\\s*(0x[0-9a-fA-F]+)\\s+(0x[0-9a-fA-F]+)\\s+\\S+\\s+\\S+\\s+(\\S+)")
+    pattern = re.compile(r"^\s*(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+\S+\s+\S+\s+(\S+)")
     for line in mappings.splitlines():
         match = pattern.match(line)
         if match:
