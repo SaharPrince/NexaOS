@@ -39,6 +39,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
             ca-certificates curl file mingw-w64 msitools osslsigncode procps \
             python3 python3-pefile passwd util-linux unzip x11-utils xauth \
+            gdb elfutils \
             xvfb xfonts-base libgl1:amd64 libgl1:i386 libglx-mesa0:amd64 \
             libglx-mesa0:i386 libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
             wine=10.0~repack-6 wine64=10.0~repack-6 wine32:i386=10.0~repack-6
@@ -51,6 +52,9 @@ jobs:
           command -v x86_64-w64-mingw32-gcc
           command -v i686-w64-mingw32-gcc
           python3 -c 'import pefile; print("pefile", pefile.__version__)'
+          gdb --version | head -n 1
+          test -x /usr/lib/wine/wine64
+          file /usr/lib/wine/wine64
 
       - name: Download verified VS Code and optional Chrome test input
         shell: bash
@@ -137,6 +141,22 @@ jobs:
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --baseline
 
+      - name: Capture Wine 10 native stack-overflow backtrace
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine10/native-stack-diagnostic"
+          chown -R nexaosdiag:nexaosdiag "$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine10/native-stack-diagnostic"
+          runuser -u nexaosdiag -- env \
+            HOME=/home/nexaosdiag \
+            NEXAOS_DIAGNOSTIC_DIR="$GITHUB_WORKSPACE/artifacts/controlled-diagnostics/wine10/native-stack-diagnostic" \
+            NEXAOS_DIAGNOSTIC_INPUT_DIR="$RUNNER_TEMP/nexaos-diagnostic-inputs" \
+            NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
+            NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
+            NEXAOS_COM_PROBE_X64="$RUNNER_TEMP/com-registry-view-probe-x64.exe" \
+            DEBUGINFOD_URLS=https://debuginfod.debian.net \
+            bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --native-stack
       - name: Upload Wine 10 diagnostic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

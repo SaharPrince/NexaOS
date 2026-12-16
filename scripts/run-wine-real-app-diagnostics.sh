@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 MODE="$1"
-case "$MODE" in --baseline|--compare) ;; *) echo "Use --baseline or --compare" >&2; exit 2 ;; esac
+case "$MODE" in --baseline|--compare|--native-stack) ;; *) echo "Use --baseline, --compare, or --native-stack" >&2; exit 2 ;; esac
 : "${NEXAOS_DIAGNOSTIC_DIR:?}"
 : "${NEXAOS_DIAGNOSTIC_INPUT_DIR:?}"
 : "${NEXAOS_WINDOW_HELPER:?}"
@@ -556,4 +556,141 @@ if [[ "$MODE" == "--compare" ]]; then
     printf '%s\n' 'This artifact captures one Wine runtime on one operating system. Cross-run differences must not be attributed to Wine version alone.'
   } > "$OUT/WINE_COMPARISON_LIMITATION.txt"
 fi
+if [[ "$MODE" == "--native-stack" ]]; then
+  command -v gdb >/dev/null || { echo "Missing gdb for native stack capture" >&2; exit 2; }
+  command -v xvfb-run >/dev/null || { echo "Missing xvfb-run for native stack capture" >&2; exit 2; }
+  WINE_LOADER="/usr/lib/wine/wine64"
+  [[ -x "$WINE_LOADER" ]] || { echo "Missing Debian Wine 10 native loader: $WINE_LOADER" >&2; exit 2; }
+
+  root="$(vscode_root)"
+  record_vscode_version "$root"
+  new_prefix native-stack-electron
+  native_prefix="$NEW_PREFIX"
+  mkdir -p "$native_prefix/drive_c/NexaOSCompat"
+  miniapp="$(copy_vscode "$root" "$native_prefix" electron-native-stack)"
+  make_minimal_electron "$miniapp"
+  stop_prefix "$native_prefix"
+
+  native_dir="$OUT/native-stack"
+  mkdir -p "$native_dir"
+  {
+    echo "MODE=native-gdb-abort-thread-capture"
+    echo "WINE_VERSION=$(wine --version)"
+    echo "WINE_LOADER=$WINE_LOADER"
+    echo "WINE_LOADER_REALPATH=$(readlink -f "$WINE_LOADER")"
+    echo "WINE_LOADER_FILE=$(file -b "$WINE_LOADER")"
+    echo "DEBUGINFOD_URLS=${DEBUGINFOD_URLS:-unset}"
+    echo "CODE_EXE_SHA256=$(sha256sum "$miniapp/Code.exe" | awk '{print $1}')"
+    echo "BREAKPOINT=abort_thread; filter=Linux x86_64 first argument RDI == 1"
+  } > "$native_dir/environment.txt"
+
+  cat > "$native_dir/abort-thread.gdb" <<'GDB'
+set pagination off
+set confirm off
+set print thread-events off
+set print pretty on
+set breakpoint pending on
+set debuginfod enabled on
+set follow-fork-mode parent
+set detach-on-fork on
+handle SIGSEGV nostop noprint pass
+handle SIGBUS nostop noprint pass
+break abort_thread
+commands
+  silent
+  if $rdi == 1
+    printf "NEXAOS_ABORT_THREAD_CAPTURE status=%ld pc=%p sp=%p\n", $rdi, $pc, $sp
+    info proc
+    info threads
+    info sharedlibrary
+    info registers rip rsp rbp rdi
+    bt 100
+    frame 1
+    printf "NEXAOS_VIRTUAL_SETUP_EXCEPTION_FRAME_BEGIN\n"
+    info args
+    info locals
+    python
+import gdb, os
+expressions = ("stack_ptr", "size", "rec->ExceptionAddress", "stack_info.start", "stack_info.limit", "stack_info.end")
+for expression in expressions:
+    try:
+        print("NEXAOS_FRAME_VALUE {}={}".format(expression, gdb.parse_and_eval(expression)))
+    except Exception as exc:
+        print("NEXAOS_FRAME_VALUE {}=UNAVAILABLE ({})".format(expression, exc))
+try:
+    low = int(gdb.parse_and_eval("stack_info.limit"))
+    high = int(gdb.parse_and_eval("stack_info.end"))
+    dump_path = os.environ.get("NEXAOS_NATIVE_STACK_DUMP")
+    if not dump_path:
+        raise RuntimeError("NEXAOS_NATIVE_STACK_DUMP is not set")
+    if low <= 0 or high <= low or high - low > 16 * 1024 * 1024:
+        raise RuntimeError("stack range is invalid or exceeds the 16 MiB safety cap")
+    escaped_path = dump_path.replace("\\", "\\\\").replace('"', '\\"')
+    gdb.execute('dump binary memory "{}" 0x{:x} 0x{:x}'.format(escaped_path, low, high))
+    print("NEXAOS_STACK_DUMP_STATUS=CAPTURED bytes={}".format(high - low))
+except Exception as exc:
+    print("NEXAOS_STACK_DUMP_STATUS=UNAVAILABLE ({})".format(exc))
+    end
+    printf "NEXAOS_VIRTUAL_SETUP_EXCEPTION_FRAME_END\n"
+    quit
+  else
+    continue
+  end
+end
+run
+info breakpoints
+GDB
+
+  gdb_output_status="$(run_capture "$native_dir/gdb-output.log" \
+    "$native_dir/host-process-tree.log" \
+    "$native_dir/x11-windows.log" \
+    env \
+      WINEPREFIX="$native_prefix" \
+      WINEARCH=win64 \
+      WINEDEBUG=+process,+loaddll \
+      DEBUGINFOD_URLS="${DEBUGINFOD_URLS:-https://debuginfod.debian.net}" \
+      NEXAOS_NATIVE_STACK_DUMP="$native_dir/windows-thread-stack.bin" \
+      timeout --signal=TERM --kill-after=5s 120s \
+      xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+      gdb --quiet --batch -x "$native_dir/abort-thread.gdb" \
+      --args "$WINE_LOADER" \
+      'C:\NexaOSCompat\real-apps\electron-native-stack\Code.exe' \
+      --disable-gpu --no-sandbox --disable-extensions \
+      --enable-logging=file \
+      --log-file='C:\NexaOSCompat\electron-native-stack.log' \
+      --user-data-dir='C:\NexaOSCompat\native-stack-profile')"
+  printf 'NATIVE_GDB_COMMAND_EXIT_STATUS=%s\n' "$gdb_output_status" > "$native_dir/result.txt"
+  stop_prefix "$native_prefix"
+  if [[ -s "$native_prefix/drive_c/NexaOSCompat/electron-minimal-main-ran.txt" ]]; then
+    cp -- "$native_prefix/drive_c/NexaOSCompat/electron-minimal-main-ran.txt" "$native_dir/electron-minimal-main-ran.txt"
+    echo "MINIMAL_ELECTRON_MAIN_MARKER=present" >> "$native_dir/result.txt"
+  else
+    echo "MINIMAL_ELECTRON_MAIN_MARKER=missing" >> "$native_dir/result.txt"
+  fi
+
+  if [[ -s "$native_dir/windows-thread-stack.bin" ]]; then
+    python3 - "$native_dir/windows-thread-stack.bin" > "$native_dir/callsite-stack-scan.txt" <<'PY'
+import pathlib, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+needle = bytes.fromhex("fca8b04101000000")  # 0x0000000141B0A8FC, little-endian
+positions = []
+offset = 0
+while True:
+    offset = data.find(needle, offset)
+    if offset < 0:
+        break
+    positions.append(offset)
+    offset += 1
+print("STACK_DUMP_BYTES={}".format(len(data)))
+print("CALLSITE_RETURN_ADDRESS=0x0000000141B0A8FC")
+print("CALLSITE_WORD_HITS={}".format(len(positions)))
+for position in positions[:128]:
+    print("STACK_FILE_OFFSET=0x{:x}".format(position))
+PY
+  else
+    echo "STACK_DUMP_NOT_AVAILABLE" > "$native_dir/callsite-stack-scan.txt"
+  fi
+  limit_log "$native_dir/gdb-output.log"
+fi
+
 echo "DIAGNOSTICS_CAPTURE_COMPLETE mode=$MODE output=$OUT"
