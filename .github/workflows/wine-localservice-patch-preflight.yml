@@ -1,0 +1,90 @@
+name: Wine LocalService patch preflight
+
+on:
+  push:
+    branches:
+      - feature/wine-proton-compatibility
+    paths:
+      - patches/wine/0001-combase-read-localservice-using-registry-size.patch
+      - docs/compatibility/WINE-LOCAL-SERVICE-BUFFER-DEFECT.md
+      - .github/workflows/wine-localservice-patch-preflight.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-wine-localservice-patch:
+    name: Apply candidate patch to pinned Wine upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out NexaOS
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch the exact Wine 12.0 RC2 source revision
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/wine-source"
+          source_commit="a2dbe4e6354dfa797077a08d9674ddd274530a98"
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/wine-mirror/wine.git
+          git -C "$source_dir" fetch --depth 1 origin "$source_commit"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$source_commit"
+
+      - name: Apply and inspect the candidate LocalService patch
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/wine-source"
+          patch_file="$GITHUB_WORKSPACE/patches/wine/0001-combase-read-localservice-using-registry-size.patch"
+          git -C "$source_dir" apply --check "$patch_file"
+          git -C "$source_dir" apply "$patch_file"
+          grep -Fq 'WCHAR *service_name = NULL;' "$source_dir/dlls/combase/rpc.c"
+          grep -Fq 'RegQueryValueExW(hkey, L"LocalService", NULL, &type, NULL, &sz)' "$source_dir/dlls/combase/rpc.c"
+          grep -Fq 'service_name[sz / sizeof(WCHAR)] = L' "$source_dir/dlls/combase/rpc.c"
+          git -C "$source_dir" diff --check
+
+      - name: Install the minimal 64-bit Wine build toolchain
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential \
+            bison \
+            flex \
+            g++-mingw-w64-x86-64 \
+            gcc-mingw-w64-x86-64 \
+            perl \
+            pkg-config \
+            python3
+
+      - name: Configure the patched 64-bit Wine source tree
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/wine-source"
+          cd "$source_dir"
+          ./configure --enable-win64 --disable-tests \
+            --without-x --without-wayland --without-opengl --without-vulkan \
+            --without-alsa --without-pulse --without-gstreamer --without-ffmpeg \
+            --without-cups --without-freetype --without-fontconfig --without-dbus \
+            --without-gnutls --without-krb5 --without-gssapi --without-pcap \
+            --without-pcsclite --without-sane --without-usb --without-udev \
+            --without-v4l2 --without-capi --without-netapi
+
+      - name: Compile the patched COM base runtime module
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/wine-source"
+          cd "$source_dir"
+          make -C dlls/combase -j2
+          test -s dlls/combase/x86_64-windows/combase.dll
+          file dlls/combase/x86_64-windows/combase.dll
+          sha256sum dlls/combase/x86_64-windows/combase.dll

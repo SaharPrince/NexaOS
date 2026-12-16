@@ -46,3 +46,37 @@ pavucontrol-qt
 lxqt-powermanagement
 screengrab
 pcmanfm-qt-l10n
+
+# pkexec presents desktop authorization before NexaCompat repairs system packages.
+pkexec
+
+# Fixed runtime repair helper downloads only checksum-pinned upstream components.
+curl
+zstd
+
+# Windows compatibility baseline: Debian Wine supports amd64 and i386.
+# OpenGL dispatch loader is needed by Wine's 32-bit Wined3D Direct3D path.
+libgl1:i386
+# Steam remains an upstream entitlement/runtime dependency for titles that require it.
+wine
+wine32:i386
+winetricks
+cabextract
+unzip
+steam-installer
+steam-devices
+libglx-mesa0:i386
+libgl1-mesa-dri:i386
+mesa-vulkan-drivers
+mesa-vulkan-drivers:i386
+libvulkan1
+libvulkan1:i386
+# DXVK supplies shared DXGI for VKD3D-Proton and Direct3D 9/10/11 Vulkan translation.
+dxvk
+dxvk-wine32:i386
+dxvk-wine64:amd64
+vulkan-tools
+
+# Isolated virtual display for the NexaOS-owned compatibility test lab.
+xvfb
+xauth

@@ -72,17 +72,21 @@ fn overlaps(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
     a_start < b_end && b_start < a_end
 }
 
-/// Produce a pure PE32+ AMD64 image-layout plan. This performs no image
-/// allocation and writes no bytes. file_len must describe the exact input
-/// whose bytes were used to create report.
+/// Produce a pure PE32 x86 or PE32+ AMD64 image-layout plan. This performs no
+/// image allocation and writes no bytes. file_len must describe the exact
+/// input whose bytes were used to create report.
 pub fn plan_image_layout(
     report: &PeReport,
     file_len: u64,
     limits: ImageLayoutLimits,
 ) -> Result<ImageLayoutPlan, ImageLayoutError> {
-    if report.format != "PE32+" || report.machine_raw != 0x8664 {
+    let supported_image = matches!(
+        (report.format.as_str(), report.machine_raw),
+        ("PE32", 0x014c) | ("PE32+", 0x8664)
+    );
+    if !supported_image {
         return Err(ImageLayoutError::Unsupported(
-            "the initial loader planner supports PE32+ AMD64 images only",
+            "the loader planner supports PE32 x86 and PE32+ AMD64 images only",
         ));
     }
     if limits.max_image_size == 0 {
@@ -310,6 +314,9 @@ mod tests {
             directories: Vec::<DataDirectory>::new(),
             imports: Vec::<ImportLibrary>::new(),
             import_metadata: Vec::new(),
+            delay_imports: Vec::new(),
+            delay_import_metadata: Vec::new(),
+            clr_runtime: None,
             exports: Vec::new(),
             export_metadata: None,
             relocation_blocks: 0,
@@ -404,11 +411,33 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_amd64_or_pe32_input() {
+    fn plans_pe32_x86_layout() {
         let mut input = report();
         input.format = "PE32".into();
+        input.machine = "x86".into();
+        input.machine_raw = 0x014c;
+        input.image_base = 0x0040_0000;
+
+        let plan = plan_image_layout(&input, 0x400, limits()).unwrap();
+
+        assert_eq!(plan.image_size, 0x2000);
+        assert_eq!(plan.headers.length, 0x200);
+        assert_eq!(plan.sections[0].image_rva, 0x1000);
+    }
+
+    #[test]
+    fn rejects_mismatched_pe_format_and_machine_pairs() {
+        let mut pe32_with_amd64_machine = report();
+        pe32_with_amd64_machine.format = "PE32".into();
         assert!(matches!(
-            plan_image_layout(&input, 0x400, limits()),
+            plan_image_layout(&pe32_with_amd64_machine, 0x400, limits()),
+            Err(ImageLayoutError::Unsupported(_))
+        ));
+
+        let mut pe32_plus_with_x86_machine = report();
+        pe32_plus_with_x86_machine.machine_raw = 0x014c;
+        assert!(matches!(
+            plan_image_layout(&pe32_plus_with_x86_machine, 0x400, limits()),
             Err(ImageLayoutError::Unsupported(_))
         ));
     }

@@ -2,6 +2,9 @@ name: Rust checks
 
 on:
   push:
+    branches:
+      - main
+      - nce-005c/low-end-resource-baseline
   pull_request:
   workflow_dispatch:
 

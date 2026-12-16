@@ -1,0 +1,58 @@
+name: Anti-cheat compatibility preflight
+
+on:
+  push:
+    paths:
+      - "scripts/nexaos_anticheat_preflight.py"
+      - "scripts/nexaos_anticheat_registry.py"
+      - "scripts/compatibility-tests/**"
+      - "data/anti-cheat/vendor-registry.json"
+      - "data/anti-cheat/are-we-anti-cheat-yet.json"
+      - "scripts/build-live-image.sh"
+      - ".github/workflows/anti-cheat-preflight.yml"
+  pull_request:
+    paths:
+      - "scripts/nexaos_anticheat_preflight.py"
+      - "scripts/nexaos_anticheat_registry.py"
+      - "scripts/compatibility-tests/**"
+      - "data/anti-cheat/vendor-registry.json"
+      - "data/anti-cheat/are-we-anti-cheat-yet.json"
+      - "scripts/build-live-image.sh"
+      - ".github/workflows/anti-cheat-preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anti-cheat-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight-tests:
+    name: Read-only EAC Linux v2 preflight tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.x"
+      - name: Compile anti-cheat preflight and registry
+        run: python -m py_compile scripts/nexaos_anticheat_preflight.py scripts/nexaos_anticheat_registry.py scripts/compatibility-tests/test_nexaos_anticheat_preflight.py scripts/compatibility-tests/test_nexaos_anticheat_vendor_registry.py
+      - name: Run anti-cheat preflight and vendor registry tests
+        env:
+          PYTHONPATH: scripts
+        run: python -m unittest discover --start-directory scripts/compatibility-tests --pattern "test_nexaos_anticheat_*.py" --verbose
+      - name: Verify vendor registry coverage and read-only status
+        run: |
+          python scripts/nexaos_anticheat_registry.py --registry data/anti-cheat/vendor-registry.json --json > /tmp/vendor-registry.json
+          python -c "import json; r=json.load(open('/tmp/vendor-registry.json')); assert r['launch_authorized'] is False and r['source']['tracked_games'] == 1167"
+      - name: Verify the diagnostic is read-only
+        run: |
+          python scripts/nexaos_anticheat_preflight.py --json > /tmp/nexaos-eac-preflight.json || test "$?" -eq 1
+          python -c "import json; r=json.load(open('/tmp/nexaos-eac-preflight.json')); assert r['read_only'] is True and r['launch_authorized'] is False"

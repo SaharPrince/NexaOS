@@ -1,10 +1,11 @@
 use crate::{
-    allocate_image_buffer, apply_base_relocations, inspect, plan_base_relocations,
-    plan_image_layout, populate_image_buffer, resolve_imports, validate_iat_patch_plan,
-    ExportCatalogue, IatPatchPlan, IatPatchPlanError, IatPatchPlanLimits, ImageAllocationError,
-    ImageAllocator, ImageBuffer, ImageLayoutError, ImageLayoutLimits, ImportResolutionError,
-    ImportResolutionLimits, PeError, RelocationApplyError, RelocationPlanError,
-    RelocationPlanLimits,
+    allocate_image_buffer, apply_base_relocations, bind_image_imports, inspect,
+    plan_base_relocations, plan_image_layout, populate_image_buffer, resolve_imports,
+    resolve_imports_with_api_sets, validate_iat_patch_plan, ApiSetSchemaV6, ExportCatalogue,
+    IatBindingError, IatBindingLimits, IatPatchPlan, IatPatchPlanError, IatPatchPlanLimits,
+    ImageAllocationError, ImageAllocator, ImageBuffer, ImageLayoutError, ImageLayoutLimits,
+    ImportResolutionError, ImportResolutionLimits, LoadedModule, PeError, RelocationApplyError,
+    RelocationPlanError, RelocationPlanLimits,
 };
 use std::fmt;
 
@@ -94,13 +95,17 @@ fn stage_error(
     ImagePreparationError { stage, cause }
 }
 
-/// Explicit inputs and resource budgets for preparing one PE32+ AMD64 image.
+/// Explicit inputs and resource budgets for preparing one PE32 x86 or PE32+ AMD64 image.
 ///
 /// The input bytes are borrowed and are parsed and populated from this same
 /// immutable slice. The export catalogue is caller-owned and is never
 /// populated by host DLL discovery.
 pub struct ImagePreparationRequest<'a> {
     pub input: &'a [u8],
+    /// Importing executable/module name used for importer-specific API-set host selection.
+    pub importing_module: Option<&'a str>,
+    /// Caller-supplied API Set namespace schema. None uses ordinary DLL import names.
+    pub api_set_schema: Option<&'a ApiSetSchemaV6>,
     pub requested_image_base: u64,
     pub layout_limits: ImageLayoutLimits,
     pub max_image_size: u64,
@@ -112,9 +117,9 @@ pub struct ImagePreparationRequest<'a> {
 
 /// Fully prepared, still non-executable image data.
 ///
-/// The image buffer is private and can only be observed through a read-only
-/// slice. Import targets remain symbolic module/RVA pairs; no IAT values or
-/// process addresses are written or exposed.
+/// The image buffer is private and is exposed through a read-only slice.
+/// Import targets remain symbolic until bind_imports receives explicit
+/// caller-verified module bases; binding never marks this buffer executable.
 #[derive(Debug)]
 pub struct PreparedImage {
     image: ImageBuffer,
@@ -147,6 +152,22 @@ impl PreparedImage {
         &self.iat_patch_plan
     }
 
+    /// Bind the prepared image's imports using the actual module bases supplied
+    /// by the caller after those dependencies have been loaded and validated.
+    /// The write is failure-atomic and does not make the image executable.
+    pub fn bind_imports(
+        &mut self,
+        loaded_modules: &[LoadedModule],
+        limits: IatBindingLimits,
+    ) -> Result<(), IatBindingError> {
+        bind_image_imports(
+            &mut self.image,
+            &self.iat_patch_plan,
+            loaded_modules,
+            limits,
+        )
+    }
+
     pub fn len(&self) -> usize {
         self.image.len()
     }
@@ -156,8 +177,8 @@ impl PreparedImage {
     }
 }
 
-/// Construct a bounded, non-executable PE32+ AMD64 image as one failure-atomic
-/// operation. No partially populated image escapes if any stage fails.
+/// Construct a bounded, non-executable PE32 x86 or PE32+ AMD64 image as one
+/// failure-atomic operation. No partially populated image escapes if any stage fails.
 pub fn prepare_image(
     request: ImagePreparationRequest<'_>,
     allocator: &mut impl ImageAllocator,
@@ -184,11 +205,21 @@ pub fn prepare_image(
     // Resolve and validate imports before allocating the image. These stages
     // depend only on parsed metadata, the caller-owned catalogue, and the
     // planned image size, so invalid imports must not consume image memory.
-    let imports = resolve_imports(
-        &report.import_metadata,
-        request.export_catalogue,
-        request.import_limits,
-    )
+    let imports = if let Some(api_sets) = request.api_set_schema {
+        resolve_imports_with_api_sets(
+            request.importing_module.unwrap_or(""),
+            &report.import_metadata,
+            request.export_catalogue,
+            api_sets,
+            request.import_limits,
+        )
+    } else {
+        resolve_imports(
+            &report.import_metadata,
+            request.export_catalogue,
+            request.import_limits,
+        )
+    }
     .map_err(|error| {
         stage_error(
             ImagePreparationStage::ResolveImports,
@@ -265,6 +296,65 @@ mod tests {
         ParsedExportDirectory, SystemImageAllocator,
     };
 
+    fn pe32() -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x400];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        let coff = 0x84;
+        bytes[coff..coff + 2].copy_from_slice(&0x014cu16.to_le_bytes());
+        bytes[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes());
+        bytes[coff + 16..coff + 18].copy_from_slice(&0xe0u16.to_le_bytes());
+        let optional = coff + 20;
+        bytes[optional..optional + 2].copy_from_slice(&0x10bu16.to_le_bytes());
+        bytes[optional + 16..optional + 20].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[optional + 28..optional + 32].copy_from_slice(&0x0040_0000u32.to_le_bytes());
+        bytes[optional + 32..optional + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[optional + 36..optional + 40].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[optional + 56..optional + 60].copy_from_slice(&0x2000u32.to_le_bytes());
+        bytes[optional + 60..optional + 64].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[optional + 68..optional + 70].copy_from_slice(&3u16.to_le_bytes());
+        bytes[optional + 92..optional + 96].copy_from_slice(&16u32.to_le_bytes());
+        let section = optional + 0xe0;
+        bytes[section..section + 5].copy_from_slice(b".text");
+        bytes[section + 8..section + 12].copy_from_slice(&0x100u32.to_le_bytes());
+        bytes[section + 12..section + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[section + 16..section + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[section + 20..section + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[0x300..0x400].fill(0xA5);
+        bytes
+    }
+
+    fn pe32_with_one_highlow_relocation() -> Vec<u8> {
+        let mut bytes = pe32();
+        let relocation_dir = 0x98 + 96 + 5 * 8;
+        bytes[relocation_dir..relocation_dir + 4].copy_from_slice(&0x1100u32.to_le_bytes());
+        bytes[relocation_dir + 4..relocation_dir + 8].copy_from_slice(&10u32.to_le_bytes());
+        bytes[0x280..0x284].copy_from_slice(&0x0040_1234u32.to_le_bytes());
+        bytes[0x300..0x304].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[0x304..0x308].copy_from_slice(&10u32.to_le_bytes());
+        bytes[0x308..0x30a].copy_from_slice(&0x3080u16.to_le_bytes());
+        bytes
+    }
+
+    fn pe32_with_one_import_and_highlow_relocation() -> Vec<u8> {
+        let mut bytes = pe32_with_one_highlow_relocation();
+        let import_dir = 0x98 + 96 + 8;
+        bytes[import_dir..import_dir + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[import_dir + 4..import_dir + 8].copy_from_slice(&40u32.to_le_bytes());
+        bytes[0x200..0x204].copy_from_slice(&0x1040u32.to_le_bytes());
+        bytes[0x20c..0x210].copy_from_slice(&0x1030u32.to_le_bytes());
+        bytes[0x210..0x214].copy_from_slice(&0x1050u32.to_le_bytes());
+        bytes[0x230..0x23d].copy_from_slice(b"KERNEL32.dll\0");
+        bytes[0x240..0x244].copy_from_slice(&0x1060u32.to_le_bytes());
+        bytes[0x244..0x248].copy_from_slice(&0u32.to_le_bytes());
+        bytes[0x260..0x26d].copy_from_slice(&[
+            0, 0, b'E', b'x', b'i', b't', b'P', b'r', b'o', b'c', b'e', b's', b's',
+        ]);
+        bytes[0x26d] = 0;
+        bytes
+    }
+
     fn pe64() -> Vec<u8> {
         let mut bytes = vec![0u8; 0x400];
         bytes[0..2].copy_from_slice(b"MZ");
@@ -318,6 +408,55 @@ mod tests {
         bytes
     }
 
+    fn pe64_with_api_set_import() -> Vec<u8> {
+        let mut bytes = pe64_with_one_import();
+        bytes[0x20c..0x210].copy_from_slice(&0x1070u32.to_le_bytes());
+        let contract_name = b"api-ms-win-core-file-l1-2-0.dll\0";
+        bytes[0x270..0x270 + contract_name.len()].copy_from_slice(contract_name);
+        bytes
+    }
+
+    fn api_set_schema_v6() -> ApiSetSchemaV6 {
+        const HEADER: usize = 28;
+        const ENTRY: usize = 24;
+        const HASH: usize = 8;
+        const VALUE: usize = 20;
+
+        fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+
+        fn append_utf16(bytes: &mut Vec<u8>, value: &str) -> (u32, u32) {
+            let offset = u32::try_from(bytes.len()).unwrap();
+            for word in value.encode_utf16() {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            (offset, u32::try_from(bytes.len()).unwrap() - offset)
+        }
+
+        let mut bytes = vec![0u8; HEADER + ENTRY + HASH + VALUE];
+        let contract = append_utf16(&mut bytes, "api-ms-win-core-file-l1-2-0");
+        let host = append_utf16(&mut bytes, "kernelbase.dll");
+        write_u32(&mut bytes, 0, 6);
+        write_u32(&mut bytes, 12, 1);
+        write_u32(&mut bytes, 16, HEADER as u32);
+        write_u32(&mut bytes, 20, (HEADER + ENTRY) as u32);
+        write_u32(&mut bytes, 24, 31);
+        let entry = HEADER;
+        write_u32(&mut bytes, entry + 4, contract.0);
+        write_u32(&mut bytes, entry + 8, contract.1);
+        write_u32(&mut bytes, entry + 12, contract.1);
+        write_u32(&mut bytes, entry + 16, (HEADER + ENTRY + HASH) as u32);
+        write_u32(&mut bytes, entry + 20, 1);
+        write_u32(&mut bytes, HEADER + ENTRY + 4, 0);
+        let value = HEADER + ENTRY + HASH;
+        write_u32(&mut bytes, value + 12, host.0);
+        write_u32(&mut bytes, value + 16, host.1);
+        let size = u32::try_from(bytes.len()).unwrap();
+        write_u32(&mut bytes, 4, size);
+        ApiSetSchemaV6::parse(&bytes).unwrap()
+    }
+
     fn pe64_with_one_dir64_relocation() -> Vec<u8> {
         let mut bytes = pe64();
         bytes[0x190..0x194].copy_from_slice(&0x200u32.to_le_bytes());
@@ -334,12 +473,12 @@ mod tests {
         bytes
     }
 
-    fn catalogue_with_exit_process() -> ExportCatalogue {
+    fn catalogue_with_host_module(name: &str) -> ExportCatalogue {
         ExportCatalogue::new(
             vec![ExportModule {
-                name: "KERNEL32.dll".into(),
+                name: name.into(),
                 directory: ParsedExportDirectory {
-                    module_name: Some("KERNEL32.dll".into()),
+                    module_name: Some(name.into()),
                     ordinal_base: 1,
                     functions: vec![ExportFunctionSlot {
                         ordinal: 1,
@@ -358,6 +497,10 @@ mod tests {
         .unwrap()
     }
 
+    fn catalogue_with_exit_process() -> ExportCatalogue {
+        catalogue_with_host_module("KERNEL32.dll")
+    }
+
     fn request<'a>(
         input: &'a [u8],
         catalogue: &'a ExportCatalogue,
@@ -365,6 +508,8 @@ mod tests {
     ) -> ImagePreparationRequest<'a> {
         ImagePreparationRequest {
             input,
+            importing_module: None,
+            api_set_schema: None,
             requested_image_base,
             layout_limits: ImageLayoutLimits {
                 max_image_size: 1024 * 1024,
@@ -514,6 +659,66 @@ mod tests {
     }
 
     #[test]
+    fn image_preparation_resolves_api_set_imports_before_iat_binding() {
+        let input = pe64_with_api_set_import();
+        let catalogue = catalogue_with_host_module("kernelbase.dll");
+        let api_sets = api_set_schema_v6();
+        let mut allocator = CountingAllocator::default();
+        let mut preparation = request(&input, &catalogue, 0x140000000);
+        preparation.importing_module = Some("application.exe");
+        preparation.api_set_schema = Some(&api_sets);
+
+        let mut prepared = prepare_image(preparation, &mut allocator).unwrap();
+
+        assert_eq!(allocator.calls, 1);
+        assert_eq!(prepared.iat_patch_plan.patches.len(), 1);
+        assert_eq!(
+            prepared.iat_patch_plan.patches[0].import_library,
+            "api-ms-win-core-file-l1-2-0.dll"
+        );
+        assert_eq!(
+            prepared.iat_patch_plan.patches[0].target_module,
+            "kernelbase.dll"
+        );
+
+        let modules = [LoadedModule {
+            name: "KERNELBASE.dll".into(),
+            base_address: 0x7ffb_0000_0000,
+            image_size: 0x20000,
+        }];
+        prepared
+            .bind_imports(&modules, IatBindingLimits::default())
+            .unwrap();
+        assert_eq!(
+            u64::from_le_bytes(prepared.image_bytes()[0x1050..0x1058].try_into().unwrap()),
+            0x7ffb_0000_1234
+        );
+    }
+
+    #[test]
+    fn prepared_image_binds_iat_only_after_verified_modules_are_supplied() {
+        let input = pe64_with_one_import();
+        let catalogue = catalogue_with_exit_process();
+        let mut allocator = CountingAllocator::default();
+        let mut prepared =
+            prepare_image(request(&input, &catalogue, 0x140000000), &mut allocator).unwrap();
+        let modules = [crate::LoadedModule {
+            name: "KERNEL32.dll".into(),
+            base_address: 0x7ffb_0000_0000,
+            image_size: 0x20000,
+        }];
+
+        prepared
+            .bind_imports(&modules, crate::IatBindingLimits::default())
+            .unwrap();
+
+        assert_eq!(
+            u64::from_le_bytes(prepared.image_bytes()[0x1050..0x1058].try_into().unwrap()),
+            0x7ffb_0000_1234
+        );
+    }
+
+    #[test]
     fn unresolved_import_is_rejected_before_image_allocation() {
         let input = pe64_with_one_import();
         let catalogue = ExportCatalogue::new(Vec::new(), ExportCatalogueLimits::default()).unwrap();
@@ -546,6 +751,58 @@ mod tests {
             ImagePreparationCause::IatValidation(_)
         ));
         assert_eq!(allocator.calls, 0);
+    }
+
+    #[test]
+    fn prepares_and_rebases_pe32_x86_with_highlow_relocations() {
+        let input = pe32_with_one_highlow_relocation();
+        let catalogue = ExportCatalogue::new(Vec::new(), ExportCatalogueLimits::default()).unwrap();
+        let mut allocator = CountingAllocator::default();
+
+        let prepared =
+            prepare_image(request(&input, &catalogue, 0x0050_0000), &mut allocator).unwrap();
+
+        assert_eq!(allocator.calls, 1);
+        assert_eq!(prepared.preferred_image_base, 0x0040_0000);
+        assert_eq!(prepared.requested_image_base, 0x0050_0000);
+        assert_eq!(
+            u32::from_le_bytes(prepared.image_bytes()[0x1080..0x1084].try_into().unwrap()),
+            0x0050_1234
+        );
+        assert_eq!(
+            &prepared.image_bytes()[0x1084..0x1090],
+            &input[0x284..0x290]
+        );
+    }
+
+    #[test]
+    fn pe32_preparation_resolves_imports_rebases_and_binds_four_byte_iat() {
+        let input = pe32_with_one_import_and_highlow_relocation();
+        let catalogue = catalogue_with_exit_process();
+        let mut allocator = CountingAllocator::default();
+        let mut prepared =
+            prepare_image(request(&input, &catalogue, 0x0050_0000), &mut allocator).unwrap();
+
+        assert_eq!(prepared.iat_patch_plan.patches.len(), 1);
+        assert_eq!(prepared.iat_patch_plan.patches[0].pointer_width, 4);
+        assert_eq!(prepared.iat_patch_plan.patches[0].iat_rva, 0x1050);
+        assert_eq!(
+            u32::from_le_bytes(prepared.image_bytes()[0x1080..0x1084].try_into().unwrap()),
+            0x0050_1234
+        );
+
+        let modules = [LoadedModule {
+            name: "KERNEL32.dll".into(),
+            base_address: 0x7000_0000,
+            image_size: 0x10000,
+        }];
+        prepared
+            .bind_imports(&modules, IatBindingLimits::default())
+            .unwrap();
+        assert_eq!(
+            u32::from_le_bytes(prepared.image_bytes()[0x1050..0x1054].try_into().unwrap()),
+            0x7000_1234
+        );
     }
 
     #[test]

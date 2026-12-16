@@ -1,0 +1,76 @@
+diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -424,7 +424,7 @@
+ static HRESULT create_local_service(REFCLSID rclsid)
+ {
+     HRESULT hr;
+-    WCHAR buf[CHARS_IN_GUID];
++    WCHAR *service_name = NULL;
+     HKEY hkey;
+     LONG r;
+     DWORD type, sz;
+@@ -436,12 +436,31 @@
+         return hr;
+ 
+     /* read the LocalService and ServiceParameters values from the AppID key */
+-    sz = sizeof buf;
+-    r = RegQueryValueExW(hkey, L"LocalService", NULL, &type, (LPBYTE)buf, &sz);
+-    if (r == ERROR_SUCCESS && type == REG_SZ)
++    sz = 0;
++    r = RegQueryValueExW(hkey, L"LocalService", NULL, &type, NULL, &sz);
++    if (r == ERROR_SUCCESS && type == REG_SZ && sz >= sizeof(WCHAR) &&
++        !(sz % sizeof(WCHAR)) && sz <= 1024 * 1024)
+     {
++        DWORD allocated_size = sz;
+         DWORD num_args = 0;
+         LPWSTR args[1] = { NULL };
++
++        /* LocalService is a service name, not a GUID; size it from the registry. */
++        service_name = calloc(1, allocated_size + sizeof(WCHAR));
++        if (!service_name)
++        {
++            hr = E_OUTOFMEMORY;
++            goto done;
++        }
++        r = RegQueryValueExW(hkey, L"LocalService", NULL, &type, (LPBYTE)service_name, &sz);
++        if (r != ERROR_SUCCESS || type != REG_SZ || sz < sizeof(WCHAR) ||
++            sz > allocated_size || (sz % sizeof(WCHAR)))
++        {
++            WARN("Failed to read LocalService value, error %ld\n", r);
++            hr = REGDB_E_CLASSNOTREG;
++            goto done;
++        }
++        service_name[sz / sizeof(WCHAR)] = L'\0';
+ 
+         /*
+          * FIXME: I'm not really sure how to deal with the service parameters.
+@@ -455,19 +474,24 @@
+         if (r == ERROR_SUCCESS && type == REG_SZ && sz)
+         {
+             args[0] = calloc(1, sz);
+-            num_args++;
+-            RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, (LPBYTE)args[0], &sz);
++            if (args[0])
++            {
++                num_args++;
++                RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, (LPBYTE)args[0], &sz);
++            }
+         }
+-        r = start_local_service(buf, num_args, (LPCWSTR *)args);
++        r = start_local_service(service_name, num_args, (LPCWSTR *)args);
+         if (r != ERROR_SUCCESS)
+             hr = REGDB_E_CLASSNOTREG; /* FIXME: check retval */
+         free(args[0]);
+     }
+     else
+     {
+-        WARN("No LocalService value\n");
++        WARN("No valid LocalService value, registry status %ld\n", r);
+         hr = REGDB_E_CLASSNOTREG; /* FIXME: check retval */
+     }
++done:
++    free(service_name);
+     RegCloseKey(hkey);
+ 
+     return hr;
