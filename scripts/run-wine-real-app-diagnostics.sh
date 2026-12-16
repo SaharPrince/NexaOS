@@ -646,14 +646,14 @@ expressions = (
     "rec->ExceptionAddress",
     "rec->ExceptionInformation[0]",
     "rec->ExceptionInformation[1]",
-    "xcontext->Rip",
-    "xcontext->Rsp",
-    "xcontext->Rbp",
-    "xcontext->Rax",
-    "xcontext->Rcx",
-    "xcontext->Rdx",
-    "xcontext->R8",
-    "xcontext->R9",
+    "xcontext->c.Rip",
+    "xcontext->c.Rsp",
+    "xcontext->c.Rbp",
+    "xcontext->c.Rax",
+    "xcontext->c.Rcx",
+    "xcontext->c.Rdx",
+    "xcontext->c.R8",
+    "xcontext->c.R9",
 )
 for expression in expressions:
     try:
@@ -699,6 +699,7 @@ try:
             print("NEXAOS_FAULT_COMMAND_UNAVAILABLE {} ({})".format(command, exc))
 except Exception as exc:
     print("NEXAOS_FAULT_ADDRESS_UNAVAILABLE ({})".format(exc))
+mappings = None
 try:
     mappings = gdb.execute("info proc mappings", to_string=True)
     print("NEXAOS_PROCESS_MAPPINGS_BEGIN")
@@ -710,6 +711,41 @@ try:
             stream.write(mappings)
 except Exception as exc:
     print("NEXAOS_PROCESS_MAPPINGS_UNAVAILABLE ({})".format(exc))
+try:
+    import re
+    rsp = int(gdb.parse_and_eval("xcontext->c.Rsp"))
+    if mappings is None:
+        raise RuntimeError("process mappings are unavailable")
+    rows = []
+    pattern = re.compile(r"^\\s*(0x[0-9a-fA-F]+)\\s+(0x[0-9a-fA-F]+)\\s+\\S+\\s+\\S+\\s+(\\S+)")
+    for line in mappings.splitlines():
+        match = pattern.match(line)
+        if match:
+            rows.append((int(match.group(1), 16), int(match.group(2), 16), match.group(3)))
+    current = next((row for row in rows if row[0] <= rsp < row[1]), None)
+    if current is None:
+        raise RuntimeError("Windows RSP 0x{:x} is not inside a mapped range".format(rsp))
+    if "r" not in current[2] or "w" not in current[2]:
+        stack_mapping = next((row for row in rows if row[0] == current[1] and "r" in row[2] and "w" in row[2]), None)
+        if stack_mapping is None:
+            raise RuntimeError("no adjacent readable/writable stack mapping follows the RSP guard range")
+        low, high = stack_mapping[0], stack_mapping[1]
+        mapping_kind = "guard-following"
+    else:
+        low, high = rsp, current[1]
+        mapping_kind = "RSP-containing"
+    length = high - low
+    if low <= 0 or length <= 0 or length > 16 * 1024 * 1024:
+        raise RuntimeError("derived Windows stack range is invalid or exceeds the 16 MiB cap")
+    dump_path = os.environ.get("NEXAOS_WINDOWS_STACK_DUMP")
+    if not dump_path:
+        raise RuntimeError("NEXAOS_WINDOWS_STACK_DUMP is not set")
+    data = gdb.selected_inferior().read_memory(low, length).tobytes()
+    with open(dump_path, "wb") as output:
+        output.write(data)
+    print("NEXAOS_WINDOWS_STACK_DUMP_STATUS=CAPTURED kind={} rsp=0x{:x} start=0x{:x} end=0x{:x} bytes={}".format(mapping_kind, rsp, low, high, len(data)))
+except Exception as exc:
+    print("NEXAOS_WINDOWS_STACK_DUMP_STATUS=UNAVAILABLE ({})".format(exc))
 end
     printf "NEXAOS_WINDOWS_EXCEPTION_CONTEXT_END\n"
     quit
@@ -732,6 +768,7 @@ GDB
       NEXAOS_NATIVE_STACK_DUMP="$native_dir/windows-thread-stack.bin" \
       NEXAOS_EXCEPTION_CONTEXT_DUMP="$native_dir/windows-exception-context.bin" \
       NEXAOS_EXCEPTION_RECORD_DUMP="$native_dir/windows-exception-record.bin" \
+      NEXAOS_WINDOWS_STACK_DUMP="$native_dir/windows-thread-stack.bin" \
       NEXAOS_PROCESS_MAPPINGS="$native_dir/process-mappings.txt" \
       NEXAOS_FAULT_INSTRUCTION="$native_dir/fault-instruction.txt" \
       timeout --signal=TERM --kill-after=5s 120s \
