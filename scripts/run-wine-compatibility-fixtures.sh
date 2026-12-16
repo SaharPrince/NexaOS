@@ -869,6 +869,9 @@ EOF
 run_real_app_chrome() {
     local label="$1" prefix="$2" architecture="$3" suffix="$4"
     local installer="$REAL_APP_DIR/googlechromestandaloneenterprise64.msi"
+    local status_file="$REAL_APP_DIR/chrome-enterprise-msi-status.txt"
+    local expected_msi_sha256="c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a"
+    local actual_msi_sha256=""
     local app_path=""
     local work_dir="$prefix/drive_c/NexaOSCompat"
     local smoke_page="$work_dir/chrome-smoke.html"
