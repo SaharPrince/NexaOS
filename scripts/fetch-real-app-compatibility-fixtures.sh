@@ -122,10 +122,14 @@ if [[ "$(stat -c '%s' "$OUTPUT_DIR/KeePass-2.62.zip")" != "2903148" ]]; then
     exit 1
 fi
 
-# Google documents the Chrome Enterprise MSI as the Windows deployment
-# package. The stable-channel URL moves, so validate the Google LLC
-# Authenticode identity and record the exact SHA-256 for each CI run.
+# Chrome's stable-channel MSI URL is mutable. Authenticode proves the
+# publisher identity, but it does not make a moving binary reproducible.
+# Keep the last approved test payload pinned; never execute a new hash by
+# silently accepting the current stable-channel download.
 CHROME_MSI="$TEMP_DIR/googlechromestandaloneenterprise64.msi"
+CHROME_STATUS_FILE="$OUTPUT_DIR/chrome-enterprise-msi-status.txt"
+EXPECTED_CHROME_MSI_SHA256="c91b7ae1978271471c109e5e6b7ca76780b2e61d2e2da1620f4bb45b5a1aad1a"
+rm -f -- "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi" "$CHROME_STATUS_FILE"
 curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
     --connect-timeout 20 --max-time 600 \
     "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi" \
@@ -140,10 +144,31 @@ if (( CHROME_MSI_SIZE < 64 * 1024 * 1024 )); then
     exit 1
 fi
 CHROME_SIGNATURE_OUTPUT="$(verify_authenticode "$CHROME_MSI" "Google LLC" "Google Chrome Enterprise MSI")" || exit 1
-install -m 0644 -- "$CHROME_MSI" "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi"
-printf 'Verified Google Chrome Enterprise MSI: %s bytes; SHA-256 %s\n' \
-    "$CHROME_MSI_SIZE" "$(sha256sum "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi" | awk '{print $1}')"
-
+ACTUAL_CHROME_MSI_SHA256="$(sha256sum "$CHROME_MSI" | awk '{print $1}')"
+if [[ "$ACTUAL_CHROME_MSI_SHA256" == "$EXPECTED_CHROME_MSI_SHA256" ]]; then
+    install -m 0644 -- "$CHROME_MSI" "$OUTPUT_DIR/googlechromestandaloneenterprise64.msi"
+    {
+        printf 'STATUS=VERIFIED\n'
+        printf 'SIGNER=Google LLC\n'
+        printf 'EXPECTED_SHA256=%s\n' "$EXPECTED_CHROME_MSI_SHA256"
+        printf 'ACTUAL_SHA256=%s\n' "$ACTUAL_CHROME_MSI_SHA256"
+        printf 'SIZE_BYTES=%s\n' "$CHROME_MSI_SIZE"
+    } > "$CHROME_STATUS_FILE"
+    printf 'Verified pinned Google Chrome Enterprise MSI: %s bytes; SHA-256 %s\n' \
+        "$CHROME_MSI_SIZE" "$ACTUAL_CHROME_MSI_SHA256"
+else
+    {
+        printf 'STATUS=SKIPPED_UNPINNED\n'
+        printf 'SIGNER=Google LLC\n'
+        printf 'EXPECTED_SHA256=%s\n' "$EXPECTED_CHROME_MSI_SHA256"
+        printf 'ACTUAL_SHA256=%s\n' "$ACTUAL_CHROME_MSI_SHA256"
+        printf 'SIZE_BYTES=%s\n' "$CHROME_MSI_SIZE"
+    } > "$CHROME_STATUS_FILE"
+    printf 'SKIP Chrome Enterprise MSI: Google-signed moving URL returned an unpinned binary.\n'
+    printf 'Expected SHA-256: %s\nActual SHA-256:   %s\n' \
+        "$EXPECTED_CHROME_MSI_SHA256" "$ACTUAL_CHROME_MSI_SHA256"
+    printf 'The MSI was not staged and will not be executed.\n'
+fi
 
 # Mozilla's official stable-channel x64 MSI is a moving release URL.
 # Verify Authenticode signer identity and record the exact SHA-256 per run.
