@@ -772,7 +772,7 @@ try:
             preferred_base = struct.unpack_from("<Q", optional_header, 24)[0]
             image_size = struct.unpack_from("<I", optional_header, 56)[0]
             directory_count = struct.unpack_from("<I", optional_header, 108)[0]
-            if directory_count <= 3 or optional_size < 136:
+            if directory_count <= 3 or optional_size < 144:
                 raise RuntimeError("Code.exe has no PE exception data directory")
             exception_rva, exception_size = struct.unpack_from("<II", optional_header, 112 + 3 * 8)
             if exception_rva == 0 or exception_size < 12 or exception_size > 32 * 1024 * 1024:
