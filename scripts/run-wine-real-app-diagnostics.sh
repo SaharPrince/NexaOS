@@ -717,11 +717,11 @@ try:
     if mappings is None:
         raise RuntimeError("process mappings are unavailable")
     rows = []
-    pattern = re.compile(r"^\s*(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+\S+\s+\S+\s+(\S+)")
+    pattern = re.compile(r"^\s*(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+\S+\s+\S+\s+(\S+)(?:\s+(.*))?$")
     for line in mappings.splitlines():
         match = pattern.match(line)
         if match:
-            rows.append((int(match.group(1), 16), int(match.group(2), 16), match.group(3)))
+            rows.append((int(match.group(1), 16), int(match.group(2), 16), match.group(3), (match.group(4) or "").strip()))
     current = next((row for row in rows if row[0] <= rsp < row[1]), None)
     if current is None:
         raise RuntimeError("Windows RSP 0x{:x} is not inside a mapped range".format(rsp))
@@ -744,6 +744,87 @@ try:
     with open(dump_path, "wb") as output:
         output.write(data)
     print("NEXAOS_WINDOWS_STACK_DUMP_STATUS=CAPTURED kind={} rsp=0x{:x} start=0x{:x} end=0x{:x} bytes={}".format(mapping_kind, rsp, low, high, len(data)))
+
+    # The Wine 10 stack-overflow investigation needs the actual repeated
+    # Electron return-address chain, not just a count of one historical RVA.
+    # Keep this analysis read-only, bounded to the pinned Code.exe image, and
+    # limited to the top 12 recurring addresses.
+    try:
+        import collections
+        import struct
+        code_map = next((row for row in rows if row[3].replace("\\", "/").lower().endswith("/code.exe")), None)
+        if code_map is None:
+            raise RuntimeError("Code.exe file-backed mapping was not found")
+        code_path = code_map[3]
+        with open(code_path, "rb") as image_file:
+            image_file.seek(0x3c)
+            pe_offset = struct.unpack("<I", image_file.read(4))[0]
+            image_file.seek(pe_offset)
+            if image_file.read(4) != b"PE\\0\\0":
+                raise RuntimeError("mapped Code.exe has no valid PE signature")
+            image_file.seek(pe_offset + 24 + 56)
+            image_size = struct.unpack("<I", image_file.read(4))[0]
+        code_base = code_map[0]
+        if image_size <= 0 or image_size > 2 * 1024 * 1024 * 1024:
+            raise RuntimeError("Code.exe PE image size is outside the 2 GiB safety bound")
+        code_end = code_base + image_size
+        executable_ranges = [(row[0], row[1]) for row in rows
+                             if "x" in row[2] and code_base <= row[0] < code_end]
+        if not executable_ranges:
+            raise RuntimeError("Code.exe executable mappings were not found")
+        counts = collections.Counter()
+        positions = collections.defaultdict(list)
+        scanned_words = 0
+        for offset in range(0, len(data) - 7, 8):
+            value = struct.unpack_from("<Q", data, offset)[0]
+            if code_base <= value < code_end and any(start <= value < end for start, end in executable_ranges):
+                counts[value] += 1
+                if len(positions[value]) < 12:
+                    positions[value].append(offset)
+            scanned_words += 1
+        report = [
+            "STACK_RETURN_ADDRESS_ANALYSIS=complete",
+            "CODE_EXE_PATH={}".format(code_path),
+            "CODE_EXE_BASE=0x{:x}".format(code_base),
+            "CODE_EXE_SIZE=0x{:x}".format(image_size),
+            "CODE_EXE_EXECUTABLE_RANGES={}".format(len(executable_ranges)),
+            "STACK_BYTES={}".format(len(data)),
+            "ALIGNED_QWORDS_SCANNED={}".format(scanned_words),
+            "RECURRING_CODE_RETURN_ADDRESSES={}".format(len(counts)),
+        ]
+        candidates = [(address, count) for address, count in counts.most_common(12) if count >= 8]
+        for index, (address, count) in enumerate(candidates, 1):
+            offsets = positions[address]
+            strides = [offsets[i + 1] - offsets[i] for i in range(len(offsets) - 1)]
+            report.append("CANDIDATE_{} address=0x{:x} count={} first_offsets={} first_strides={}".format(
+                index, address, count,
+                ",".join("0x{:x}".format(value) for value in offsets[:8]),
+                ",".join("0x{:x}".format(value) for value in strides[:7])))
+            try:
+                symbol = gdb.execute("info symbol 0x{:x}".format(address - 1), to_string=True).strip()
+                report.append("SYMBOL_{} {}".format(index, symbol))
+            except Exception as exc:
+                report.append("SYMBOL_{} unavailable: {}".format(index, exc))
+            try:
+                start = max(address - 0x30, executable_ranges[0][0])
+                disassembly = gdb.execute("x/12i 0x{:x}".format(start), to_string=True).strip()
+                report.append("DISASSEMBLY_{}_BEGIN".format(index))
+                report.append(disassembly)
+                report.append("DISASSEMBLY_{}_END".format(index))
+            except Exception as exc:
+                report.append("DISASSEMBLY_{} unavailable: {}".format(index, exc))
+        report_text = "\\n".join(report) + "\\n"
+        if len(report_text) > 65536:
+            report_text = report_text[:65536] + "\\nANALYSIS_OUTPUT_TRUNCATED_AT_65536_BYTES\\n"
+        analysis_path = os.environ.get("NEXAOS_STACK_RETURN_ADDRESS_ANALYSIS")
+        if analysis_path:
+            with open(analysis_path, "w", encoding="utf-8") as analysis_file:
+                analysis_file.write(report_text)
+        print("NEXAOS_STACK_RETURN_ADDRESS_ANALYSIS_BEGIN")
+        print(report_text)
+        print("NEXAOS_STACK_RETURN_ADDRESS_ANALYSIS_END")
+    except Exception as exc:
+        print("NEXAOS_STACK_RETURN_ADDRESS_ANALYSIS=unavailable ({})".format(exc))
 except Exception as exc:
     print("NEXAOS_WINDOWS_STACK_DUMP_STATUS=UNAVAILABLE ({})".format(exc))
 end
@@ -769,6 +850,7 @@ GDB
       NEXAOS_EXCEPTION_CONTEXT_DUMP="$native_dir/windows-exception-context.bin" \
       NEXAOS_EXCEPTION_RECORD_DUMP="$native_dir/windows-exception-record.bin" \
       NEXAOS_WINDOWS_STACK_DUMP="$native_dir/windows-thread-stack.bin" \
+      NEXAOS_STACK_RETURN_ADDRESS_ANALYSIS="$native_dir/stack-return-address-disassembly.txt" \
       NEXAOS_PROCESS_MAPPINGS="$native_dir/process-mappings.txt" \
       NEXAOS_FAULT_INSTRUCTION="$native_dir/fault-instruction.txt" \
       timeout --signal=TERM --kill-after=5s 120s \
