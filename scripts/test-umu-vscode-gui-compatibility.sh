@@ -182,7 +182,8 @@ HELPER_WIN="Z:${HELPER//\//\\}"
 CODE_WIN='C:\NexaOSCompat\real-apps\vscode-stable-x64\Code.exe'
 DOC_WIN='C:\NexaOSCompat\vscode-smoke.txt'
 
-export STEAM_COMPAT_INSTALL_PATH="$APP_DEST"
+# UMU launches the helper from the host temp directory; the inner Code.exe is created by the helper.
+export STEAM_COMPAT_INSTALL_PATH="$TEMP_DIR"
 export NEXAOS_VSCODE_AB_DIAGNOSTICS=1
 export NEXAOS_VSCODE_AB_SOAK_SECONDS=55
 export NEXAOS_WINDOW_DIAGNOSTIC_HOLD_MS=1000
