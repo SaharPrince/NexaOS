@@ -886,7 +886,29 @@ run_real_app_chrome() {
 
     TOTAL=$((TOTAL + 1))
     if [[ ! -f "$installer" || -L "$installer" || ! -s "$installer" ]]; then
-        printf 'FAIL: %s Google Chrome Enterprise MSI is missing or invalid\n' "$label" >&2
+        # Only an explicit skip record from the signed-download stage may
+        # waive this application test. An unexpected missing file is failure.
+        if [[ ! -e "$installer" && ! -L "$installer" && -f "$status_file" && ! -L "$status_file" ]] \
+            && grep -Fxq 'STATUS=SKIPPED_UNPINNED' "$status_file" \
+            && grep -Fxq 'SIGNER=Google LLC' "$status_file" \
+            && grep -Fxq "EXPECTED_SHA256=$expected_msi_sha256" "$status_file" \
+            && grep -Eq '^ACTUAL_SHA256=[0-9a-f]{64}$' "$status_file"; then
+            actual_msi_sha256="$(sed -n 's/^ACTUAL_SHA256=//p' "$status_file")"
+            if [[ "$actual_msi_sha256" != "$expected_msi_sha256" ]]; then
+                SKIPPED=$((SKIPPED + 1))
+                printf 'SKIP: %s Google Chrome Enterprise MSI has a verified Google LLC signature but an unpinned SHA-256 (%s); approved payload unavailable.\n' \
+                    "$label" "$actual_msi_sha256"
+                return 0
+            fi
+        fi
+        printf 'FAIL: %s Google Chrome Enterprise MSI is missing or invalid without a valid unpinned-download skip record\n' "$label" >&2
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+    actual_msi_sha256="$(sha256sum "$installer" | awk '{print $1}')"
+    if [[ "$actual_msi_sha256" != "$expected_msi_sha256" ]]; then
+        printf 'FAIL: %s Chrome Enterprise MSI SHA-256 mismatch; refusing to execute unpinned installer (expected=%s actual=%s)\n' \
+            "$label" "$expected_msi_sha256" "$actual_msi_sha256" >&2
         FAILED=$((FAILED + 1))
         return 1
     fi
