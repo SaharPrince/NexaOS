@@ -666,6 +666,32 @@ int main(int argc, char **argv) {
                 search.empty_title_window_class ? search.empty_title_window_class : "(unexpected)");
     }
 
+    /* Record HWND/PID/image/style while the target window is still alive. */
+    report_window_snapshot("matched_before_close", search.result);
+    {
+        char hold_text[16];
+        DWORD hold_length = GetEnvironmentVariableA(
+            "NEXAOS_WINDOW_DIAGNOSTIC_HOLD_MS", hold_text, (DWORD)sizeof(hold_text));
+        if (hold_length > 0 && hold_length < sizeof(hold_text)) {
+            char *end_pointer = NULL;
+            unsigned long hold_ms = strtoul(hold_text, &end_pointer, 10);
+            if (end_pointer != hold_text && *end_pointer == '\0' &&
+                hold_ms >= 100UL && hold_ms <= 5000UL) {
+                fprintf(stderr,
+                        "WINDOW_DIAGNOSTIC_HOLD_BEGIN duration_ms=%lu hwnd=%p visible=%u\n",
+                        hold_ms, (void *)search.result,
+                        (unsigned int)(IsWindowVisible(search.result) ? 1U : 0U));
+                Sleep((DWORD)hold_ms);
+                fprintf(stderr,
+                        "WINDOW_DIAGNOSTIC_HOLD_END hwnd=%p is_window=%u visible=%u\n",
+                        (void *)search.result,
+                        (unsigned int)(IsWindow(search.result) ? 1U : 0U),
+                        (unsigned int)(IsWindowVisible(search.result) ? 1U : 0U));
+                report_window_snapshot("matched_after_diagnostic_hold", search.result);
+            }
+        }
+    }
+
     if (vscode_ab_diagnostics) {
         char soak_value[16];
         char *end_pointer = NULL;

@@ -133,6 +133,7 @@ jobs:
             NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
             NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
             NEXAOS_COM_PROBE_X64="$RUNNER_TEMP/com-registry-view-probe-x64.exe" \
+            NEXAOS_WINDOW_DIAGNOSTIC_HOLD_MS=2000 \
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --baseline
 
@@ -247,6 +248,7 @@ jobs:
             NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
             NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
             NEXAOS_COM_PROBE_X64="$RUNNER_TEMP/com-registry-view-probe-x64.exe" \
+            NEXAOS_WINDOW_DIAGNOSTIC_HOLD_MS=2000 \
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --compare
 
@@ -365,6 +367,7 @@ jobs:
             NEXAOS_WINDOW_HELPER="$RUNNER_TEMP/real-app-window-smoke-x64.exe" \
             NEXAOS_COM_PROBE_X86="$RUNNER_TEMP/com-registry-view-probe-x86.exe" \
             NEXAOS_COM_PROBE_X64="$RUNNER_TEMP/com-registry-view-probe-x64.exe" \
+            NEXAOS_WINDOW_DIAGNOSTIC_HOLD_MS=2000 \
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash "$GITHUB_WORKSPACE/scripts/run-wine-real-app-diagnostics.sh" --compare
 

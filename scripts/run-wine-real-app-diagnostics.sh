@@ -62,25 +62,25 @@ limit_log() {
 
 sample_processes() {
   local pid="$1" log="$2" windows="$3"
-  local properties="${windows%.log}-properties.log" sample=0 tree xid
+  local properties="${windows%.log}-properties.log" tree xid
   while kill -0 "$pid" 2>/dev/null; do
     { date -u; ps -u "$(id -un)" -o pid,ppid,stat,etime,args --forest || true; } >> "$log"
     if command -v xwininfo >/dev/null 2>&1; then
       tree="$(xwininfo -root -tree 2>&1 || true)"
       { date -u; printf '%s\n' "$tree"; } >> "$windows"
-      # A root-tree title is not proof that an X11 window is mapped.
-      if (( sample % 4 == 0 )) && command -v xprop >/dev/null 2>&1; then
+      # Capture every XID while the helper holds the matched Win32 window open.
+      # This correlates the HWND owner with X11 _NET_WM_PID and records map state.
+      if command -v xprop >/dev/null 2>&1; then
         {
           date -u
           while IFS= read -r xid; do
-            printf '\n=== X11 target window %s ===\n' "$xid"
+            printf '\n=== X11 sampled window %s ===\n' "$xid"
             xwininfo -id "$xid" 2>&1 || true
             xprop -id "$xid" WM_NAME _NET_WM_NAME WM_CLASS WM_STATE _NET_WM_PID WM_CLIENT_MACHINE WM_HINTS _NET_WM_STATE _NET_WM_WINDOW_TYPE WM_TRANSIENT_FOR 2>&1 || true
-          done < <(printf '%s\n' "$tree" | awk 'tolower($0) ~ /\("code[.]exe" "code[.]exe"\)/ { print $1 }' | grep -E '^0x[[:xdigit:]]+$' | head -n 32 || true)
+          done < <(printf '%s\n' "$tree" | awk '$1 ~ /^0x[[:xdigit:]]+$/ { print $1 }' | head -n 64)
         } >> "$properties"
       fi
     fi
-    sample=$((sample + 1))
     sleep 0.5
   done
 }
