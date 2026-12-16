@@ -633,6 +633,85 @@ except Exception as exc:
     print("NEXAOS_STACK_DUMP_STATUS=UNAVAILABLE ({})".format(exc))
     end
     printf "NEXAOS_VIRTUAL_SETUP_EXCEPTION_FRAME_END\n"
+    frame 2
+    printf "NEXAOS_WINDOWS_EXCEPTION_CONTEXT_BEGIN\n"
+    info args
+    info locals
+    python
+import gdb, os
+expressions = (
+    "rec->ExceptionCode",
+    "rec->ExceptionFlags",
+    "rec->NumberParameters",
+    "rec->ExceptionAddress",
+    "rec->ExceptionInformation[0]",
+    "rec->ExceptionInformation[1]",
+    "xcontext->Rip",
+    "xcontext->Rsp",
+    "xcontext->Rbp",
+    "xcontext->Rax",
+    "xcontext->Rcx",
+    "xcontext->Rdx",
+    "xcontext->R8",
+    "xcontext->R9",
+)
+for expression in expressions:
+    try:
+        print("NEXAOS_EXCEPTION_VALUE {}={}".format(expression, gdb.parse_and_eval(expression)))
+    except Exception as exc:
+        print("NEXAOS_EXCEPTION_VALUE {}=UNAVAILABLE ({})".format(expression, exc))
+for expression in ("*rec", "*xcontext"):
+    try:
+        print("NEXAOS_EXCEPTION_STRUCT {}={}".format(expression, gdb.parse_and_eval(expression)))
+    except Exception as exc:
+        print("NEXAOS_EXCEPTION_STRUCT {}=UNAVAILABLE ({})".format(expression, exc))
+def dump_struct(pointer_expression, size_expression, env_key):
+    try:
+        path = os.environ.get(env_key)
+        if not path:
+            raise RuntimeError(env_key + " is not set")
+        address = int(gdb.parse_and_eval(pointer_expression))
+        size = int(gdb.parse_and_eval(size_expression))
+        if address <= 0 or size <= 0 or size > 16384:
+            raise RuntimeError("invalid address or structure size")
+        data = gdb.selected_inferior().read_memory(address, size).tobytes()
+        with open(path, "wb") as output:
+            output.write(data)
+        print("NEXAOS_EXCEPTION_DUMP {} bytes={} address=0x{:x}".format(env_key, len(data), address))
+    except Exception as exc:
+        print("NEXAOS_EXCEPTION_DUMP {}=UNAVAILABLE ({})".format(env_key, exc))
+dump_struct("rec", "sizeof(*rec)", "NEXAOS_EXCEPTION_RECORD_DUMP")
+dump_struct("xcontext", "sizeof(*xcontext)", "NEXAOS_EXCEPTION_CONTEXT_DUMP")
+try:
+    fault = int(gdb.parse_and_eval("rec->ExceptionAddress"))
+    print("NEXAOS_FAULT_ADDRESS=0x{:x}".format(fault))
+    for command in ("info symbol 0x{:x}".format(fault), "x/24i 0x{:x}".format(fault)):
+        try:
+            output = gdb.execute(command, to_string=True)
+            print("NEXAOS_FAULT_DISASSEMBLY_BEGIN")
+            print(output)
+            print("NEXAOS_FAULT_DISASSEMBLY_END")
+            fault_path = os.environ.get("NEXAOS_FAULT_INSTRUCTION")
+            if fault_path and command.startswith("x/"):
+                with open(fault_path, "w", encoding="utf-8") as stream:
+                    stream.write(output)
+        except Exception as exc:
+            print("NEXAOS_FAULT_COMMAND_UNAVAILABLE {} ({})".format(command, exc))
+except Exception as exc:
+    print("NEXAOS_FAULT_ADDRESS_UNAVAILABLE ({})".format(exc))
+try:
+    mappings = gdb.execute("info proc mappings", to_string=True)
+    print("NEXAOS_PROCESS_MAPPINGS_BEGIN")
+    print(mappings)
+    print("NEXAOS_PROCESS_MAPPINGS_END")
+    mappings_path = os.environ.get("NEXAOS_PROCESS_MAPPINGS")
+    if mappings_path:
+        with open(mappings_path, "w", encoding="utf-8") as stream:
+            stream.write(mappings)
+except Exception as exc:
+    print("NEXAOS_PROCESS_MAPPINGS_UNAVAILABLE ({})".format(exc))
+end
+    printf "NEXAOS_WINDOWS_EXCEPTION_CONTEXT_END\n"
     quit
   else
     continue
@@ -651,6 +730,10 @@ GDB
       WINEDEBUG=+process,+loaddll \
       DEBUGINFOD_URLS="${DEBUGINFOD_URLS:-https://debuginfod.debian.net}" \
       NEXAOS_NATIVE_STACK_DUMP="$native_dir/windows-thread-stack.bin" \
+      NEXAOS_EXCEPTION_CONTEXT_DUMP="$native_dir/windows-exception-context.bin" \
+      NEXAOS_EXCEPTION_RECORD_DUMP="$native_dir/windows-exception-record.bin" \
+      NEXAOS_PROCESS_MAPPINGS="$native_dir/process-mappings.txt" \
+      NEXAOS_FAULT_INSTRUCTION="$native_dir/fault-instruction.txt" \
       timeout --signal=TERM --kill-after=5s 120s \
       xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
       gdb --quiet --batch -x "$native_dir/abort-thread.gdb" \
