@@ -200,7 +200,9 @@ def build_driver(profile: int, name: str, output: Path) -> None:
     print(f"Built {name} NexaOS WindowsAppRunner driver: {output}", flush=True)
 
 
-def prepare_apps(windows_c_root: Path, work_dir: Path, prefix_path: Path) -> dict[str, Path]:
+def prepare_apps(
+    windows_c_root: Path, work_dir: Path, prefix_path: Path, result_dir: Path
+) -> dict[str, Path]:
     applications_root = windows_c_root / "NexaOSCompat" / "real-apps"
     applications_root.mkdir(parents=True, exist_ok=True)
     (windows_c_root / "NexaOSCompat" / "vscode-smoke.txt").write_text(
@@ -294,16 +296,55 @@ def prepare_apps(windows_c_root: Path, work_dir: Path, prefix_path: Path) -> dic
         timeout=300,
         check=False,
     )
+    installer_log = result_dir / "notepadpp-install.log"
+    installer_log.write_text(
+        f"returncode={install_result.returncode}\n"
+        f"command={install_result.args!r}\n"
+        f"output:\n{install_result.stdout or ''}\n",
+        encoding="utf-8",
+    )
     require(
         install_result.returncode == 0,
-        "Pinned Notepad++ silent installation failed:\n" + install_result.stdout[-12000:],
+        "Pinned Notepad++ silent installation failed; see "
+        f"{installer_log}:\n" + (install_result.stdout or "")[-12000:],
     )
     notepad_exe = notepad_destination / "Notepad++.exe"
+    if notepad_exe.is_symlink() or notepad_exe.is_file():
+        # Match NexaOS's existing real-app fixture: NSIS may place the
+        # executable in a subdirectory. Search only inside the selected
+        # install directory, require one unambiguous real file, and stage
+        # its complete sibling payload at the fixed runner target path.
+        candidates = sorted(
+            item for item in notepad_destination.rglob("*")
+            if item.is_file()
+            and not item.is_symlink()
+            and item.name.casefold() == "notepad++.exe"
+        )
+        require(
+            len(candidates) == 1,
+            "Notepad++ installer returned success but produced "
+            f"{len(candidates)} candidate executables below {notepad_destination}; "
+            f"see {installer_log}",
+        )
+        candidate = candidates[0]
+        if candidate.parent != notepad_destination:
+            copy_tree_contents(candidate.parent, notepad_destination)
+        notepad_exe = notepad_destination / "Notepad++.exe"
     require(
-        notepad_exe.is_file() and notepad_exe.stat().st_size > 0,
-        "Notepad++ installer returned success but did not create the expected executable",
+        notepad_exe.is_file() and notepad_exe.stat().st_size > 0 and notepad_exe.resolve().is_relative_to(notepad_destination.resolve()),
+        "Notepad++ executable was not safely staged at the fixed NexaOS app path; "
+        f"see {installer_log}",
     )
-    print("Installed checksum-pinned Notepad++ 8.9.9.1 into the isolated Proton prefix", flush=True)
+    (result_dir / "notepadpp-install-location.txt").write_text(
+        f"selected_executable={notepad_exe}\n"
+        f"sha256={sha256_file(notepad_exe)}\n",
+        encoding="utf-8",
+    )
+    print(
+        "Installed checksum-pinned Notepad++ 8.9.9.1 into the isolated Proton prefix: "
+        f"{notepad_exe}",
+        flush=True,
+    )
 
     openttd_archive = work_dir / "openttd-15.3-windows-win64.zip"
     opengfx_archive = work_dir / "opengfx-8.0-all.zip"
@@ -488,7 +529,7 @@ def main() -> int:
         raise RuntimeError("WindowsAppRunner did not create a recognized Proton prefix layout")
     print(f"Initialized prefix through WindowsAppRunner: {prefix_layout}", flush=True)
 
-    app_paths = prepare_apps(windows_c_root, work_dir, prefix_path)
+    app_paths = prepare_apps(windows_c_root, work_dir, prefix_path, result_dir)
     driver_source_copy = work_dir / "umu-app-runner-driver.c"
     shutil.copy2(DRIVER_SOURCE, driver_source_copy)
 
