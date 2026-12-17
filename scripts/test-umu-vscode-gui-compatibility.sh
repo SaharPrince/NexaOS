@@ -210,7 +210,7 @@ printf 'UMU_GUI_RUN_EXIT=%s\n' "$RUN_STATUS" | tee -a "$ENV_LOG"
     printf '%s\n' '--- X11 window tree ---'
     xwininfo -root -tree 2>&1 || true
     printf '%s\n' '--- Prefix layout (bounded) ---'
-    find "$PREFIX" -maxdepth 4 -printf '%y %p\n' 2>&1 | head -n 220
+    find "$PREFIX" -maxdepth 4 -printf '%y %p\n' 2>&1 | sed -n '1,220p'
 } > "$PROCESS_LOG"
 
 if [[ "$RUN_STATUS" -ne 0 ]]; then
