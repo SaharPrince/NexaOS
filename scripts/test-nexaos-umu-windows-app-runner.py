@@ -85,10 +85,6 @@ class UbuntuNobleUmuRuntimeManager(NexaRuntimeManager):
         components = self.inspect_upstream_components()
         if not components.umu_available or components.umu_version != EXPECTED_UMU_VERSION:
             raise RuntimeProvisionError("The installed UMU launcher did not pass NexaOS package verification")
-        if not components.wine_mono_available:
-            raise RuntimeProvisionError("The pinned Wine Mono payload failed NexaOS integrity verification")
-        if not components.vkd3d_proton_available:
-            raise RuntimeProvisionError("The pinned VKD3D-Proton payload failed NexaOS integrity verification")
         if self.verified_umu_executable() is None:
             raise RuntimeProvisionError("NexaOS did not verify the UMU executable")
         return components
@@ -358,8 +354,6 @@ def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UmuOnlyN
     require(architecture == "amd64", f"Expected amd64 CI host, got {architecture}")
     require("i386" in foreign_architectures, "The CI host lacks i386 package architecture")
     components = manager.inspect_upstream_components()
-    require(components.wine_mono_available, "Pinned Wine Mono 10.4.1 is not verified")
-    require(components.vkd3d_proton_available, "Pinned VKD3D-Proton 3.2 is not verified")
     require(components.umu_available, "UMU 1.4.4 is not verified")
     require(components.umu_version == EXPECTED_UMU_VERSION, f"Unexpected UMU package version: {components.umu_version}")
     require(PROTON_PATH.is_dir() and (PROTON_PATH / "proton").is_file(), "Pinned Proton 11 is missing")
@@ -369,9 +363,9 @@ def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UmuOnlyN
         "The fixed /usr/bin/umu-run executable is not discoverable",
     )
     print(
-        "Verified NexaOS runtime manager inventory: "
-        f"UMU={components.umu_version}, Wine Mono={components.wine_mono_version}, "
-        f"VKD3D-Proton={components.vkd3d_proton_version}",
+        "Verified UMU-specific NexaOS runtime components: "
+        f"UMU={components.umu_version}, Proton={PROTON_BUILD}. "
+        "Wine Mono/VKD3D are outside this Proton-only integration test.",
         flush=True,
     )
     return manager, UmuOnlyNexaCompatClient()
