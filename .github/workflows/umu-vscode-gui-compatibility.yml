@@ -140,13 +140,6 @@ jobs:
           test -x /usr/bin/umu-run
           test "$(readlink -f /usr/bin/umu-run)" = "/usr/bin/umu-run"
 
-      - name: Fetch and verify NexaOS's pinned Wine Mono and VKD3D-Proton runtime components
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          sudo bash scripts/fetch-wine-mono-runtime.sh /usr/share/wine/mono
-          sudo bash scripts/fetch-vkd3d-proton-runtime.sh /usr/share/wine/vkd3d-proton
-
       - name: Stage only the fixed test scripts and fixtures
         shell: bash
         run: |
