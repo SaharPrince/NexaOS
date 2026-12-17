@@ -31,7 +31,7 @@ from nexaos_app_inspector import NexaAppInspector
 from nexaos_compat_runtime import NexaCompatClient, SYSTEM_PATH
 from nexaos_compat_launchers import wine_z_path_for_host_executable
 from nexaos_prefix_manager import WinePrefix
-from nexaos_runtime_manager import NexaRuntimeManager
+from nexaos_runtime_manager import NexaRuntimeManager, RuntimeProvisionError
 from nexaos_windows_apps import WindowsAppRegistry, WindowsAppRunner, WindowsAppError
 
 
@@ -84,13 +84,13 @@ class UbuntuNobleUmuRuntimeManager(NexaRuntimeManager):
     def ensure_all_components_ready(self):
         components = self.inspect_upstream_components()
         if not components.umu_available or components.umu_version != EXPECTED_UMU_VERSION:
-            raise RuntimeError("The installed UMU launcher did not pass NexaOS package verification")
+            raise RuntimeProvisionError("The installed UMU launcher did not pass NexaOS package verification")
         if not components.wine_mono_available:
-            raise RuntimeError("The pinned Wine Mono payload failed NexaOS integrity verification")
+            raise RuntimeProvisionError("The pinned Wine Mono payload failed NexaOS integrity verification")
         if not components.vkd3d_proton_available:
-            raise RuntimeError("The pinned VKD3D-Proton payload failed NexaOS integrity verification")
+            raise RuntimeProvisionError("The pinned VKD3D-Proton payload failed NexaOS integrity verification")
         if self.verified_umu_executable() is None:
-            raise RuntimeError("NexaOS did not verify the UMU executable")
+            raise RuntimeProvisionError("NexaOS did not verify the UMU executable")
         return components
 
 
