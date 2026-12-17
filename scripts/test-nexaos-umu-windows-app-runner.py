@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -169,6 +170,71 @@ def safe_extract_zip(archive: Path, destination: Path) -> None:
         bundle.extractall(destination)
 
 
+def inspect_opengfx_tar(archive: Path) -> tuple[int, int]:
+    """Validate the OpenGFX base-set tar without extracting untrusted members."""
+    require(
+        archive.is_file() and not archive.is_symlink() and archive.stat().st_size > 0,
+        f"OpenGFX base-set archive is not a regular non-empty file: {archive}",
+    )
+    try:
+        with tarfile.open(archive, mode="r:*") as bundle:
+            members = bundle.getmembers()
+            require(
+                0 < len(members) <= 20000,
+                f"OpenGFX tar has an invalid member count: {len(members)}",
+            )
+            total_size = 0
+            seen_paths: set[str] = set()
+            graphics_files: list[str] = []
+            descriptor_files: list[str] = []
+            for member in members:
+                normalized = member.name.replace("\\\\", "/")
+                member_path = PurePosixPath(normalized)
+                require(
+                    bool(normalized)
+                    and not member_path.is_absolute()
+                    and not (member_path.parts and ":" in member_path.parts[0])
+                    and ".." not in member_path.parts
+                    and "\\x00" not in normalized,
+                    f"Unsafe OpenGFX tar member rejected: {member.name!r}",
+                )
+                require(
+                    member.isdir() or member.isfile(),
+                    f"Unsupported OpenGFX tar member type rejected: {member.name!r}",
+                )
+                normalized_key = member_path.as_posix().casefold()
+                require(
+                    normalized_key not in seen_paths,
+                    f"Duplicate OpenGFX tar member path rejected: {member.name!r}",
+                )
+                seen_paths.add(normalized_key)
+                if not member.isfile():
+                    continue
+                require(
+                    0 <= member.size <= 512 * 1024 * 1024,
+                    f"OpenGFX tar member has an invalid size: {member.name!r}",
+                )
+                total_size += member.size
+                require(
+                    total_size <= 1024 * 1024 * 1024,
+                    "OpenGFX tar exceeds the 1 GiB expanded-size limit",
+                )
+                suffix = member_path.suffix.casefold()
+                if suffix == ".grf":
+                    graphics_files.append(member.name)
+                elif suffix == ".obg":
+                    descriptor_files.append(member.name)
+    except (OSError, tarfile.TarError) as error:
+        raise RuntimeError(f"Could not inspect the official OpenGFX tar archive {archive.name}: {error}") from error
+
+    require(
+        len(graphics_files) == 6 and len(descriptor_files) == 1,
+        "OpenGFX base-set tar must contain exactly six .grf files and one .obg "
+        f"descriptor; found {len(graphics_files)} .grf and {len(descriptor_files)} .obg",
+    )
+    return len(graphics_files), len(descriptor_files)
+
+
 def copy_tree_contents(source: Path, destination: Path) -> None:
     require(source.is_dir() and not source.is_symlink(), f"Expected application directory: {source}")
     destination.mkdir(parents=True, exist_ok=True)
@@ -259,10 +325,8 @@ def prepare_apps(
 
     notepad_installer = work_dir / "npp.8.9.9.1.Installer.x64.exe"
     download_checked(NOTEPADPP_URL, notepad_installer, NOTEPADPP_SHA256)
-    notepad_destination = applications_root / "notepadpp-x64"
-    # Return the installer so main() can launch it through the real
-    # WindowsAppRunner command/environment/process boundary.
-    notepad_installer = work_dir / "npp.8.9.9.1.Installer.x64.exe"
+    # The installer is launched later through WindowsAppRunner's own
+    # command/environment/process boundary in main().
 
 
     openttd_archive = work_dir / "openttd-15.3-windows-win64.zip"
@@ -280,18 +344,37 @@ def prepare_apps(
     require((openttd_destination / "openttd.exe").is_file(), "OpenTTD staging failed")
     baseset = openttd_destination / "baseset"
     baseset.mkdir(parents=True, exist_ok=True)
-    graphics_files = [
+    # Official OpenGFX binary packages contain a .tar base-set bundle
+    # inside the outer .zip. OpenTTD reads that tar directly from baseset/,
+    # so inspect its entries without extracting untrusted tar members.
+    opengfx_tar_candidates = sorted(
         item for item in opengfx_extract.rglob("*")
-        if item.is_file() and item.suffix.casefold() in {".grf", ".obg"}
-    ]
-    require(
-        any(item.suffix.casefold() == ".grf" for item in graphics_files)
-        and any(item.suffix.casefold() == ".obg" for item in graphics_files),
-        "OpenGFX archive lacks a required .grf asset or .obg base-set descriptor",
+        if item.is_file()
+        and not item.is_symlink()
+        and item.suffix.casefold() == ".tar"
     )
-    for item in graphics_files:
-        shutil.copy2(item, baseset / item.name)
-    print("Staged OpenTTD 15.3 with checksum-pinned OpenGFX 8.0 assets", flush=True)
+    valid_opengfx_archives = []
+    for candidate in opengfx_tar_candidates:
+        grf_count, obg_count = inspect_opengfx_tar(candidate)
+        valid_opengfx_archives.append((candidate, grf_count, obg_count))
+    require(
+        len(valid_opengfx_archives) == 1,
+        "Expected exactly one verified OpenGFX base-set .tar in the checksum-pinned "
+        f"OpenGFX 8.0 ZIP, found {len(valid_opengfx_archives)}",
+    )
+    opengfx_tar, grf_count, obg_count = valid_opengfx_archives[0]
+    staged_opengfx_tar = baseset / opengfx_tar.name
+    shutil.copy2(opengfx_tar, staged_opengfx_tar)
+    require(
+        staged_opengfx_tar.is_file()
+        and sha256_file(staged_opengfx_tar) == sha256_file(opengfx_tar),
+        "The verified OpenGFX base-set tar was not staged intact",
+    )
+    print(
+        "Staged OpenTTD 15.3 with checksum-pinned OpenGFX 8.0 base-set tar "
+        f"({grf_count} GRF files, {obg_count} OBG descriptor)",
+        flush=True,
+    )
 
     return {
         "helper": staged_helper,
