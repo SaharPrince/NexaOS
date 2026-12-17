@@ -177,6 +177,29 @@ jobs:
             | target/release/nexa-compat plan \
             | python3 -c 'import json,sys; result=json.load(sys.stdin); assert result["plan"]["status"] == "ready" and result["plan"]["launch_permitted"]'
 
+      - name: Smoke-test PE API assessment through the real NexaCompat Python bridge
+        env:
+          PYTHONPATH: desktop/nexaos-welcome
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from nexaos_compat_runtime import NexaCompatClient
+
+          client = NexaCompatClient(Path("target/release/nexa-compat"))
+          required = ["common_controls", "media_foundation", "webview2_loader", "xinput"]
+          assessment = client.assess_windows_api_profile(
+              required_families=required,
+              runtime="wine",
+              runtime_version="11.0",
+              architecture="x86_64",
+              evidence=[],
+          )
+          assert assessment.state == "unverified", assessment
+          assert assessment.unverified == tuple(required), assessment
+          assert not assessment.covered and not assessment.partial and not assessment.unavailable
+          print("PASS: real Python-to-Rust API profile bridge preserves all missing evidence as unverified")
+          PY
+
       - name: Build preview-only Rust desktop controller
         run: cargo build --locked --release -p nexa-desktop-shell --bin nexa-desktop-controller
 
