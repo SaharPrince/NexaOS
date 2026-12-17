@@ -351,6 +351,7 @@ class NexaCompatClient:
                 or not family
                 or len(family) > 64
                 or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_" for character in family)
+                or not isinstance(status, str)
                 or status not in allowed_statuses
                 or not isinstance(evidence_runtime, str)
                 or not evidence_runtime.strip()
