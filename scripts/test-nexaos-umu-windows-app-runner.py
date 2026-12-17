@@ -390,10 +390,10 @@ def stage_notepadpp_installation(windows_c_root: Path, result_dir: Path) -> Path
         windows_c_root / "NexaOSCompat" / "real-apps" / "notepadpp-x64"
     )
     installer_log = result_dir / "notepadpp-install.log"
+    applications_root = windows_c_root / "NexaOSCompat" / "real-apps"
     require(
-        notepad_destination.is_dir() and notepad_destination.resolve().is_relative_to(
-            (windows_c_root / "NexaOSCompat" / "real-apps").resolve()
-        ),
+        notepad_destination.is_dir()
+        and notepad_destination.resolve().is_relative_to(applications_root.resolve()),
         "Notepad++ install directory was not created inside the isolated prefix; "
         f"see {installer_log}",
     )
@@ -410,9 +410,32 @@ def stage_notepadpp_installation(windows_c_root: Path, result_dir: Path) -> Path
         f"see {installer_log}",
     )
     candidate = candidates[0]
+    discovered_executable = candidate
     if candidate.parent != notepad_destination:
         copy_tree_contents(candidate.parent, notepad_destination)
+        candidates = sorted(
+            item for item in notepad_destination.iterdir()
+            if item.is_file()
+            and not item.is_symlink()
+            and item.name.casefold() == "notepad++.exe"
+        )
+        require(
+            len(candidates) == 1,
+            "Notepad++ executable was not unambiguously staged in its fixed "
+            f"application directory; see {installer_log}",
+        )
+        candidate = candidates[0]
+
+    # Notepad++ may use lowercase notepad++.exe. The Linux CI filesystem is
+    # case-sensitive, so normalize the discovered file to the driver's name.
     notepad_exe = notepad_destination / "Notepad++.exe"
+    if candidate != notepad_exe:
+        require(
+            notepad_exe.exists() is False and notepad_exe.is_symlink() is False,
+            "A conflicting Notepad++ executable already occupies the fixed path.",
+        )
+        candidate.rename(notepad_exe)
+
     require(
         notepad_exe.is_file()
         and notepad_exe.stat().st_size > 0
@@ -421,7 +444,8 @@ def stage_notepadpp_installation(windows_c_root: Path, result_dir: Path) -> Path
         f"see {installer_log}",
     )
     (result_dir / "notepadpp-install-location.txt").write_text(
-        f"selected_executable={notepad_exe}\n"
+        f"discovered_executable={discovered_executable}\n"
+        f"staged_executable={notepad_exe}\n"
         f"sha256={sha256_file(notepad_exe)}\n",
         encoding="utf-8",
     )
