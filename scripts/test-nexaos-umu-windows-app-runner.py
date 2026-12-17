@@ -16,7 +16,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -71,7 +70,7 @@ WINDOW_HELPER_MARKER = (
 )
 
 
-class UМуOnlyNexaCompatClient(NexaCompatClient):
+class UmuOnlyNexaCompatClient(NexaCompatClient):
     """Run the real Rust planner against a verified UMU-only CI inventory."""
 
     @classmethod
@@ -181,7 +180,7 @@ def build_driver(profile: int, name: str, output: Path) -> None:
     print(f"Built {name} NexaOS WindowsAppRunner driver: {output}", flush=True)
 
 
-def prepare_apps(windows_c_root: Path, work_dir: Path) -> dict[str, Path]:
+def prepare_apps(windows_c_root: Path, work_dir: Path, prefix_path: Path) -> dict[str, Path]:
     applications_root = windows_c_root / "NexaOSCompat" / "real-apps"
     applications_root.mkdir(parents=True, exist_ok=True)
     (windows_c_root / "NexaOSCompat" / "vscode-smoke.txt").write_text(
@@ -333,6 +332,7 @@ def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UМуOnl
     require(components.wine_mono_available, "Pinned Wine Mono 10.4.1 is not verified")
     require(components.vkd3d_proton_available, "Pinned VKD3D-Proton 3.2 is not verified")
     require(components.umu_available, "UMU 1.4.4 is not verified")
+    require(components.umu_version == EXPECTED_UMU_VERSION, f"Unexpected UMU package version: {components.umu_version}")
     require(PROTON_PATH.is_dir() and (PROTON_PATH / "proton").is_file(), "Pinned Proton 11 is missing")
     require((PROTON_PATH / "toolmanifest.vdf").is_file(), "Pinned Proton tool manifest is missing")
     require(
@@ -346,6 +346,10 @@ def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UМуOnl
         flush=True,
     )
     return manager, UМуOnlyNexaCompatClient()
+
+
+def profile_log_handles_path(profile_name: str, result_dir: Path) -> Path:
+    return result_dir / "proton-logs" / profile_name / "runner-process-output.log"
 
 
 def main() -> int:
@@ -397,6 +401,7 @@ def main() -> int:
 
     active_profile = {"name": "setup"}
     launch_records: list[dict[str, object]] = []
+    launch_log_handles: dict[str, object] = {}
 
     def pinned_runtime_launcher(command, **kwargs):
         profile_name = active_profile["name"]
@@ -414,6 +419,8 @@ def main() -> int:
         require(environment.get("WINEPREFIX") == str(prefix_path), "Runner supplied an unexpected WINEPREFIX")
         require(environment.get("GAMEID") == "0", "Runner supplied an unexpected GAMEID")
         require(environment.get("PROTON_VERB") == "run", "Runner omitted PROTON_VERB=run")
+        process_output = (result_dir / "proton-logs" / profile_name / "runner-process-output.log").open("wb", buffering=0)
+        launch_log_handles[profile_name] = process_output
         launch_records.append({
             "profile": profile_name,
             "command": command,
@@ -423,9 +430,17 @@ def main() -> int:
             "proton_verb": environment["PROTON_VERB"],
             "protonpath": environment["PROTONPATH"],
             "log_dir": str(profile_log_dir),
+            "process_output_log": str(profile_log_handles_path(profile_name, result_dir)),
         })
         kwargs["env"] = environment
-        return subprocess.Popen(command, **kwargs)
+        kwargs["stdout"] = process_output
+        kwargs["stderr"] = subprocess.STDOUT
+        try:
+            return subprocess.Popen(command, **kwargs)
+        except Exception:
+            process_output.close()
+            launch_log_handles.pop(profile_name, None)
+            raise
 
     inspector = NexaAppInspector()
     runner = WindowsAppRunner(
@@ -450,7 +465,7 @@ def main() -> int:
         raise RuntimeError("WindowsAppRunner did not create a recognized Proton prefix layout")
     print(f"Initialized prefix through WindowsAppRunner: {prefix_layout}", flush=True)
 
-    app_paths = prepare_apps(windows_c_root, work_dir)
+    app_paths = prepare_apps(windows_c_root, work_dir, prefix_path)
     driver_source_copy = work_dir / "umu-app-runner-driver.c"
     shutil.copy2(DRIVER_SOURCE, driver_source_copy)
 
@@ -505,13 +520,24 @@ def main() -> int:
             raise RuntimeError(f"WindowsAppRunner timed out while launching {profile_name}")
 
         require(return_code == 0, f"WindowsAppRunner UMU process failed for {profile_name}: exit {return_code}")
+        output_handle = launch_log_handles.pop(profile_name, None)
+        if output_handle is not None:
+            output_handle.flush()
+            output_handle.close()
         profile_log_dir = result_dir / "proton-logs" / profile_name
         proton_logs = sorted(profile_log_dir.glob("steam-*.log"))
-        require(proton_logs, f"Proton did not produce an application log for {profile_name}")
-        combined_log = "\n".join(
-            item.read_text(encoding="utf-8", errors="replace")
-            for item in proton_logs
+        runner_output_log = profile_log_handles_path(profile_name, result_dir)
+        require(
+            proton_logs or runner_output_log.is_file(),
+            f"Neither Proton nor the runner produced an application log for {profile_name}",
         )
+        combined_log_parts = []
+        if runner_output_log.is_file():
+            combined_log_parts.append(runner_output_log.read_text(encoding="utf-8", errors="replace"))
+        combined_log_parts.extend(
+            item.read_text(encoding="utf-8", errors="replace") for item in proton_logs
+        )
+        combined_log = "\n".join(combined_log_parts)
         required_markers = [WINDOW_HELPER_MARKER, f"NEXAOS_UMU_RUNNER_DRIVER_OK profile={profile_name}"]
         if profile_name == "vscode":
             required_markers.extend([
@@ -575,8 +601,6 @@ def main() -> int:
     return 0
 
 
-# The helper is intentionally named with ASCII letters; reject accidental
-# confusable identifier changes before Python reaches its import-time path.
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
