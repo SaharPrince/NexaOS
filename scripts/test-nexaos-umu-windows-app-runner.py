@@ -201,7 +201,7 @@ def build_driver(profile: int, name: str, output: Path) -> None:
 
 
 def prepare_apps(
-    windows_c_root: Path, work_dir: Path, prefix_path: Path, result_dir: Path
+    windows_c_root: Path, work_dir: Path
 ) -> dict[str, Path]:
     applications_root = windows_c_root / "NexaOSCompat" / "real-apps"
     applications_root.mkdir(parents=True, exist_ok=True)
@@ -260,91 +260,10 @@ def prepare_apps(
     notepad_installer = work_dir / "npp.8.9.9.1.Installer.x64.exe"
     download_checked(NOTEPADPP_URL, notepad_installer, NOTEPADPP_SHA256)
     notepad_destination = applications_root / "notepadpp-x64"
-    install_environment = {
-        "HOME": str(Path.home()),
-        "PATH": "/usr/bin:/usr/sbin:/bin:/sbin",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "DISPLAY": os.environ["DISPLAY"],
-        "WINEPREFIX": str(prefix_path),
-        "PROTONPATH": str(PROTON_PATH),
-        "PROTON_VERB": "run",
-        "PROTON_USE_XALIA": "0",
-        "UMU_RUNTIME_UPDATE": "0",
-        "GAMEID": "0",
-        "STEAM_COMPAT_INSTALL_PATH": str(work_dir),
-        "XDG_CONFIG_HOME": str(Path.home() / ".config"),
-        "XDG_CACHE_HOME": str(Path.home() / ".cache"),
-        "XDG_DATA_HOME": str(Path.home() / ".local" / "share"),
-    }
-    x_authority = os.environ.get("XAUTHORITY")
-    if x_authority:
-        install_environment["XAUTHORITY"] = x_authority
-    install_result = subprocess.run(
-        [
-            "/usr/bin/umu-run",
-            wine_z_path_for_host_executable(notepad_installer),
-            "/S",
-            "/D=C:\\NexaOSCompat\\real-apps\\notepadpp-x64",
-        ],
-        cwd=str(Path.home()),
-        env=install_environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-    installer_log = result_dir / "notepadpp-install.log"
-    installer_log.write_text(
-        f"returncode={install_result.returncode}\n"
-        f"command={install_result.args!r}\n"
-        f"output:\n{install_result.stdout or ''}\n",
-        encoding="utf-8",
-    )
-    require(
-        install_result.returncode == 0,
-        "Pinned Notepad++ silent installation failed; see "
-        f"{installer_log}:\n" + (install_result.stdout or "")[-12000:],
-    )
-    notepad_exe = notepad_destination / "Notepad++.exe"
-    if notepad_exe.is_symlink() or notepad_exe.is_file():
-        # Match NexaOS's existing real-app fixture: NSIS may place the
-        # executable in a subdirectory. Search only inside the selected
-        # install directory, require one unambiguous real file, and stage
-        # its complete sibling payload at the fixed runner target path.
-        candidates = sorted(
-            item for item in notepad_destination.rglob("*")
-            if item.is_file()
-            and not item.is_symlink()
-            and item.name.casefold() == "notepad++.exe"
-        )
-        require(
-            len(candidates) == 1,
-            "Notepad++ installer returned success but produced "
-            f"{len(candidates)} candidate executables below {notepad_destination}; "
-            f"see {installer_log}",
-        )
-        candidate = candidates[0]
-        if candidate.parent != notepad_destination:
-            copy_tree_contents(candidate.parent, notepad_destination)
-        notepad_exe = notepad_destination / "Notepad++.exe"
-    require(
-        notepad_exe.is_file() and notepad_exe.stat().st_size > 0 and notepad_exe.resolve().is_relative_to(notepad_destination.resolve()),
-        "Notepad++ executable was not safely staged at the fixed NexaOS app path; "
-        f"see {installer_log}",
-    )
-    (result_dir / "notepadpp-install-location.txt").write_text(
-        f"selected_executable={notepad_exe}\n"
-        f"sha256={sha256_file(notepad_exe)}\n",
-        encoding="utf-8",
-    )
-    print(
-        "Installed checksum-pinned Notepad++ 8.9.9.1 into the isolated Proton prefix: "
-        f"{notepad_exe}",
-        flush=True,
-    )
+    # Return the installer so main() can launch it through the real
+    # WindowsAppRunner command/environment/process boundary.
+    notepad_installer = work_dir / "npp.8.9.9.1.Installer.x64.exe"
+
 
     openttd_archive = work_dir / "openttd-15.3-windows-win64.zip"
     opengfx_archive = work_dir / "opengfx-8.0-all.zip"
@@ -377,9 +296,58 @@ def prepare_apps(
     return {
         "helper": staged_helper,
         "vscode": vscode_destination / "Code.exe",
-        "notepadpp": notepad_exe,
+        "notepadpp_installer": notepad_installer,
         "openttd": openttd_destination / "openttd.exe",
     }
+
+
+def stage_notepadpp_installation(windows_c_root: Path, result_dir: Path) -> Path:
+    """Validate and stage the real Notepad++ output after WindowsAppRunner installs it."""
+    notepad_destination = (
+        windows_c_root / "NexaOSCompat" / "real-apps" / "notepadpp-x64"
+    )
+    installer_log = result_dir / "notepadpp-install.log"
+    require(
+        notepad_destination.is_dir() and notepad_destination.resolve().is_relative_to(
+            (windows_c_root / "NexaOSCompat" / "real-apps").resolve()
+        ),
+        "Notepad++ install directory was not created inside the isolated prefix; "
+        f"see {installer_log}",
+    )
+    candidates = sorted(
+        item for item in notepad_destination.rglob("*")
+        if item.is_file()
+        and not item.is_symlink()
+        and item.name.casefold() == "notepad++.exe"
+    )
+    require(
+        len(candidates) == 1,
+        "Notepad++ installer returned success but produced "
+        f"{len(candidates)} candidate executables below {notepad_destination}; "
+        f"see {installer_log}",
+    )
+    candidate = candidates[0]
+    if candidate.parent != notepad_destination:
+        copy_tree_contents(candidate.parent, notepad_destination)
+    notepad_exe = notepad_destination / "Notepad++.exe"
+    require(
+        notepad_exe.is_file()
+        and notepad_exe.stat().st_size > 0
+        and notepad_exe.resolve().is_relative_to(notepad_destination.resolve()),
+        "Notepad++ executable was not safely staged at the fixed NexaOS app path; "
+        f"see {installer_log}",
+    )
+    (result_dir / "notepadpp-install-location.txt").write_text(
+        f"selected_executable={notepad_exe}\\n"
+        f"sha256={sha256_file(notepad_exe)}\\n",
+        encoding="utf-8",
+    )
+    print(
+        "Installed checksum-pinned Notepad++ 8.9.9.1 through WindowsAppRunner: "
+        f"{notepad_exe}",
+        flush=True,
+    )
+    return notepad_exe
 
 
 def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UmuOnlyNexaCompatClient]:
@@ -529,7 +497,64 @@ def main() -> int:
         raise RuntimeError("WindowsAppRunner did not create a recognized Proton prefix layout")
     print(f"Initialized prefix through WindowsAppRunner: {prefix_layout}", flush=True)
 
-    app_paths = prepare_apps(windows_c_root, work_dir, prefix_path, result_dir)
+    app_paths = prepare_apps(windows_c_root, work_dir)
+    notepad_installer = app_paths.pop("notepadpp_installer")
+    active_profile["name"] = "notepadpp-installer"
+    installer_command = runner.build_umu_installer_command(
+        runner._resolve_umu(), notepad_installer
+    )
+    installer_command.extend([
+        "/S",
+        r"/D=C:\\NexaOSCompat\\real-apps\\notepadpp-x64",
+    ])
+    installer_environment = runner.build_umu_environment(
+        prefix, install_directory=notepad_installer.parent
+    )
+    installer_process = runner._start(
+        installer_command,
+        prefix,
+        working_directory=notepad_installer.parent,
+        environment=installer_environment,
+    )
+    installer_timed_out = False
+    try:
+        installer_returncode = installer_process.wait(timeout=300)
+    except subprocess.TimeoutExpired:
+        installer_timed_out = True
+        installer_process.terminate()
+        try:
+            installer_process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            installer_process.kill()
+            installer_process.wait(timeout=10)
+        installer_returncode = installer_process.returncode
+
+    installer_output_handle = launch_log_handles.pop("notepadpp-installer", None)
+    if installer_output_handle is not None:
+        installer_output_handle.flush()
+        installer_output_handle.close()
+    installer_output_log = profile_log_handles_path("notepadpp-installer", result_dir)
+    installer_output = (
+        installer_output_log.read_text(encoding="utf-8", errors="replace")
+        if installer_output_log.is_file()
+        else ""
+    )
+    installer_log = result_dir / "notepadpp-install.log"
+    installer_log.write_text(
+        f"command={installer_command!r}\\n"
+        f"working_directory={notepad_installer.parent}\\n"
+        f"returncode={installer_returncode}\\n"
+        f"timed_out={installer_timed_out}\\n"
+        f"runner_output_log={installer_output_log}\\n"
+        f"output:\\n{installer_output}\\n",
+        encoding="utf-8",
+    )
+    require(
+        not installer_timed_out and installer_returncode == 0,
+        "Pinned Notepad++ installer did not complete successfully through "
+        f"WindowsAppRunner; see {installer_log}",
+    )
+    app_paths["notepadpp"] = stage_notepadpp_installation(windows_c_root, result_dir)
     driver_source_copy = work_dir / "umu-app-runner-driver.c"
     shutil.copy2(DRIVER_SOURCE, driver_source_copy)
 
