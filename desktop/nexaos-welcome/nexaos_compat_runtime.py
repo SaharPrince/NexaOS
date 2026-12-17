@@ -35,6 +35,17 @@ class CompatibilityPlan:
     launch_permitted: bool
 
 
+@dataclass(frozen=True)
+class ApiCoverageAssessment:
+    """Exact-runtime evidence assessment; never a generic compatibility promise."""
+
+    state: str
+    covered: tuple[str, ...]
+    partial: tuple[str, ...]
+    unavailable: tuple[str, ...]
+    unverified: tuple[str, ...]
+
+
 class NexaCompatClient:
     """Call the fixed NexaCompat planner with bounded, versioned JSON."""
 
@@ -280,6 +291,155 @@ class NexaCompatClient:
         ):
             raise NexaCompatError("The NexaCompat policy response contains invalid plan fields.")
         return CompatibilityPlan(status, backend, graphics, launch_permitted)
+
+    def assess_windows_api_profile(
+        self,
+        *,
+        required_families: tuple[str, ...] | list[str],
+        runtime: str,
+        runtime_version: str,
+        architecture: str,
+        evidence: tuple[dict[str, object], ...] | list[dict[str, object]] = (),
+    ) -> ApiCoverageAssessment:
+        """Assess PE-derived API families against evidence for one exact runtime.
+
+        Missing evidence is returned as unverified. This diagnostic never changes
+        the launch decision and cannot promote an import hint into a support claim.
+        """
+        if (
+            not isinstance(required_families, (tuple, list))
+            or not required_families
+            or len(required_families) > 128
+        ):
+            raise NexaCompatError("The Windows API profile contains an invalid family list.")
+        for family in required_families:
+            if (
+                not isinstance(family, str)
+                or not family
+                or len(family) > 64
+                or not family[0].islower()
+                or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_" for character in family)
+            ):
+                raise NexaCompatError("The Windows API profile contains an invalid family identifier.")
+
+        for label, value, maximum in (
+            ("runtime", runtime, 64),
+            ("runtime version", runtime_version, 128),
+            ("architecture", architecture, 32),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+                raise NexaCompatError(f"The Windows API profile has an invalid {label}.")
+
+        if not isinstance(evidence, (tuple, list)) or len(evidence) > 512:
+            raise NexaCompatError("The Windows API evidence list is invalid or too large.")
+        expected_evidence_fields = {
+            "family", "status", "runtime", "runtime_version", "architecture", "evidence_ref"
+        }
+        allowed_statuses = {"available", "partial", "unavailable", "unknown"}
+        normalized_evidence: list[dict[str, object]] = []
+        for item in evidence:
+            if not isinstance(item, dict) or set(item) != expected_evidence_fields:
+                raise NexaCompatError("A Windows API evidence record has an invalid schema.")
+            family = item["family"]
+            status = item["status"]
+            evidence_runtime = item["runtime"]
+            evidence_version = item["runtime_version"]
+            evidence_architecture = item["architecture"]
+            evidence_ref = item["evidence_ref"]
+            if (
+                not isinstance(family, str)
+                or not family
+                or len(family) > 64
+                or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_" for character in family)
+                or status not in allowed_statuses
+                or not isinstance(evidence_runtime, str)
+                or not evidence_runtime.strip()
+                or len(evidence_runtime) > 64
+                or not isinstance(evidence_version, str)
+                or not evidence_version.strip()
+                or len(evidence_version) > 128
+                or not isinstance(evidence_architecture, str)
+                or not evidence_architecture.strip()
+                or len(evidence_architecture) > 32
+                or evidence_ref is not None
+                and (not isinstance(evidence_ref, str) or not evidence_ref.strip() or len(evidence_ref) > 2048)
+            ):
+                raise NexaCompatError("A Windows API evidence record contains invalid fields.")
+            normalized_evidence.append(item)
+
+        payload = {
+            "protocol_version": 1,
+            "profile": {
+                "required": list(required_families),
+                "target": {
+                    "runtime": runtime,
+                    "runtime_version": runtime_version,
+                    "architecture": architecture,
+                },
+            },
+            "evidence": normalized_evidence,
+        }
+        encoded = json.dumps(payload, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 64 * 1024:
+            raise NexaCompatError("The Windows API profile request exceeded its size limit.")
+
+        helper = self._resolve_helper()
+        environment = {
+            "HOME": str(Path.home()),
+            "PATH": SYSTEM_PATH,
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+        }
+        try:
+            result = self._process_runner(
+                [str(helper), "assess-profile"],
+                input=encoded,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                close_fds=True,
+                env=environment,
+                timeout=self.timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise NexaCompatError("The Windows API evidence assessment timed out.") from error
+        except OSError as error:
+            raise NexaCompatError(f"Could not run the Windows API evidence assessor: {error}") from error
+
+        stdout = result.stdout if isinstance(result.stdout, str) else ""
+        if len(stdout.encode("utf-8", errors="replace")) > MAX_RESPONSE_BYTES:
+            raise NexaCompatError("The Windows API evidence response exceeded its size limit.")
+        if result.returncode != 0:
+            raise NexaCompatError("The NexaCompat evidence assessor rejected the profile.")
+        try:
+            response = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise NexaCompatError("The NexaCompat evidence assessor returned invalid JSON.") from error
+        if not isinstance(response, dict) or response.get("protocol_version") != 1:
+            raise NexaCompatError("The NexaCompat evidence response has an unsupported protocol version.")
+        raw_assessment = response.get("assessment")
+        fields = ("covered", "partial", "unavailable", "unverified")
+        if not isinstance(raw_assessment, dict) or raw_assessment.get("state") not in {
+            "fully_covered", "partially_covered", "blocked", "unverified"
+        }:
+            raise NexaCompatError("The NexaCompat evidence response is missing a valid assessment.")
+        values: dict[str, tuple[str, ...]] = {}
+        for field in fields:
+            value = raw_assessment.get(field)
+            if (
+                not isinstance(value, list)
+                or any(not isinstance(item, str) for item in value)
+                or any(item not in required_families for item in value)
+            ):
+                raise NexaCompatError("The NexaCompat evidence response contains invalid family results.")
+            values[field] = tuple(value)
+        return ApiCoverageAssessment(
+            state=raw_assessment["state"],
+            covered=values["covered"],
+            partial=values["partial"],
+            unavailable=values["unavailable"],
+            unverified=values["unverified"],
+        )
 
     def plan_windows_workload(
         self,
