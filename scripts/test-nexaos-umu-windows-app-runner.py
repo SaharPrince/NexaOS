@@ -555,6 +555,14 @@ def main() -> int:
         environment["PROTON_LOG"] = "1"
         environment["PROTON_LOG_DIR"] = str(profile_log_dir)
         environment["UMU_LOG"] = "1"
+        # The existing strict GUI helper enables the extra VS Code A/B
+        # responsiveness checkpoints only when this explicit test flag is set.
+        # Pass it at the test-only final process boundary; production runner
+        # environment filtering remains unchanged.
+        if profile_name == "vscode":
+            environment["NEXAOS_VSCODE_AB_DIAGNOSTICS"] = "1"
+            environment["NEXAOS_VSCODE_AB_SOAK_SECONDS"] = "55"
+            environment["NEXAOS_WINDOW_DIAGNOSTIC_HOLD_MS"] = "1000"
         require(environment.get("WINEPREFIX") == str(prefix_path), "Runner supplied an unexpected WINEPREFIX")
         require(environment.get("GAMEID") == "0", "Runner supplied an unexpected GAMEID")
         require(environment.get("PROTON_VERB") == "run", "Runner omitted PROTON_VERB=run")
@@ -568,6 +576,9 @@ def main() -> int:
             "gameid": environment["GAMEID"],
             "proton_verb": environment["PROTON_VERB"],
             "protonpath": environment["PROTONPATH"],
+            "vscode_ab_diagnostics": environment.get("NEXAOS_VSCODE_AB_DIAGNOSTICS"),
+            "vscode_ab_soak_seconds": environment.get("NEXAOS_VSCODE_AB_SOAK_SECONDS"),
+            "window_diagnostic_hold_ms": environment.get("NEXAOS_WINDOW_DIAGNOSTIC_HOLD_MS"),
             "log_dir": str(profile_log_dir),
             "process_output_log": str(profile_log_handles_path(profile_name, result_dir)),
         })
