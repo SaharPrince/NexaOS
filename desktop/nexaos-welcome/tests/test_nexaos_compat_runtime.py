@@ -555,5 +555,131 @@ class NexaCompatClientTests(unittest.TestCase):
             self.client.plan_desktop_application(self.wine)
 
 
+    def test_assesses_pe_api_requirements_against_exact_runtime_evidence(self) -> None:
+        evidence = [{
+            "family": "common_controls",
+            "status": "available",
+            "runtime": "wine",
+            "runtime_version": "11.0",
+            "architecture": "x86_64",
+            "evidence_ref": "ci://windows-compat/run/123",
+        }]
+
+        def process_runner(command, **kwargs):
+            self.assertEqual(command, [str(self.helper), "assess-profile"])
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(payload["protocol_version"], 1)
+            self.assertEqual(payload["profile"]["required"], ["common_controls"])
+            self.assertEqual(payload["profile"]["target"], {
+                "runtime": "wine",
+                "runtime_version": "11.0",
+                "architecture": "x86_64",
+            })
+            self.assertEqual(payload["evidence"], evidence)
+            self.assertTrue(kwargs["close_fds"])
+            self.assertEqual(kwargs["timeout"], 5.0)
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "assessment": {
+                        "state": "fully_covered",
+                        "covered": ["common_controls"],
+                        "partial": [],
+                        "unavailable": [],
+                        "unverified": [],
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        assessment = client.assess_windows_api_profile(
+            required_families=["common_controls"],
+            runtime="wine",
+            runtime_version="11.0",
+            architecture="x86_64",
+            evidence=evidence,
+        )
+        self.assertEqual(assessment.state, "fully_covered")
+        self.assertEqual(assessment.covered, ("common_controls",))
+        self.assertEqual(assessment.unverified, ())
+
+    def test_missing_api_evidence_is_preserved_as_unverified(self) -> None:
+        def process_runner(_command, **kwargs):
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(payload["evidence"], [])
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "assessment": {
+                        "state": "unverified",
+                        "covered": [],
+                        "partial": [],
+                        "unavailable": [],
+                        "unverified": payload["profile"]["required"],
+                    },
+                }),
+                stderr="",
+            )
+
+        client = NexaCompatClient(self.helper, process_runner=process_runner)
+        assessment = client.assess_windows_api_profile(
+            required_families=["media_foundation", "webview2_loader"],
+            runtime="umu_proton",
+            runtime_version="UMU-Proton-11.0-2e",
+            architecture="x86_64",
+        )
+        self.assertEqual(assessment.state, "unverified")
+        self.assertEqual(
+            assessment.unverified,
+            ("media_foundation", "webview2_loader"),
+        )
+
+    def test_api_profile_rejects_invalid_family_and_malformed_evidence_before_execution(self) -> None:
+        client = NexaCompatClient(
+            self.helper,
+            process_runner=lambda *_args, **_kwargs: self.fail(
+                "Invalid evidence must be rejected before the policy process starts."
+            ),
+        )
+        with self.assertRaisesRegex(NexaCompatError, "family identifier"):
+            client.assess_windows_api_profile(
+                required_families=["../unknown"],
+                runtime="wine",
+                runtime_version="11.0",
+                architecture="x86_64",
+            )
+        with self.assertRaisesRegex(NexaCompatError, "evidence record"):
+            client.assess_windows_api_profile(
+                required_families=["cng"],
+                runtime="wine",
+                runtime_version="11.0",
+                architecture="x86_64",
+                evidence=[{
+                    "family": "cng",
+                    "status": [],
+                    "runtime": "wine",
+                    "runtime_version": "11.0",
+                    "architecture": "x86_64",
+                    "evidence_ref": "ci://bad",
+                }],
+            )
+
+    def test_api_evidence_assessment_timeout_fails_closed(self) -> None:
+        def timeout(*_args, **_kwargs):
+            raise subprocess.TimeoutExpired("nexa-compat", 5)
+
+        client = NexaCompatClient(self.helper, process_runner=timeout)
+        with self.assertRaisesRegex(NexaCompatError, "assessment timed out"):
+            client.assess_windows_api_profile(
+                required_families=["cng"],
+                runtime="wine",
+                runtime_version="11.0",
+                architecture="x86_64",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
