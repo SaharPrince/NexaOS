@@ -78,6 +78,7 @@ jobs:
           bash -n scripts/test-umu-vscode-gui-compatibility.sh
           bash -n scripts/fetch-umu-runtime.sh
           bash -n scripts/fetch-umu-proton-test-runtimes.sh
+          python3 -m py_compile scripts/test-nexaos-umu-windows-app-runner.py
 
       - name: Install UMU, graphics, Xvfb, and isolated-runtime dependencies
         shell: bash
@@ -90,11 +91,7 @@ jobs:
             apparmor-utils \
             bubblewrap \
             ca-certificates \
-            cabextract \
             curl \
-            dxvk \
-            dxvk-wine32:i386 \
-            dxvk-wine64:amd64 \
             fuse3 \
             gcc-mingw-w64-x86-64 \
             libgl1:amd64 \
@@ -113,9 +110,6 @@ jobs:
             python3-pyqt6 \
             unzip \
             util-linux \
-            wine \
-            wine32:i386 \
-            winetricks \
             x11-utils \
             xauth \
             xfonts-base \
