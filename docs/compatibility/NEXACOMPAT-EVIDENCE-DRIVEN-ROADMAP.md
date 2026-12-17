@@ -46,11 +46,11 @@ This branch:
 As of 2026-12-17, WineHQ lists Wine 11.0 as the stable release and Wine 12.0-rc2 as the current release candidate. Wine 11.0 includes the completed new WoW64 architecture and NTSYNC support. Wine 12.0-rc2 is in bug-fix-only code freeze and includes fixes relevant to real application behavior, including MSXML handling, CNG encryption, and Microsoft Word 2016 DOCX corruption.
 
 **Decision:** keep the Debian Trixie Wine 10.0 baseline unchanged until a complete comparison is available. Run the same full NexaOS fixture and real-application suite against:
-- Current production baseline: Debian Trixie Wine 10.0.
-- Stable candidate: Wine 11.0.
-- Release-candidate research lane: Wine 12.0-rc2.
+- Current production baseline: Debian Trixie Wine 10.0 with its matching Trixie graphics packages.
+- Stable candidate: Wine 11.0 from Debian testing (Forky). Debian Sid has already advanced to Wine 12.0-rc2 in the observed CI package index, so the Wine 11.0 packages are no longer available from Sid under the old `11.0~repack-3` pin.
+- Release-candidate research lane: Wine 12.0-rc2 from Sid, which needs a separate package-layout-aware candidate setup.
 
-Compare x86 and x64, WoW64, MSI lifecycle, .NET, crypto, XML, GUI behavior, Direct3D, real applications, clean shutdown, and performance. A one-feature CNG smoke is not sufficient to promote a runtime. Do not import Debian Sid packages into the production Trixie image merely to get a newer version.
+Compare x86 and x64, WoW64, MSI lifecycle, .NET, crypto, XML, GUI behavior, Direct3D, real applications, clean shutdown, and performance. A one-feature CNG smoke is not sufficient to promote a runtime. Do not import Debian testing/Sid packages into the production Trixie image merely to get a newer version. Record the associated DXVK/VKD3D and other system package versions in the candidate result: a newer distro suite changes more than Wine alone, so its full-stack result must not be misrepresented as a single-variable Wine-only comparison.
 
 ### Wine Mono and .NET
 
