@@ -188,14 +188,14 @@ def inspect_opengfx_tar(archive: Path) -> tuple[int, int]:
             graphics_files: list[str] = []
             descriptor_files: list[str] = []
             for member in members:
-                normalized = member.name.replace("\\\\", "/")
+                normalized = member.name.replace("\\", "/")
                 member_path = PurePosixPath(normalized)
                 require(
                     bool(normalized)
                     and not member_path.is_absolute()
                     and not (member_path.parts and ":" in member_path.parts[0])
                     and ".." not in member_path.parts
-                    and "\\x00" not in normalized,
+                    and "\x00" not in normalized,
                     f"Unsafe OpenGFX tar member rejected: {member.name!r}",
                 )
                 require(
