@@ -321,7 +321,7 @@ def prepare_apps(windows_c_root: Path, work_dir: Path, prefix_path: Path) -> dic
     }
 
 
-def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UМуOnlyNexaCompatClient]:
+def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UmuOnlyNexaCompatClient]:
     manager = NexaRuntimeManager()
     report = manager.inspect()
     require(
@@ -345,7 +345,7 @@ def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UМуOnl
         f"VKD3D-Proton={components.vkd3d_proton_version}",
         flush=True,
     )
-    return manager, UМуOnlyNexaCompatClient()
+    return manager, UmuOnlyNexaCompatClient()
 
 
 def profile_log_handles_path(profile_name: str, result_dir: Path) -> Path:
