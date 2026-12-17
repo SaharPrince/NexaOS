@@ -29,10 +29,12 @@ pub enum WindowsApiFamily {
     VersionInfo,
     GdiPlus,
     MediaFoundation,
+    #[serde(rename = "webview2_loader")]
     WebView2Loader,
     XmlServices,
     DirectInput,
     RawInput,
+    #[serde(rename = "xinput")]
     XInput,
     Direct3d8,
     Direct3d9,
@@ -293,11 +295,12 @@ mod tests {
             "win_inet",
             "winsock",
             "xact",
+            "xinput",
             "xml_services",
         ];
 
         for family_name in inspector_families {
-            let encoded = format!(r#"\"{}\""#, family_name);
+            let encoded = format!("\"{}\"", family_name);
             let family: WindowsApiFamily = serde_json::from_str(&encoded)
                 .unwrap_or_else(|_| panic!("policy core does not accept PE family {family_name}"));
             assert_eq!(serde_json::to_string(&family).unwrap(), encoded);
