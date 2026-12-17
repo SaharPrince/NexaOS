@@ -189,7 +189,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Debian Sid Wine 11.0 candidate and test dependencies
+      - name: Install Debian Forky Wine 11.0 candidate and test dependencies
         run: |
           dpkg --add-architecture i386
           apt-get update
