@@ -70,6 +70,30 @@ WINDOW_HELPER_MARKER = (
 )
 
 
+class UbuntuNobleUmuRuntimeManager(NexaRuntimeManager):
+    """Use the actual UMU and upstream-payload checks on the Ubuntu CI host.
+
+    NexaOS's production package manifest targets Debian Trixie. This workflow
+    runs on Ubuntu Noble to reuse its supported UMU .deb, so Debian-only APT
+    package names are not a valid host readiness check here. Keep the same
+    real UMU package identity and root-owned Wine Mono/VKD3D payload checks,
+    while avoiding a misleading claim that Noble implements the Debian
+    package inventory.
+    """
+
+    def ensure_all_components_ready(self):
+        components = self.inspect_upstream_components()
+        if not components.umu_available or components.umu_version != EXPECTED_UMU_VERSION:
+            raise RuntimeError("The installed UMU launcher did not pass NexaOS package verification")
+        if not components.wine_mono_available:
+            raise RuntimeError("The pinned Wine Mono payload failed NexaOS integrity verification")
+        if not components.vkd3d_proton_available:
+            raise RuntimeError("The pinned VKD3D-Proton payload failed NexaOS integrity verification")
+        if self.verified_umu_executable() is None:
+            raise RuntimeError("NexaOS did not verify the UMU executable")
+        return components
+
+
 class UmuOnlyNexaCompatClient(NexaCompatClient):
     """Run the real Rust planner against a verified UMU-only CI inventory."""
 
@@ -322,12 +346,17 @@ def prepare_apps(windows_c_root: Path, work_dir: Path, prefix_path: Path) -> dic
 
 
 def create_runtime_environment(home: Path) -> tuple[NexaRuntimeManager, UmuOnlyNexaCompatClient]:
-    manager = NexaRuntimeManager()
-    report = manager.inspect()
-    require(
-        not report.missing,
-        "NexaOS runtime manager reports missing required packages: " + ", ".join(report.missing),
-    )
+    manager = UbuntuNobleUmuRuntimeManager()
+    architecture = subprocess.run(
+        ["/usr/bin/dpkg", "--print-architecture"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    foreign_architectures = subprocess.run(
+        ["/usr/bin/dpkg", "--print-foreign-architectures"],
+        check=True, capture_output=True, text=True,
+    ).stdout.splitlines()
+    require(architecture == "amd64", f"Expected amd64 CI host, got {architecture}")
+    require("i386" in foreign_architectures, "The CI host lacks i386 package architecture")
     components = manager.inspect_upstream_components()
     require(components.wine_mono_available, "Pinned Wine Mono 10.4.1 is not verified")
     require(components.vkd3d_proton_available, "Pinned VKD3D-Proton 3.2 is not verified")
