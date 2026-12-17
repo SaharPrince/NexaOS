@@ -20,13 +20,30 @@ pub enum WindowsApiFamily {
     Gdi32,
     Shell,
     Com,
+    CommonControls,
+    CommonDialogs,
+    ProcessStatus,
+    DeviceSetup,
+    TrustVerification,
+    IpHelper,
+    VersionInfo,
+    GdiPlus,
+    MediaFoundation,
+    WebView2Loader,
+    XmlServices,
     DirectInput,
     RawInput,
     XInput,
+    Direct3d8,
     Direct3d9,
     Direct3d10,
     Direct3d11,
     Direct3d12,
+    Directx9Helper,
+    Directx10Helper,
+    Directx11Helper,
+    DirectxShaderCompiler,
+    Xact,
     Dxgi,
     Crt,
     Winsock,
@@ -222,6 +239,68 @@ mod tests {
             runtime_version: "11.0".into(),
             architecture: "x86_64".into(),
             evidence_ref: Some("ci://windows-compat/job/123".into()),
+        }
+    }
+
+    #[test]
+    fn every_pe_inspector_api_family_label_is_accepted_by_the_policy_core() {
+        // Keep this list in sync with NexaAppInspector._api_family_requirements.
+        // A mismatch here previously meant valid PE-derived requirements could
+        // not cross the Python-to-Rust evidence boundary.
+        let inspector_families = [
+            "accessibility",
+            "audio",
+            "cng",
+            "com",
+            "common_controls",
+            "common_dialogs",
+            "crt",
+            "crypto_api",
+            "device_setup",
+            "direct3d10",
+            "direct3d11",
+            "direct3d12",
+            "direct3d8",
+            "direct3d9",
+            "direct_input",
+            "directx10_helper",
+            "directx11_helper",
+            "directx9_helper",
+            "directx_shader_compiler",
+            "dot_net",
+            "dpapi",
+            "dxgi",
+            "file_system",
+            "gdi32",
+            "gdi_plus",
+            "installer",
+            "ip_helper",
+            "kernel32",
+            "kernel_base",
+            "media_foundation",
+            "ntdll",
+            "printing",
+            "process_status",
+            "registry",
+            "schannel",
+            "services",
+            "shell",
+            "trust_verification",
+            "user32",
+            "version_info",
+            "webview2_loader",
+            "win_http",
+            "win_inet",
+            "winsock",
+            "xact",
+            "xml_services",
+        ];
+
+        for family_name in inspector_families {
+            let encoded = format!(r#"\"{}\""#, family_name);
+            let family: WindowsApiFamily = serde_json::from_str(&encoded)
+                .unwrap_or_else(|_| panic!("policy core does not accept PE family {family_name}"));
+            assert_eq!(serde_json::to_string(&family).unwrap(), encoded);
         }
     }
 
