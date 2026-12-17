@@ -181,7 +181,7 @@ jobs:
   wine-11-full-smoke:
     name: Wine 11.0 full x86/x64 compatibility candidate
     runs-on: ubuntu-24.04
-    container: debian:sid-slim
+    container: debian:forky-slim
     timeout-minutes: 120
     steps:
       - name: Check out source
@@ -439,7 +439,7 @@ jobs:
   wine-11-curve-smoke:
     name: Wine 11.0 extended CNG elliptic-curve smoke
     runs-on: ubuntu-24.04
-    container: debian:sid-slim
+    container: debian:forky-slim
     timeout-minutes: 25
     steps:
       - name: Check out source
