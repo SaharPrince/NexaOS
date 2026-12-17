@@ -7,6 +7,13 @@ on:
       - "scripts/test-umu-proton-compatibility.sh"
       - "scripts/fetch-umu-runtime.sh"
       - "scripts/fetch-umu-proton-test-runtimes.sh"
+      - "scripts/test-nexaos-umu-windows-app-runner.py"
+      - "scripts/compatibility-tests/umu-app-runner-driver.c"
+      - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-vkd3d-proton-runtime.sh"
+      - "desktop/nexaos-welcome/**"
+      - "engine/pe-inspector/**"
+      - "engine/nexa-compat/**"
       - "engine/windows-compat/tests/fixtures/real_app_window_smoke.c"
       - "engine/windows-compat/tests/fixtures/umu_gui_smoke.c"
       - ".github/workflows/umu-vscode-gui-compatibility.yml"
@@ -19,6 +26,13 @@ on:
       - "scripts/test-umu-proton-compatibility.sh"
       - "scripts/fetch-umu-runtime.sh"
       - "scripts/fetch-umu-proton-test-runtimes.sh"
+      - "scripts/test-nexaos-umu-windows-app-runner.py"
+      - "scripts/compatibility-tests/umu-app-runner-driver.c"
+      - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-vkd3d-proton-runtime.sh"
+      - "desktop/nexaos-welcome/**"
+      - "engine/pe-inspector/**"
+      - "engine/nexa-compat/**"
       - "engine/windows-compat/tests/fixtures/real_app_window_smoke.c"
       - "engine/windows-compat/tests/fixtures/umu_gui_smoke.c"
       - ".github/workflows/umu-vscode-gui-compatibility.yml"
@@ -42,6 +56,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build and install the real NexaOS PE inspector and compatibility planner
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cargo build --locked --release -p nexa-inspect -p nexa-compat
+          sudo install -D -m 0755 target/release/nexa-inspect /usr/lib/nexaos/nexa-inspect
+          sudo install -D -m 0755 target/release/nexa-compat /usr/lib/nexaos/nexa-compat
+          test "$(stat -c '%U:%a' /usr/lib/nexaos/nexa-inspect)" = "root:755"
+          test "$(stat -c '%U:%a' /usr/lib/nexaos/nexa-compat)" = "root:755"
+
       - name: Validate shell syntax before provisioning the test runtime
         shell: bash
         run: |
@@ -62,7 +90,11 @@ jobs:
             apparmor-utils \
             bubblewrap \
             ca-certificates \
+            cabextract \
             curl \
+            dxvk \
+            dxvk-wine32:i386 \
+            dxvk-wine64:amd64 \
             fuse3 \
             gcc-mingw-w64-x86-64 \
             libgl1:amd64 \
@@ -78,8 +110,12 @@ jobs:
             passwd \
             procps \
             python3 \
+            python3-pyqt6 \
             unzip \
             util-linux \
+            wine \
+            wine32:i386 \
+            winetricks \
             x11-utils \
             xauth \
             xfonts-base \
@@ -110,6 +146,13 @@ jobs:
           test -x /usr/bin/umu-run
           test "$(readlink -f /usr/bin/umu-run)" = "/usr/bin/umu-run"
 
+      - name: Fetch and verify NexaOS's pinned Wine Mono and VKD3D-Proton runtime components
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo bash scripts/fetch-wine-mono-runtime.sh /usr/share/wine/mono
+          sudo bash scripts/fetch-vkd3d-proton-runtime.sh /usr/share/wine/vkd3d-proton
+
       - name: Stage only the fixed test scripts and fixtures
         shell: bash
         run: |
@@ -117,11 +160,18 @@ jobs:
           staged_root="/home/nexaos-umu/nexaos-smoke"
           sudo install -d -o nexaos-umu -g nexaos-umu -m 0755 \
             "$staged_root/scripts" \
+            "$staged_root/scripts/compatibility-tests" \
+            "$staged_root/desktop/nexaos-welcome" \
             "$staged_root/engine/windows-compat/tests/fixtures"
+          sudo install -d -o nexaos-umu -g nexaos-umu -m 0700 \
+            "$staged_root/vscode-gui-results" \
+            "$staged_root/app-runner-results" \
+            "$staged_root/app-runner-work"
           for script in \
             test-umu-proton-compatibility.sh \
             fetch-umu-proton-test-runtimes.sh \
-            test-umu-vscode-gui-compatibility.sh; do
+            test-umu-vscode-gui-compatibility.sh \
+            test-nexaos-umu-windows-app-runner.py; do
             sudo install -o nexaos-umu -g nexaos-umu -m 0700 \
               "scripts/$script" "$staged_root/scripts/$script"
           done
@@ -130,7 +180,17 @@ jobs:
               "engine/windows-compat/tests/fixtures/$fixture" \
               "$staged_root/engine/windows-compat/tests/fixtures/$fixture"
           done
+          sudo install -o nexaos-umu -g nexaos-umu -m 0644 \
+            scripts/compatibility-tests/umu-app-runner-driver.c \
+            "$staged_root/scripts/compatibility-tests/umu-app-runner-driver.c"
+          for module in desktop/nexaos-welcome/*.py; do
+            sudo install -o nexaos-umu -g nexaos-umu -m 0644 \
+              "$module" "$staged_root/desktop/nexaos-welcome/$(basename "$module")"
+          done
           sudo -u nexaos-umu -- test -r "$staged_root/scripts/test-umu-vscode-gui-compatibility.sh"
+          sudo -u nexaos-umu -- test -r "$staged_root/scripts/test-nexaos-umu-windows-app-runner.py"
+          sudo -u nexaos-umu -- test -r "$staged_root/scripts/compatibility-tests/umu-app-runner-driver.c"
+          sudo -u nexaos-umu -- test -r "$staged_root/desktop/nexaos-welcome/nexaos_windows_apps.py"
           sudo -u nexaos-umu -- test -r "$staged_root/engine/windows-compat/tests/fixtures/real_app_window_smoke.c"
 
       - name: Fetch the exact pinned Proton 11 and Steam Linux Runtime 4 builds
@@ -181,26 +241,41 @@ jobs:
             xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
             bash /home/nexaos-umu/nexaos-smoke/scripts/test-umu-vscode-gui-compatibility.sh
 
+      - name: Exercise NexaOS WindowsAppRunner with pinned Proton and real applications
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo -u nexaos-umu -- env -i \
+            HOME=/home/nexaos-umu \
+            PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+            LANG=C.UTF-8 \
+            LC_ALL=C.UTF-8 \
+            XDG_CONFIG_HOME=/home/nexaos-umu/.config \
+            XDG_CACHE_HOME=/home/nexaos-umu/.cache \
+            XDG_DATA_HOME=/home/nexaos-umu/.local/share \
+            xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+            /usr/bin/python3 /home/nexaos-umu/nexaos-smoke/scripts/test-nexaos-umu-windows-app-runner.py
+
       - name: Stage private test evidence for the runner's artifact uploader
         if: always()
         shell: bash
         run: |
           set -Eeuo pipefail
-          source_dir="/home/nexaos-umu/nexaos-smoke/vscode-gui-results"
-          archive="$RUNNER_TEMP/nexaos-umu-vscode-gui-evidence.tar.gz"
-          if [[ -d "$source_dir" ]]; then
-            sudo tar -C "$source_dir" -czf "$archive" .
+          source_dir="/home/nexaos-umu/nexaos-smoke"
+          archive="$RUNNER_TEMP/nexaos-umu-proton-integration-evidence.tar.gz"
+          if [[ -d "$source_dir/vscode-gui-results" && -d "$source_dir/app-runner-results" ]]; then
+            sudo tar -C "$source_dir" -czf "$archive" vscode-gui-results app-runner-results
             sudo chown "$(id -u):$(id -g)" "$archive"
             chmod 0600 "$archive"
           else
-            echo "No private GUI evidence directory was created." >&2
+            echo "One or more private compatibility evidence directories are missing." >&2
           fi
 
-      - name: Upload strict GUI and runtime evidence
+      - name: Upload VS Code and WindowsAppRunner integration evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nexaos-umu-vscode-gui-evidence
-          path: ${{ runner.temp }}/nexaos-umu-vscode-gui-evidence.tar.gz
+          name: nexaos-umu-proton-integration-evidence
+          path: ${{ runner.temp }}/nexaos-umu-proton-integration-evidence.tar.gz
           if-no-files-found: warn
           retention-days: 14
