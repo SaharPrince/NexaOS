@@ -54,9 +54,9 @@ Compare x86 and x64, WoW64, MSI lifecycle, .NET, crypto, XML, GUI behavior, Dire
 
 ### Wine Mono and .NET
 
-The runtime currently pins Wine Mono 10.4.1. Upstream's Wine Mono project describes Wine Mono as a replacement for .NET Framework 4.8.1 and earlier; it is not a universal replacement for modern .NET. The current upstream release listing includes Wine Mono 11.3.0.
+The runtime currently pins Wine Mono 10.4.1. Wine Mono is a replacement for .NET Framework 4.8.1 and earlier; it is not a universal replacement for modern .NET. The standalone Wine Mono GitHub releases page currently identifies 11.2.0 as its latest tagged MSI release. Separately, Wine 11.16's release notes describe an updated Mono engine at 11.3.0; do not confuse that bundled engine version with a separately published standalone MSI.
 
-**Decision:** make Wine Mono 11.3.0 a candidate lane, verify its published artifact hashes and compatibility with the selected Wine build, then test it against the existing legacy .NET fixture suite and representative real applications. Keep modern .NET Desktop runtimes separate from .NET Framework/Wine Mono. Do not silently replace the production MSI or claim WPF/WinForms parity from a successful runtime install.
+**Decision:** evaluate the verified standalone Wine Mono 11.2.0 MSI as a candidate with Wine 11.x, but first verify the exact published asset, signature/hash, and install behavior. Keep modern .NET Desktop runtimes separate from .NET Framework/Wine Mono. Do not silently replace the production MSI or claim WPF/WinForms parity from a successful runtime install.
 
 ### Direct3D 8–11: DXVK
 
@@ -68,15 +68,18 @@ DXVK implements Direct3D 8/9/10/11 on Vulkan. Upstream DXVK 3.2.1 was released o
 
 VKD3D-Proton implements Direct3D 12 on Vulkan and shares DXGI implementation with DXVK. Its upstream requirements include Vulkan 1.3, extensive descriptor-indexing support, `samplerMirrorClampToEdge`, `shaderDrawParameters`, `VK_EXT_robustness2`, and `VK_KHR_push_descriptor`; current driver guidance is hardware- and vendor-dependent.
 
-**Decision:** a simple Vulkan-version check is not a sufficient D3D12 capability verdict. NexaCompat must distinguish:
-- Vulkan API version present.
-- Required Vulkan extensions present.
-- Required feature bits present.
-- Descriptor-indexing capacity sufficient.
-- DXVK shared DXGI path available.
-- The actual D3D12 fixture passes on this driver/runtime combination.
+**Confirmed repository gap:** `NexaRuntimeManager.host_supports_vulkan_13()` currently runs `vulkaninfo --summary` and checks only whether any reported physical device has API version 1.3 or newer. `host_supports_dxvk()` and the runtime inventory build on that result. This does not prove the device exposes VKD3D-Proton's required extensions, feature bits, or descriptor-indexing capacities; it can therefore overstate D3D12 readiness and does not bind the result to the GPU selected for a workload.
 
-Unsupported hardware should select an honest fallback only when the app's requirements permit it. Never report D3D12 as available solely because the VKD3D-Proton files are staged.
+**Decision:** a simple Vulkan-version check is not a sufficient D3D12 capability verdict. NexaCompat must distinguish:
+- Vulkan API version and physical-device identity.
+- Required Vulkan device extensions.
+- Required feature bits queried through the physical-device feature chain.
+- Descriptor-indexing capacities, including the relevant update-after-bind descriptor limits.
+- DXVK shared DXGI path availability and the actual DXVK runtime version.
+- The GPU chosen for the application.
+- A real D3D12 fixture passing on this exact driver/runtime/device tuple.
+
+The first implementation step should be a small, reviewed Vulkan capability probe using the Vulkan API's physical-device properties/features/extensions queries, with bounded JSON output and unit-testable parsing. Do not rely on `vulkaninfo --json` until the exact packaged command is verified; output format and JSON support must not be assumed. A result from one GPU must not silently authorize a different GPU. Unsupported hardware should select an honest fallback only when the app's requirements permit it. Never report D3D12 as available solely because Vulkan 1.3 or the VKD3D-Proton files are present.
 
 ### UMU and Proton
 
