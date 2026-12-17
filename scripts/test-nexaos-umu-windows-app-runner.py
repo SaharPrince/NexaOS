@@ -681,7 +681,7 @@ def main() -> int:
 
     profiles = (
         ("vscode", 1, "NexaOS Runner VS Code 1.150.0", "vscode"),
-        ("notepadpp", 2, "NexaOS Runner Notepad++ 8.9.9.1", "notepadpp"),
+        ("notepadpp", 2, "NexaOS Runner NotepadPP 8.9.9.1", "notepadpp"),
         ("openttd", 3, "NexaOS Runner OpenTTD 15.3", "openttd"),
     )
 
