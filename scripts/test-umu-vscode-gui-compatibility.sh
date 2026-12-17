@@ -219,14 +219,24 @@ if [[ "$RUN_STATUS" -ne 0 ]]; then
     exit 1
 fi
 
+# The Windows helper runs as a Proton child, so its Win32 stdout/stderr
+# is captured in Proton's per-process log, not UMU's launcher log.
+PROTON_APP_LOG="$PROTON_LOG_DIR/steam-0.log"
+if [[ ! -s "$PROTON_APP_LOG" ]]; then
+    echo "FAIL: Proton did not produce the expected application log." >&2
+    tail -n 240 "$UMU_LOG_FILE" >&2 || true
+    exit 1
+fi
+
 for marker in \
     'NEXAOS_REAL_APP_WINDOW_OK: verified application window was detected and closed cleanly' \
     'VSCODE_AB_RESPONSIVENESS stage=before_soak result=responsive' \
     'VSCODE_AB_RESPONSIVENESS stage=after_soak result=responsive' \
     'VSCODE_AB_SHUTDOWN_OK: visible editor closed cleanly'; do
-    if ! grep -Fq -- "$marker" "$UMU_LOG_FILE"; then
+    if ! grep -Fq -- "$marker" "$PROTON_APP_LOG"; then
         printf 'FAIL: strict GUI evidence is missing: %s\n' "$marker" >&2
-        tail -n 240 "$UMU_LOG_FILE" >&2 || true
+        tail -n 240 "$PROTON_APP_LOG" >&2 || true
+        tail -n 120 "$UMU_LOG_FILE" >&2 || true
         exit 1
     fi
 done
