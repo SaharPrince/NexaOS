@@ -338,8 +338,8 @@ def stage_notepadpp_installation(windows_c_root: Path, result_dir: Path) -> Path
         f"see {installer_log}",
     )
     (result_dir / "notepadpp-install-location.txt").write_text(
-        f"selected_executable={notepad_exe}\\n"
-        f"sha256={sha256_file(notepad_exe)}\\n",
+        f"selected_executable={notepad_exe}\n"
+        f"sha256={sha256_file(notepad_exe)}\n",
         encoding="utf-8",
     )
     print(
@@ -505,7 +505,7 @@ def main() -> int:
     )
     installer_command.extend([
         "/S",
-        r"/D=C:\\NexaOSCompat\\real-apps\\notepadpp-x64",
+        r"/D=C:\NexaOSCompat\real-apps\notepadpp-x64",
     ])
     installer_environment = runner.build_umu_environment(
         prefix, install_directory=notepad_installer.parent
@@ -541,12 +541,12 @@ def main() -> int:
     )
     installer_log = result_dir / "notepadpp-install.log"
     installer_log.write_text(
-        f"command={installer_command!r}\\n"
-        f"working_directory={notepad_installer.parent}\\n"
-        f"returncode={installer_returncode}\\n"
-        f"timed_out={installer_timed_out}\\n"
-        f"runner_output_log={installer_output_log}\\n"
-        f"output:\\n{installer_output}\\n",
+        f"command={installer_command!r}\n"
+        f"working_directory={notepad_installer.parent}\n"
+        f"returncode={installer_returncode}\n"
+        f"timed_out={installer_timed_out}\n"
+        f"runner_output_log={installer_output_log}\n"
+        f"output:\n{installer_output}\n",
         encoding="utf-8",
     )
     require(
