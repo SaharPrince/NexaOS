@@ -244,7 +244,7 @@ def prepare_apps(windows_c_root: Path, work_dir: Path, prefix_path: Path) -> dic
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "DISPLAY": os.environ["DISPLAY"],
-        "WINEPREFIX": str(PREFIX_PATH),
+        "WINEPREFIX": str(prefix_path),
         "PROTONPATH": str(PROTON_PATH),
         "PROTON_VERB": "run",
         "PROTON_USE_XALIA": "0",
