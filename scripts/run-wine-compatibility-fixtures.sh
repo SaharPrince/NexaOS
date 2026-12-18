@@ -1,6 +1,51 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-export PATH="/usr/bin:/usr/sbin:/bin:/sbin"
+SYSTEM_PATH="/usr/bin:/usr/sbin:/bin:/sbin"
+WINE_RUNTIME_BIN="\${NEXAOS_WINE_RUNTIME_BIN:-}"
+
+if [[ -n "$WINE_RUNTIME_BIN" ]]; then
+    # The source-built candidate is an explicit, fixed CI-only runtime path.
+    # Do not permit an arbitrary environment-provided executable directory.
+    WINE_PREFIX="/opt/nexaos-wine-staging-12.0-rc2"
+    if [[ "$WINE_RUNTIME_BIN" != "$WINE_PREFIX/bin" ]]; then
+        printf 'Refusing an unapproved Wine runtime directory: %s\n' "$WINE_RUNTIME_BIN" >&2
+        exit 2
+    fi
+
+    for directory in /opt "$WINE_PREFIX" "$WINE_RUNTIME_BIN"; do
+        if [[ -L "$directory" || ! -d "$directory" ]]; then
+            printf 'Wine candidate directory is missing or symlinked: %s\n' "$directory" >&2
+            exit 2
+        fi
+        if [[ "$(stat -c '%u:%a' -- "$directory")" != "0:755" ]]; then
+            printf 'Wine candidate directory must be root-owned mode 0755: %s\n' "$directory" >&2
+            exit 2
+        fi
+    done
+
+    for executable in wine wineboot wineserver; do
+        candidate="$WINE_RUNTIME_BIN/$executable"
+        if [[ ! -x "$candidate" ]]; then
+            printf 'Wine candidate executable is missing: %s\n' "$candidate" >&2
+            exit 2
+        fi
+        resolved="$(readlink -f -- "$candidate")"
+        if [[ "$resolved" != "$WINE_PREFIX/"* ]]; then
+            printf 'Wine candidate executable escaped its fixed prefix: %s\n' "$candidate" >&2
+            exit 2
+        fi
+        read -r owner mode < <(stat -Lc '%u %a' -- "$candidate")
+        if [[ "$owner" != "0" ]] || (( (8#$mode & 022) != 0 )); then
+            printf 'Wine candidate executable has unsafe ownership or mode: %s\n' "$candidate" >&2
+            exit 2
+        fi
+    done
+
+    export PATH="$WINE_RUNTIME_BIN:$SYSTEM_PATH"
+else
+    export PATH="$SYSTEM_PATH"
+fi
+
 # Wine maps Windows Unicode paths through the process locale; keep tests deterministic.
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
