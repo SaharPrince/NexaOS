@@ -47,6 +47,7 @@ UMU_PACKAGE_VERSION = "1.4.4-1"
 UMU_EXECUTABLE = Path("/usr/bin/umu-run")
 DXVK_SETUP_EXECUTABLE = Path("/usr/bin/dxvk-setup")
 VULKANINFO_EXECUTABLE = Path("/usr/bin/vulkaninfo")
+BUBBLEWRAP_EXECUTABLE = Path("/usr/bin/bwrap")
 PROTON_RUNTIME_ROOT = Path("/usr/share/nexaos/compat-runtimes/proton-11.0-3")
 MAX_PROTON_MANIFEST_BYTES = 1_048_576
 MAX_PROTON_MANIFEST_FILES = 100_000
@@ -62,6 +63,7 @@ REQUIRED_PACKAGES = (
     "unzip",
     "curl",
     "zstd",
+    "bubblewrap",
     "libgl1:i386",
     "libglx-mesa0:i386",
     "libgl1-mesa-dri:i386",
@@ -395,6 +397,21 @@ class NexaRuntimeManager:
         if len(fields) != 2 or fields[0] != "install ok installed" or not fields[1]:
             return None
         return fields[1]
+
+
+    def verified_bubblewrap_executable(self) -> Path | None:
+        """Return bubblewrap only when the fixed system binary and package are trusted."""
+        package_version = self._installed_package_version("bubblewrap")
+        executable = BUBBLEWRAP_EXECUTABLE
+        if package_version is None or not self._trusted_program(executable):
+            return None
+        try:
+            resolved = executable.resolve(strict=True)
+        except OSError:
+            return None
+        if resolved != executable:
+            return None
+        return resolved
 
     def verified_wine_version(self) -> str | None:
         """Return Wine 11 stable or Wine 12 RC only when binary and package agree."""
