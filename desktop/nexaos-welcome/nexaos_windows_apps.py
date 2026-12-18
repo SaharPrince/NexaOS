@@ -520,6 +520,7 @@ class WindowsAppRunner:
         runtime_manager: NexaRuntimeManager | None = None,
         app_inspector: NexaAppInspector | None = None,
         runtime_initializer: Callable | None = None,
+        runtime_profile_root: Path | None = None,
     ) -> None:
         self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
         self.winetricks_path = (
@@ -530,6 +531,11 @@ class WindowsAppRunner:
         self.compatibility_client = compatibility_client or NexaCompatClient()
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
         self.app_inspector = app_inspector or NexaAppInspector()
+        self.runtime_profile_root = (
+            Path(runtime_profile_root)
+            if runtime_profile_root is not None
+            else Path.home() / ".config" / "nexaos" / "compatibility" / "profiles"
+        )
         self.last_runtime_assessment = None
         self.last_native_runtime_assessment = None
         self.last_api_family_requirements = ()
