@@ -462,8 +462,11 @@ class NexaCompatClient:
             backends.append({
                 "kind": "umu_proton",
                 "wine_d3d_available": True,
-                "dxvk_available": vulkan_1_3 and proton_dxvk is not None,
-                "vkd3d_proton_available": vulkan_1_3 and proton_vkd3d is not None,
+                # Legacy UMU policy may use its managed graphics stack without
+                # claiming a pinned Proton version. Profile-driven policy also
+                # requires verified=True and exact manifest versions below.
+                "dxvk_available": vulkan_1_3,
+                "vkd3d_proton_available": vulkan_1_3,
                 "runtime_version": None,
                 "proton_version": proton_version,
                 "dxvk_version": proton_dxvk,

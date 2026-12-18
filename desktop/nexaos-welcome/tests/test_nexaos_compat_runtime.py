@@ -222,7 +222,7 @@ strict_sha256 = {str(strict_sha256).lower()}
                 expected_architecture="x86",
             )
 
-        text = selected.read_text(encoding="utf-8") + "\\n[unexpected]\\nrun = \"untrusted\"\\n"
+        text = selected.read_text(encoding="utf-8") + "\n[unexpected]\nrun = 'untrusted'\n"
         selected.write_text(text, encoding="utf-8")
         selected.chmod(0o600)
         with self.assertRaisesRegex(NexaCompatError, "top-level"):
