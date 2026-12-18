@@ -89,19 +89,18 @@ impl RuntimeProfile {
             && self.proton_version == "11.0-3"
             && self.dxvk_version == "3.2.1"
             && self.vkd3d_proton_version == "3.2"
-            && match (self.category, self.preferred) {
+            && matches!(
+                (self.category, self.preferred),
                 (
                     WorkloadCategory::Application,
                     RuntimePreference::Auto
-                    | RuntimePreference::Wine11
-                    | RuntimePreference::Wine12Rc,
-                ) => true,
-                (
+                        | RuntimePreference::Wine11
+                        | RuntimePreference::Wine12Rc,
+                ) | (
                     WorkloadCategory::Game,
                     RuntimePreference::Auto | RuntimePreference::ProtonUmu,
-                ) => true,
-                _ => false,
-            }
+                )
+            )
     }
 }
 
@@ -252,43 +251,30 @@ impl RuntimeInventory {
             RuntimePreference::Auto => unreachable!("Auto is resolved above"),
         };
 
+        let exact_version_matches = |backend: &BackendAvailability| match preferred {
+            RuntimePreference::Wine11 => {
+                backend.runtime_version.as_deref() == Some(profile.wine_version.as_str())
+                    && profile.wine_version == "11.0"
+            }
+            RuntimePreference::Wine12Rc => {
+                backend.runtime_version.as_deref() == Some("12.0-rc2")
+                    && profile.wine_version == "12.0-rc2"
+            }
+            RuntimePreference::ProtonUmu => {
+                backend.proton_version.as_deref() == Some(profile.proton_version.as_str())
+            }
+            RuntimePreference::Auto => false,
+        };
         let candidate = self.backends.iter().find(|backend| {
-            if backend.kind != expected_backend || !backend.verified {
-                return false;
-            }
-            if profile.wow64 && !backend.wow64_available {
-                return false;
-            }
-            match preferred {
-                RuntimePreference::Wine11 => {
-                    backend.runtime_version.as_deref() == Some(profile.wine_version.as_str())
-                        && profile.wine_version == "11.0"
-                }
-                RuntimePreference::Wine12Rc => {
-                    backend.runtime_version.as_deref() == Some("12.0-rc2")
-                        && profile.wine_version == "12.0-rc2"
-                }
-                RuntimePreference::ProtonUmu => {
-                    backend.proton_version.as_deref() == Some(profile.proton_version.as_str())
-                }
-                RuntimePreference::Auto => false,
-            }
+            backend.kind == expected_backend && backend.verified && exact_version_matches(backend)
         });
 
         let Some(candidate) = candidate else {
-            return RuntimePlan::blocked(
-                if profile.wow64
-                    && self
-                        .backends
-                        .iter()
-                        .any(|backend| backend.kind == expected_backend && backend.verified)
-                {
-                    PlanStatus::Wow64Unavailable
-                } else {
-                    PlanStatus::RuntimeVersionUnavailable
-                },
-            );
+            return RuntimePlan::blocked(PlanStatus::RuntimeVersionUnavailable);
         };
+        if profile.wow64 && !candidate.wow64_available {
+            return RuntimePlan::blocked(PlanStatus::Wow64Unavailable);
+        }
 
         let graphics = match request.graphics {
             GraphicsRequirement::None => Some(GraphicsPath::None),
@@ -1032,28 +1018,31 @@ mod tests {
             SoftwareFallback::WineD3d,
             true,
         );
-        assert!(!inventory
-            .plan_with_profile(
-                request(
-                    WorkloadKind::WindowsApplication,
-                    GraphicsRequirement::None,
-                    AntiCheatRequirement::NotRequired,
-                ),
-                &profile,
-            )
-            .ntsync_enabled);
+        assert!(
+            !inventory
+                .plan_with_profile(
+                    request(
+                        WorkloadKind::WindowsApplication,
+                        GraphicsRequirement::None,
+                        AntiCheatRequirement::NotRequired,
+                    ),
+                    &profile,
+                )
+                .ntsync_enabled
+        );
 
         inventory.ntsync_accessible = true;
-        assert!(inventory
-            .plan_with_profile(
-                request(
-                    WorkloadKind::WindowsApplication,
-                    GraphicsRequirement::None,
-                    AntiCheatRequirement::NotRequired,
-                ),
-                &profile,
-            )
-            .ntsync_enabled);
+        assert!(
+            inventory
+                .plan_with_profile(
+                    request(
+                        WorkloadKind::WindowsApplication,
+                        GraphicsRequirement::None,
+                        AntiCheatRequirement::NotRequired,
+                    ),
+                    &profile,
+                )
+                .ntsync_enabled
+        );
     }
-
 }
