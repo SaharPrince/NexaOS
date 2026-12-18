@@ -51,10 +51,14 @@ fn handle(input: &[u8]) -> Result<Value, &'static str> {
             &eac.publisher,
             &profile,
         ),
-        (Some(eac), None) => command
+        (Some(eac), None) => {
+            command
+                .inventory
+                .plan_eac_linux_v2(command.request, eac.host, &eac.publisher)
+        }
+        (None, Some(profile)) => command
             .inventory
-            .plan_eac_linux_v2(command.request, eac.host, &eac.publisher),
-        (None, Some(profile)) => command.inventory.plan_with_profile(command.request, &profile),
+            .plan_with_profile(command.request, &profile),
         (None, None) => command.inventory.plan(command.request),
     };
     serde_json::to_value(plan)

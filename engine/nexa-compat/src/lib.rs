@@ -29,7 +29,6 @@ pub enum WorkloadKind {
     WindowsApplication,
 }
 
-
 /// User-facing workload class. Runtime implementation remains internal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -91,8 +90,16 @@ impl RuntimeProfile {
             && self.dxvk_version == "3.2.1"
             && self.vkd3d_proton_version == "3.2"
             && match (self.category, self.preferred) {
-                (WorkloadCategory::Application, RuntimePreference::Auto | RuntimePreference::Wine11 | RuntimePreference::Wine12Rc) => true,
-                (WorkloadCategory::Game, RuntimePreference::Auto | RuntimePreference::ProtonUmu) => true,
+                (
+                    WorkloadCategory::Application,
+                    RuntimePreference::Auto
+                    | RuntimePreference::Wine11
+                    | RuntimePreference::Wine12Rc,
+                ) => true,
+                (
+                    WorkloadCategory::Game,
+                    RuntimePreference::Auto | RuntimePreference::ProtonUmu,
+                ) => true,
                 _ => false,
             }
     }
@@ -269,13 +276,18 @@ impl RuntimeInventory {
         });
 
         let Some(candidate) = candidate else {
-            return RuntimePlan::blocked(if profile.wow64
-                && self.backends.iter().any(|backend| backend.kind == expected_backend && backend.verified)
-            {
-                PlanStatus::Wow64Unavailable
-            } else {
-                PlanStatus::RuntimeVersionUnavailable
-            });
+            return RuntimePlan::blocked(
+                if profile.wow64
+                    && self
+                        .backends
+                        .iter()
+                        .any(|backend| backend.kind == expected_backend && backend.verified)
+                {
+                    PlanStatus::Wow64Unavailable
+                } else {
+                    PlanStatus::RuntimeVersionUnavailable
+                },
+            );
         };
 
         let graphics = match request.graphics {
@@ -283,8 +295,7 @@ impl RuntimeInventory {
             GraphicsRequirement::Direct3d8To11 | GraphicsRequirement::Direct3d9To11 => {
                 let dxvk_matches = candidate.dxvk_available
                     && candidate.vulkan_1_3
-                    && candidate.dxvk_version.as_deref()
-                        == Some(profile.dxvk_version.as_str());
+                    && candidate.dxvk_version.as_deref() == Some(profile.dxvk_version.as_str());
                 if profile.prefer_vulkan_1_3 && dxvk_matches {
                     Some(GraphicsPath::Dxvk)
                 } else if candidate.wine_d3d_available {
@@ -313,9 +324,7 @@ impl RuntimeInventory {
                 PlanStatus::NeedsPublisherEnablement
             }
             AntiCheatRequirement::Unknown => PlanStatus::NeedsAntiCheatVerification,
-            AntiCheatRequirement::EasyAntiCheatLinuxV2 => {
-                PlanStatus::NeedsEacLinuxV2Verification
-            }
+            AntiCheatRequirement::EasyAntiCheatLinuxV2 => PlanStatus::NeedsEacLinuxV2Verification,
             AntiCheatRequirement::UserModeLinuxModuleEnabled
                 if expected_backend != BackendKind::UmuProton =>
             {
@@ -527,16 +536,6 @@ impl RuntimePlan {
             wow64: false,
         }
     }
-}
-
-/// Result of planning. This is not a title compatibility certification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimePlan {
-    pub status: PlanStatus,
-    pub backend: Option<BackendKind>,
-    pub graphics: Option<GraphicsPath>,
-    pub launch_permitted: bool,
 }
 
 #[cfg(test)]
