@@ -1225,15 +1225,45 @@ class WindowsAppRunner:
                 "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
             )
 
-        anti_cheat_requirement = (
+        runtime_profile = self._load_runtime_profile(app, hints.architecture)
+        known_anti_cheat = (
             known_profile.anti_cheat_profile
             if known_profile is not None and known_profile.anti_cheat_profile is not None
             else app.anti_cheat
         )
+        if runtime_profile is not None:
+            profile_anti_cheat = runtime_profile.anti_cheat
+            if (
+                profile_anti_cheat == "publisher_enablement_required"
+                and known_anti_cheat == "user_mode_linux_module_enabled"
+            ):
+                # Only the trusted built-in title profile can supply publisher
+                # opt-in evidence; the user TOML profile cannot assert it.
+                anti_cheat_requirement = known_anti_cheat
+            else:
+                anti_cheat_requirement = self._most_restrictive_anti_cheat(
+                    known_anti_cheat,
+                    profile_anti_cheat,
+                )
+        else:
+            anti_cheat_requirement = known_anti_cheat
         plan = self._ensure_compatibility_plan(
             hints.graphics_requirement,
             anti_cheat=anti_cheat_requirement,
+            runtime_profile=runtime_profile,
         )
+        if runtime_profile is not None:
+            dependencies = runtime_profile.dependencies
+            if dependencies["vc_redist"] or dependencies["fonts"]:
+                raise WindowsAppError(
+                    "This profile requests VC++ or font dependencies, but no verified per-artifact SHA-256 catalogue is staged. No installer was downloaded or launched."
+                )
+            if dependencies["wine_mono"] and plan.backend == "wine":
+                mono_resolver = getattr(self.runtime_manager, "verified_wine_mono_payload", None)
+                if not callable(mono_resolver) or mono_resolver() is None:
+                    raise WindowsAppError(
+                        "The profile requires Wine Mono, but its pinned SHA-256-verified MSI is unavailable."
+                    )
         if plan.backend == "wine":
             wine = self._resolve_wine()
             try:
@@ -1260,16 +1290,32 @@ class WindowsAppRunner:
                 game_id=app.umu_game_id,
                 store=app.umu_store,
             )
+            if runtime_profile is not None:
+                proton_resolver = getattr(self.runtime_manager, "verified_proton_runtime", None)
+                proton_root = proton_resolver() if callable(proton_resolver) else None
+                if proton_root is None:
+                    raise WindowsAppError(
+                        "The profile selected Proton, but the complete SHA-256-verified Proton 11.0-3 bundle is unavailable."
+                    )
+                environment["PROTONPATH"] = str(Path(proton_root).resolve(strict=True))
+                if plan.wow64:
+                    environment["PROTON_USE_WOW64"] = "1"
         else:
             raise WindowsAppError(
                 "NexaCompat selected an execution backend that has no desktop adapter."
             )
+
+        if plan.vkd3d_no_descriptor_heap:
+            environment["VKD3D_CONFIG"] = "no_descriptor_heap"
+        if plan.software_fallback_llvmpipe:
+            environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
 
         return self._start(
             command,
             prefix,
             working_directory=executable.parent,
             environment=environment,
+            sandbox=runtime_profile is not None and runtime_profile.use_bubblewrap,
         )
 
     def install_program(self, installer: Path | str, prefix: WinePrefix):
