@@ -46,9 +46,8 @@ cat > "$MOCK_BIN/wineboot" <<'MOCK_WINEBOOT_DETACHED'
 set -Eeuo pipefail
 # Model a detached wineserver descendant: it creates a new session and keeps
 # the caller's stdout/stderr pipe open after the client itself is timed out.
-setsid sleep 30 &
+setsid bash -c 'printf "%s\n" "$" > "$WATCHDOG_TEST_CHILD_PID_FILE"; exec sleep 30' &
 child_pid=$!
-printf '%s\n' "$child_pid" > "$WATCHDOG_TEST_CHILD_PID_FILE"
 wait "$child_pid"
 MOCK_WINEBOOT_DETACHED
 chmod 0755 "$MOCK_BIN/wineboot"
