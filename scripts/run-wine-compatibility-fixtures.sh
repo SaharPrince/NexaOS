@@ -1107,8 +1107,8 @@ run_real_app_libreoffice() {
     local calc_window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
     local calc_app_win_path='C:\Program Files\LibreOffice\program\soffice.exe'
     local calc_doc_win_path='C:\NexaOSCompat\calc-smoke.csv'
-    local calc_arguments='--calc --nologo --nodefault --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui'
-    local calc_blank_arguments='--calc --nologo --nodefault --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-blank'
+    local calc_arguments='--calc --nologo --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui'
+    local calc_blank_arguments='--calc --nologo --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-blank'
     local output
 
     # This is a Windows build of LibreOffice, not Microsoft Office.
