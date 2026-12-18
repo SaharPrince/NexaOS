@@ -46,6 +46,9 @@ else
     export PATH="$SYSTEM_PATH"
 fi
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$SCRIPT_DIR/lib/wine-prefix-watchdog.sh"
+
 # Wine maps Windows Unicode paths through the process locale; keep tests deterministic.
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
@@ -570,67 +573,6 @@ record_optional_skip() {
     printf 'SKIP: %s — %s\n' "$label" "$reason"
 }
 
-
-run_wine_with_prefix_watchdog() {
-    local prefix="$1"
-    local limit_seconds="$2"
-    shift 2
-
-    local timeout_marker
-    timeout_marker="$(mktemp "${TMPDIR:-/tmp}/nexaos-wine-timeout.XXXXXX")"
-    rm -f -- "$timeout_marker"
-
-    # Wine applications can outlive the initial wine client through wineserver.
-    # A timeout around only the client PID can leave descendants holding the
-    # captured output pipe open. The watchdog therefore terminates this
-    # disposable prefix as a unit when the per-app deadline expires.
-    (
-        sleep "$limit_seconds" &
-        local sleeper_pid=$!
-        trap 'kill "$sleeper_pid" 2>/dev/null || true; exit 0' TERM INT
-        wait "$sleeper_pid"
-        printf 'timeout\n' > "$timeout_marker"
-        WINEPREFIX="$prefix" timeout 10s wineserver -k >/dev/null 2>&1 || true
-    ) >/dev/null 2>&1 &
-    local watchdog_pid=$!
-
-    local command_status=0
-    local cleanup_status=0
-    # timeout creates a separate process group and applies a hard kill after
-    # the grace period. Wine can also leave a detached child that inherits the
-    # captured output pipe after the initial client exits, so the prefix must
-    # be shut down after every invocation, not only when the deadline expires.
-    timeout --signal=TERM --kill-after=5s "$limit_seconds"s "$@" || command_status=$?
-
-    kill -TERM "$watchdog_pid" >/dev/null 2>&1 || true
-    wait "$watchdog_pid" 2>/dev/null || true
-
-    # -k selects only the wineserver associated with this disposable prefix.
-    # It closes any orphaned app/installer children and releases captured pipes.
-    if WINEPREFIX="$prefix" timeout --signal=TERM --kill-after=2s 10s \
-        wineserver -k >/dev/null 2>&1; then
-        :
-    else
-        cleanup_status=$?
-    fi
-
-    if [[ -f "$timeout_marker" ]]; then
-        rm -f -- "$timeout_marker"
-        printf 'NEXAOS_WINE_PROCESS_TIMEOUT: per-application limit of %ss reached; terminated processes in disposable prefix %s.\n' \
-            "$limit_seconds" "$prefix" >&2
-        return 124
-    fi
-
-    rm -f -- "$timeout_marker"
-    if [[ "$cleanup_status" -ne 0 ]]; then
-        printf 'NEXAOS_WINE_PREFIX_CLEANUP_FAILED: wineserver shutdown returned %s for disposable prefix %s.\n' \
-            "$cleanup_status" "$prefix" >&2
-        if [[ "$command_status" -eq 0 ]]; then
-            return 125
-        fi
-    fi
-    return "$command_status"
-}
 
 run_real_app_stage() {
     local stage="$1"
@@ -1855,10 +1797,18 @@ run_architecture() {
     local suffix="$3"
     local prefix="$4"
     local output
+    local bootstrap_status=0
 
+    printf 'START: %s architecture=%s Wine prefix bootstrap (60s bounded client + prefix watchdog)\n' \
+        "$label" "$architecture"
     mkdir -p -- "$prefix"
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wineboot --init 2>&1)"; then
-        printf 'FAIL: %s Wine prefix initialization\n%s\n' "$label" "$output" >&2
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        run_wine_with_prefix_watchdog "$prefix" 60 wineboot --init 2>&1)"; then
+        printf 'PASS: %s Wine prefix bootstrap completed and wineserver cleanup verified.\n' "$label"
+    else
+        bootstrap_status=$?
+        printf 'FAIL: %s Wine prefix initialization (exit=%s)\n%s\n' \
+            "$label" "$bootstrap_status" "$output" >&2
         FAILED=$((FAILED + 17))
         TOTAL=$((TOTAL + 17))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 7))
