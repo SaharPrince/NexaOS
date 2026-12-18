@@ -163,8 +163,17 @@ def validate_manifest() -> list[str]:
             "VKD3D-Proton SHA-256 differs from manifest")
     require(int(shell_assignment(vkd3d_script, "EXPECTED_SIZE")) == vkd3d["size_bytes"],
             "VKD3D-Proton size differs from manifest")
-    require(shell_assignment(vkd3d_script, "DOWNLOAD_URL") == vkd3d["url"],
-            "VKD3D-Proton download URL differs from manifest")
+    require(shell_assignment(vkd3d_script, "RUNTIME_NAME") == "vkd3d-proton-$VERSION",
+            "VKD3D-Proton archive root name differs from manifest")
+    require(
+        "releases/download/v$VERSION/$RUNTIME_NAME.tar.zst" in vkd3d_script
+        and vkd3d_script.startswith("#!/usr/bin/env bash"),
+        "VKD3D-Proton download URL template differs from manifest",
+    )
+    require(
+        vkd3d["url"].endswith(f"/v{vkd3d['version']}/{vkd3d['filename']}"),
+        "VKD3D-Proton manifest URL does not match its pinned version and filename",
+    )
     require(manager.get("VKD3D_PROTON_VERSION") == vkd3d["version"],
             "runtime manager VKD3D-Proton version differs from manifest")
 
