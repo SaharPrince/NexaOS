@@ -254,6 +254,41 @@ strict_sha256 = {str(strict_sha256).lower()}
         self.assertEqual(payload["profile"], profile)
 
 
+    def test_runtime_profile_cannot_weaken_effective_anti_cheat_gate(self) -> None:
+        def response_runner(command, **kwargs):
+            self.calls.append((list(command), kwargs))
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "protocol_version": 1,
+                    "plan": {
+                        "status": "needs_publisher_enablement",
+                        "backend": "umu_proton",
+                        "graphics": "none",
+                        "launch_permitted": False,
+                    },
+                }),
+                stderr="",
+            )
+        self.client._process_runner = response_runner
+        profile = SimpleNamespace(
+            anti_cheat="not_required",
+            core_policy={"schema_version": 1, "category": "game", "preferred": "proton_umu"},
+        )
+        manager = SimpleNamespace(
+            inspect_upstream_components=lambda: UpstreamRuntimeComponents(None, None, None),
+            probe_ntsync_accessible=lambda: False,
+        )
+        plan = self.client.plan_windows_workload(
+            anti_cheat="publisher_enablement_required",
+            runtime_manager=manager,
+            runtime_profile=profile,
+        )
+        payload = json.loads(self.calls[-1][1]["input"])
+        self.assertEqual(payload["request"]["anti_cheat"], "publisher_enablement_required")
+        self.assertEqual(plan.status, "needs_publisher_enablement")
+        self.assertFalse(plan.launch_permitted)
+
     def test_discovers_steam_proton_only_with_a_complete_tool_manifest(self) -> None:
         system = self.root / "system"
         system.mkdir()

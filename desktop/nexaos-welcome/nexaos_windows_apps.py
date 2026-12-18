@@ -74,12 +74,16 @@ _SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 ANTI_CHEAT_PROFILE_LABELS = {
     "unknown": "Unknown — require verification",
     "not_required": "Desktop application — no anti-cheat",
-    "user_mode_linux_module_enabled": "Legacy EAC/BattlEye — try Proton only if publisher-enabled",
+    "user_mode_linux_module_enabled": "Publisher-enabled legacy EAC/BattlEye (trusted title metadata only)",
     "publisher_enablement_required": "Publisher Linux/Proton enablement required — blocked",
     "easy_anti_cheat_linux_v2": "Easy Anti-Cheat Linux v2 — vendor host checks required",
     "kernel_mode_driver_required": "Windows kernel anti-cheat — unsupported",
 }
-ANTI_CHEAT_PROFILE_VALUES = tuple(ANTI_CHEAT_PROFILE_LABELS)
+ANTI_CHEAT_PROFILE_VALUES = tuple(
+    key for key in ANTI_CHEAT_PROFILE_LABELS
+    if key != "user_mode_linux_module_enabled"
+)
+_PERSISTED_ANTI_CHEAT_PROFILE_VALUES = frozenset(ANTI_CHEAT_PROFILE_LABELS)
 
 # Fixed, reviewed Winetricks verbs for the native runtime import families
 # recognized by nexaos_app_inspector. No profile or executable can supply
@@ -235,7 +239,7 @@ class WindowsAppRegistry:
         architecture = record.get("architecture")
         created_at = record.get("created_at")
         anti_cheat = record.get("anti_cheat", "unknown")
-        if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
+        if anti_cheat not in _PERSISTED_ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("The Windows application registry contains an invalid anti-cheat profile.")
         try:
             umu_profile = validate_umu_game_profile(
@@ -375,6 +379,11 @@ class WindowsAppRegistry:
         umu_database_revision: str | None = None,
     ) -> WindowsApp:
         normalized_name = self.validate_name(name)
+        if anti_cheat == "user_mode_linux_module_enabled":
+            raise WindowsAppError(
+                "Publisher Linux anti-cheat enablement can only come from a trusted, "
+                "version-scoped NexaOS title profile."
+            )
         if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("Choose a recognized anti-cheat compatibility profile.")
         try:
@@ -419,6 +428,11 @@ class WindowsAppRegistry:
         return app
 
     def update_anti_cheat_profile(self, app_id: str, anti_cheat: str) -> WindowsApp:
+        if anti_cheat == "user_mode_linux_module_enabled":
+            raise WindowsAppError(
+                "Publisher Linux anti-cheat enablement can only come from a trusted, "
+                "version-scoped NexaOS title profile."
+            )
         if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("Choose a recognized anti-cheat compatibility profile.")
         selected = self.get_application(app_id)
@@ -854,6 +868,37 @@ class WindowsAppRunner:
             raise WindowsAppError(f"The registered app runtime profile was rejected: {error}") from error
 
     @staticmethod
+    def _default_umu_game_profile(
+        app: WindowsApp,
+        executable_architecture: str,
+    ) -> LoadedWindowsRuntimeProfile:
+        """Create the canonical pinned Proton profile for game workloads."""
+        return LoadedWindowsRuntimeProfile(
+            app_id=app.app_id,
+            architecture=executable_architecture,
+            category="game",
+            anti_cheat="not_required",
+            executable=app.executable,
+            core_policy={
+                "schema_version": 1,
+                "category": "game",
+                "preferred": "proton_umu",
+                "wine_version": "11.0",
+                "proton_version": "11.0-3",
+                "wow64": True,
+                "dxvk_version": "3.2.1",
+                "vkd3d_proton_version": "3.2",
+                "prefer_vulkan_1_3": True,
+                "low_igpu_fallback": "disabled",
+                "software_fallback": "wine_d3d",
+                "ntsync_preferred": True,
+            },
+            dependencies={"wine_mono": False, "vc_redist": [], "fonts": []},
+            use_bubblewrap=True,
+            strict_sha256=True,
+        )
+
+    @staticmethod
     def _most_restrictive_anti_cheat(*requirements: str) -> str:
         """A user profile may tighten, never weaken, an anti-cheat gate."""
         rank = {
@@ -877,6 +922,7 @@ class WindowsAppRunner:
             options = {"anti_cheat": anti_cheat, "graphics": graphics}
             if runtime_profile is not None:
                 options["runtime_profile"] = runtime_profile
+            options["runtime_manager"] = self.runtime_manager
             plan = self.compatibility_client.plan_windows_workload(**options)
         except NexaCompatError as error:
             raise WindowsAppError(f"NexaCompat could not verify the runtime: {error}") from error
@@ -1017,13 +1063,26 @@ class WindowsAppRunner:
             return [str(umu), windows_path]
         raise WindowsAppError("Choose a Windows .exe or .msi installer.")
 
-    def _prepare_umu_prefix(self, umu: Path, prefix: WinePrefix) -> None:
-        """Let UMU provision Proton and initialize this exact prefix."""
+    def _prepare_umu_prefix(
+        self,
+        umu: Path,
+        prefix: WinePrefix,
+        *,
+        proton_path: Path | None = None,
+    ) -> None:
+        """Initialize this prefix using the same pinned Proton build as launch."""
         prefix_path = self._validate_prefix(prefix)
         environment = self.build_umu_environment(
             prefix,
             install_directory=prefix_path / "drive_c",
         )
+        if proton_path is not None:
+            try:
+                environment["PROTONPATH"] = str(proton_path.resolve(strict=True))
+            except OSError as error:
+                raise WindowsAppError(
+                    "The pinned Proton runtime could not be resolved before prefix initialization."
+                ) from error
         # Initialize Proton through a real Windows command inside the prefix.
         # UMU's empty-executable mode reports ShellExecuteEx failure even though
         # it has already created some prefix files, so it is not a valid
@@ -1243,6 +1302,38 @@ class WindowsAppRunner:
             if known_profile is not None and known_profile.anti_cheat_profile is not None
             else app.anti_cheat
         )
+        if (
+            runtime_profile is None
+            and (
+                app.umu_game_id is not None
+                or known_profile is not None
+                and known_profile.runtime_target in {
+                    "windows_game",
+                    "umu_proton_eac_linux_v2",
+                }
+            )
+        ):
+            runtime_profile = self._default_umu_game_profile(
+                app, hints.architecture
+            )
+        is_game_workload = bool(
+            app.umu_game_id is not None
+            or runtime_profile is not None and runtime_profile.category == "game"
+        )
+        trusted_game_profile = bool(
+            known_profile is not None
+            and known_profile.runtime_target in {
+                "windows_game",
+                "umu_proton_eac_linux_v2",
+            }
+            and known_profile.anti_cheat_profile is not None
+        )
+        if is_game_workload and not trusted_game_profile:
+            known_anti_cheat = self._most_restrictive_anti_cheat(
+                known_anti_cheat, "unknown"
+            )
+        if known_profile is None and known_anti_cheat == "user_mode_linux_module_enabled":
+            known_anti_cheat = "publisher_enablement_required"
         if runtime_profile is not None:
             profile_anti_cheat = runtime_profile.anti_cheat
             if (
@@ -1294,7 +1385,21 @@ class WindowsAppRunner:
             environment = self.build_environment(prefix)
         elif plan.backend == "umu_proton":
             umu = self._resolve_umu()
-            self._prepare_umu_prefix(umu, prefix)
+            proton_root = None
+            if runtime_profile is not None:
+                proton_resolver = getattr(self.runtime_manager, "verified_proton_runtime", None)
+                candidate = proton_resolver() if callable(proton_resolver) else None
+                if candidate is None:
+                    raise WindowsAppError(
+                        "The profile selected Proton, but the complete SHA-256-verified Proton 11.0-3 bundle is unavailable."
+                    )
+                try:
+                    proton_root = Path(candidate).resolve(strict=True)
+                except OSError as error:
+                    raise WindowsAppError(
+                        "The verified Proton 11.0-3 bundle could not be resolved."
+                    ) from error
+            self._prepare_umu_prefix(umu, prefix, proton_path=proton_root)
             command = self.build_umu_application_command(umu, app)
             environment = self.build_umu_environment(
                 prefix,
@@ -1302,15 +1407,9 @@ class WindowsAppRunner:
                 game_id=app.umu_game_id,
                 store=app.umu_store,
             )
-            if runtime_profile is not None:
-                proton_resolver = getattr(self.runtime_manager, "verified_proton_runtime", None)
-                proton_root = proton_resolver() if callable(proton_resolver) else None
-                if proton_root is None:
-                    raise WindowsAppError(
-                        "The profile selected Proton, but the complete SHA-256-verified Proton 11.0-3 bundle is unavailable."
-                    )
-                environment["PROTONPATH"] = str(Path(proton_root).resolve(strict=True))
-                if plan.wow64:
+            if proton_root is not None:
+                environment["PROTONPATH"] = str(proton_root)
+                if getattr(plan, "wow64", False):
                     environment["PROTON_USE_WOW64"] = "1"
         else:
             raise WindowsAppError(
@@ -2034,7 +2133,10 @@ class WindowsAppManagerDialog(QDialog):
         if known_profile is not None and known_profile.compatibility_path_allowed and known_profile.anti_cheat_profile:
             anti_cheat = known_profile.anti_cheat_profile
         else:
-            profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+            profile_labels = [
+                ANTI_CHEAT_PROFILE_LABELS[key]
+                for key in ANTI_CHEAT_PROFILE_VALUES
+            ]
             selected_profile, accepted = QInputDialog.getItem(
                 self,
                 "Set anti-cheat compatibility",
@@ -2049,8 +2151,8 @@ class WindowsAppManagerDialog(QDialog):
                 )
                 return
             anti_cheat = next(
-                key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-                if label == selected_profile
+                key for key in ANTI_CHEAT_PROFILE_VALUES
+                if ANTI_CHEAT_PROFILE_LABELS[key] == selected_profile
             )
         try:
             app = self.registry.add_application(
@@ -2150,7 +2252,10 @@ class WindowsAppManagerDialog(QDialog):
         if known_profile is not None and known_profile.compatibility_path_allowed and known_profile.anti_cheat_profile:
             anti_cheat = known_profile.anti_cheat_profile
         else:
-            profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+            profile_labels = [
+                ANTI_CHEAT_PROFILE_LABELS[key]
+                for key in ANTI_CHEAT_PROFILE_VALUES
+            ]
             selected_profile, accepted = QInputDialog.getItem(
                 self,
                 "Set anti-cheat compatibility",
@@ -2162,8 +2267,8 @@ class WindowsAppManagerDialog(QDialog):
             if not accepted:
                 return
             anti_cheat = next(
-                key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-                if label == selected_profile
+                key for key in ANTI_CHEAT_PROFILE_VALUES
+                if ANTI_CHEAT_PROFILE_LABELS[key] == selected_profile
             )
         try:
             app = self.registry.add_application(
@@ -2232,8 +2337,14 @@ class WindowsAppManagerDialog(QDialog):
         app = self._selected_application()
         if app is None:
             return
-        options = list(ANTI_CHEAT_PROFILE_LABELS.values())
-        current_label = ANTI_CHEAT_PROFILE_LABELS[app.anti_cheat]
+        options = [
+            ANTI_CHEAT_PROFILE_LABELS[key]
+            for key in ANTI_CHEAT_PROFILE_VALUES
+        ]
+        current_label = ANTI_CHEAT_PROFILE_LABELS.get(
+            app.anti_cheat,
+            ANTI_CHEAT_PROFILE_LABELS["publisher_enablement_required"],
+        )
         current_index = options.index(current_label)
         selected_label, accepted = QInputDialog.getItem(
             self,
@@ -2246,8 +2357,8 @@ class WindowsAppManagerDialog(QDialog):
         if not accepted:
             return
         anti_cheat = next(
-            key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-            if label == selected_label
+            key for key in ANTI_CHEAT_PROFILE_VALUES
+            if ANTI_CHEAT_PROFILE_LABELS[key] == selected_label
         )
         try:
             self.registry.update_anti_cheat_profile(app.app_id, anti_cheat)

@@ -94,11 +94,16 @@ class WindowsAppRegistryTests(unittest.TestCase):
         legacy = self.registry.get_application(app.app_id)
         self.assertEqual(legacy.anti_cheat, "unknown")
 
-    def test_registry_rejects_unknown_anti_cheat_profile_values(self) -> None:
+    def test_registry_rejects_unknown_and_self_asserted_publisher_profiles(self) -> None:
         with self.assertRaisesRegex(WindowsAppError, "anti-cheat"):
             self.registry.add_application(
                 "Bad Profile", self.exe, "desktop-apps", "win64",
                 anti_cheat="execute_anything",
+            )
+        with self.assertRaisesRegex(WindowsAppError, "trusted, version-scoped"):
+            self.registry.add_application(
+                "Publisher self-assertion", self.exe, "desktop-apps", "win64",
+                anti_cheat="user_mode_linux_module_enabled",
             )
 
     def test_registry_can_update_per_game_anti_cheat_profile(self) -> None:
@@ -110,6 +115,10 @@ class WindowsAppRegistryTests(unittest.TestCase):
             umu_codename="ExampleApp",
             umu_database_revision="8c0ebce8531110dfd06720d1f20214a41df66a8a",
         )
+        with self.assertRaisesRegex(WindowsAppError, "trusted, version-scoped"):
+            self.registry.update_anti_cheat_profile(
+                app.app_id, "user_mode_linux_module_enabled"
+            )
         updated = self.registry.update_anti_cheat_profile(
             app.app_id, "publisher_enablement_required"
         )
@@ -207,10 +216,17 @@ class FakeRuntimeManager:
     ) -> None:
         self.error = error
         self.umu_executable = umu_executable
+        self.proton_runtime: Path | None = None
         self.calls = 0
 
     def verified_umu_executable(self) -> Path | None:
         return self.umu_executable
+
+    def verified_proton_runtime(self) -> Path | None:
+        return self.proton_runtime
+
+    def verified_bubblewrap_executable(self) -> Path | None:
+        return None
 
     def ensure_all_components_ready(self):
         self.calls += 1
@@ -234,6 +250,7 @@ class FakeCompatibilityClient:
         self.graphics_calls: list[str] = []
         self.anti_cheat_calls: list[str] = []
         self.runtime_profiles: list[object] = []
+        self.runtime_managers: list[object] = []
 
     def plan_windows_workload(
         self,
@@ -241,11 +258,13 @@ class FakeCompatibilityClient:
         anti_cheat: str,
         graphics: str = "none",
         runtime_profile=None,
+        runtime_manager=None,
     ):
         self.asserted_anti_cheat = anti_cheat
         self.anti_cheat_calls.append(anti_cheat)
         self.graphics_calls.append(graphics)
         self.runtime_profiles.append(runtime_profile)
+        self.runtime_managers.append(runtime_manager)
         if self.wine_executable is not None:
             self.calls.append(self.wine_executable)
         return SimpleNamespace(
@@ -253,6 +272,7 @@ class FakeCompatibilityClient:
             backend=self.backend,
             graphics=graphics,
             launch_permitted=self.launch_permitted,
+            wow64=True,
         )
 
 
@@ -568,7 +588,7 @@ strict_sha256 = true
         self.assertEqual(self.runtime_manager.calls, 1)
 
 
-    def test_umu_launch_passes_only_the_registered_game_id_and_store(self) -> None:
+    def test_umu_game_uses_the_pinned_proton_bundle_for_init_and_launch(self) -> None:
         selected = self.registry.update_umu_game_profile(
             self.app.app_id,
             "umu-12345",
@@ -576,14 +596,39 @@ strict_sha256 = true
             "ExampleApp",
             "8c0ebce8531110dfd06720d1f20214a41df66a8a",
         )
+        proton_root = self.root / "verified-proton-11.0-3"
+        proton_root.mkdir(mode=0o700)
+        self.runtime_manager.proton_runtime = proton_root
+        bubblewrap = self.root / "bwrap"
+        bubblewrap.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        bubblewrap.chmod(0o700)
+        self.runtime_manager.verified_bubblewrap_executable = lambda: bubblewrap
         self.compatibility_client.backend = "umu_proton"
-        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
-            self.runner.launch_application(selected, self.prefix)
+        trusted_game = SimpleNamespace(
+            runtime_target="windows_game",
+            anti_cheat_profile="not_required",
+            compatibility_path_allowed=True,
+        )
+        with patch("nexaos_windows_apps.lookup_known_app_profile", return_value=trusted_game):
+            with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+                self.runner.launch_application(selected, self.prefix)
         command, options = self.calls[0]
-        self.assertEqual(command[0], str(self.umu.resolve()))
+        self.assertEqual(command[0], str(bubblewrap.resolve()))
+        self.assertIn(str(self.umu.resolve()), command)
         self.assertEqual(options["env"]["GAMEID"], "umu-12345")
         self.assertEqual(options["env"]["STORE"], "egs")
         self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["PROTONPATH"], str(proton_root.resolve()))
+        self.assertEqual(options["env"]["PROTON_USE_WOW64"], "1")
+        profile = self.compatibility_client.runtime_profiles[0]
+        self.assertEqual(profile.category, "game")
+        self.assertEqual(profile.core_policy["preferred"], "proton_umu")
+        self.assertEqual(profile.core_policy["proton_version"], "11.0-3")
+        self.assertIs(self.compatibility_client.runtime_managers[0], self.runtime_manager)
+        self.assertEqual(
+            self.runtime_initializations[0][1]["env"]["PROTONPATH"],
+            str(proton_root.resolve()),
+        )
 
     def test_unmapped_umu_workload_keeps_neutral_game_id_and_no_store(self) -> None:
         environment = self.runner.build_umu_environment(self.prefix)
@@ -1267,35 +1312,49 @@ strict_sha256 = true
             ["not_required", "not_required", "not_required"],
         )
 
-    def test_publisher_enabled_legacy_anticheat_uses_umu_proton_adapter(self) -> None:
+    def test_umu_registered_game_without_trusted_title_profile_is_blocked(self) -> None:
+        registered = self.registry.update_umu_game_profile(
+            self.app.app_id,
+            "umu-12345",
+            "egs",
+            "UnreviewedGame",
+            "8c0ebce8531110dfd06720d1f20214a41df66a8a",
+        )
+        blocked = FakeCompatibilityClient(
+            status="needs_anti_cheat_verification",
+            backend="umu_proton",
+            launch_permitted=False,
+        )
+        self.runner.compatibility_client = blocked
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            with self.assertRaisesRegex(WindowsAppError, "anti-cheat requirements"):
+                self.runner.launch_application(registered, self.prefix)
+        self.assertEqual(blocked.anti_cheat_calls, ["unknown"])
+        self.assertEqual(self.calls, [])
+
+    def test_legacy_registry_publisher_opt_in_is_downgraded_and_blocked(self) -> None:
         protected_executable = self.root / "publisher-enabled-eac-game.exe"
         protected_executable.write_bytes(b"protected game fixture")
         protected = self.registry.add_application(
-            "Publisher-enabled EAC Game",
-            protected_executable,
-            self.prefix.name,
-            self.prefix.architecture,
-            anti_cheat="user_mode_linux_module_enabled",
+            "Publisher-enabled EAC Game", protected_executable, self.prefix.name,
+            self.prefix.architecture, anti_cheat="unknown",
         )
+        database = self.registry.root / "applications.json"
+        records = json.loads(database.read_text(encoding="utf-8"))
+        records[0]["anti_cheat"] = "user_mode_linux_module_enabled"
+        database.write_text(json.dumps(records), encoding="utf-8")
+        database.chmod(0o600)
+        protected = self.registry.get_application(protected.app_id)
         client = FakeCompatibilityClient(
-            status="ready",
-            backend="umu_proton",
-            launch_permitted=True,
+            status="needs_publisher_enablement", backend=None, launch_permitted=False,
         )
         self.runner.compatibility_client = client
-
         with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
-            self.runner.launch_application(protected, self.prefix)
-
-        self.assertEqual(
-            client.anti_cheat_calls,
-            ["user_mode_linux_module_enabled"],
-        )
-        command, options = self.calls[0]
-        self.assertEqual(command[0], str(self.umu.resolve()))
-        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
-        self.assertEqual(options["env"]["PROTON_VERB"], "run")
-        self.assertEqual(len(self.runtime_initializations), 1)
+            with self.assertRaisesRegex(WindowsAppError, "publisher has not enabled"):
+                self.runner.launch_application(protected, self.prefix)
+        self.assertEqual(client.anti_cheat_calls, ["publisher_enablement_required"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.runtime_initializations, [])
 
     def test_launch_uses_the_registered_game_anti_cheat_profile(self) -> None:
         protected_executable = self.root / "protected-eac-v2-game.exe"

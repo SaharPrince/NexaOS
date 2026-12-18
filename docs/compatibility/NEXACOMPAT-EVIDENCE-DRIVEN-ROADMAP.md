@@ -194,3 +194,37 @@ A support claim is scoped to this exact tuple. A green smoke test is not blanket
 - UMU CLI and environment variables: https://github.com/Open-Wine-Components/umu-launcher/blob/main/docs/umu.1.scd
 - UMU/Proton Steam Linux Runtime FAQ: https://github.com/Open-Wine-Components/umu-launcher/wiki/Frequently-asked-questions-%28FAQ%29
 - Valve's Proton and anti-cheat publisher requirements: https://partner.steamgames.com/doc/steamhardware/proton
+
+
+## 10. Unified Windows runner update (December 18, 2026)
+
+Registered UMU games and built-in known game profiles now enter the same
+profile-driven NexaCompat path as explicit `category = "game"` profiles.
+The generated game profile selects Proton 11.0-3 via UMU, requires WoW64,
+and pins the complete SHA-256-verified Proton bundle for both prefix
+initialization and application launch. Desktop applications continue to
+select Wine 11 through the Rust profile policy. No separate game launcher or
+store has been added.
+
+Publisher enablement is not a user-editable registry property. The UI no
+longer presents publisher-enabled status as a choice; older registry records
+containing that value remain readable but are downgraded to
+`publisher_enablement_required` unless an exact trusted title profile
+supplies publisher evidence. Games without trusted title-specific metadata
+are treated as anti-cheat unknown even when a local record says
+`not_required`, and fail closed. The bridge preserves the effective,
+most-restrictive anti-cheat decision.
+
+One runtime manager instance is shared across planning and launch. After a
+full Proton bundle SHA-256 verification, later lookups re-check the root-owned
+manifest identity and every payload's type, owner, permissions, inode, size,
+mtime, and ctime before reusing the digest result. Changed file metadata
+invalidates the cache and triggers a full hash pass.
+
+**Remaining boundaries:** runtime inventory is still collected by the
+NexaOS package-verified desktop detector rather than owned by the NexaCompat
+daemon; the next service integration must move that trust boundary. The
+current inventory also does not expose Vulkan device-local memory budgets, so
+automatic low-VRAM integrated-GPU detection and automatic descriptor-heap
+fallback remain unclaimed. A profile may explicitly request
+`no_descriptor_heap`. This update does not rebuild or replace an ISO.

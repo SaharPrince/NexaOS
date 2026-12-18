@@ -134,6 +134,9 @@ class NexaRuntimeManager:
         self.wine_root = Path(wine_root)
         self.umu_executable = Path(umu_executable)
         self.proton_runtime_root = Path(proton_runtime_root)
+        self._proton_manifest_cache_key: tuple[object, ...] | None = None
+        self._proton_manifest_cache: dict[str, object] | None = None
+        self._proton_payload_cache: dict[str, tuple[int, int, int, int, int]] | None = None
 
     @staticmethod
     def _is_trusted_system_artifact(path: Path) -> bool:
@@ -479,6 +482,7 @@ class NexaRuntimeManager:
         if not self._trusted_artifact(root) or not self._trusted_artifact(manifest_path):
             return None
         descriptor = -1
+        manifest_cache_key: tuple[object, ...] | None = None
         try:
             descriptor = os.open(
                 manifest_path,
@@ -493,6 +497,40 @@ class NexaRuntimeManager:
                 or info.st_size > MAX_PROTON_MANIFEST_BYTES
             ):
                 return None
+            manifest_cache_key = (
+                str(root.absolute()), info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns,
+            )
+            if (
+                self._proton_manifest_cache is not None
+                and self._proton_payload_cache is not None
+                and self._proton_manifest_cache_key == manifest_cache_key
+            ):
+                cache_valid = True
+                for relative_text, fingerprint in self._proton_payload_cache.items():
+                    cached_path = root.joinpath(*PurePosixPath(relative_text).parts)
+                    if not self._trusted_artifact(cached_path):
+                        cache_valid = False
+                        break
+                    try:
+                        cached_info = cached_path.lstat()
+                    except OSError:
+                        cache_valid = False
+                        break
+                    current = (
+                        cached_info.st_dev, cached_info.st_ino, cached_info.st_size,
+                        cached_info.st_mtime_ns, cached_info.st_ctime_ns,
+                    )
+                    if (
+                        not stat.S_ISREG(cached_info.st_mode)
+                        or cached_info.st_uid != 0
+                        or cached_info.st_mode & 0o022
+                        or current != fingerprint
+                    ):
+                        cache_valid = False
+                        break
+                if cache_valid:
+                    return self._proton_manifest_cache
             with os.fdopen(descriptor, "rb") as stream:
                 descriptor = -1
                 raw = stream.read(MAX_PROTON_MANIFEST_BYTES + 1)
@@ -537,6 +575,7 @@ class NexaRuntimeManager:
 
         total_bytes = 0
         seen: set[str] = set()
+        verified_payloads: dict[str, tuple[int, int, int, int, int]] = {}
         for entry in manifest["files"]:
             if (
                 not isinstance(entry, dict)
@@ -575,6 +614,10 @@ class NexaRuntimeManager:
                 total_bytes += file_info.st_size
                 if total_bytes > MAX_PROTON_RUNTIME_BYTES:
                     return None
+                fingerprint = (
+                    file_info.st_dev, file_info.st_ino, file_info.st_size,
+                    file_info.st_mtime_ns, file_info.st_ctime_ns,
+                )
                 digest = hashlib.sha256()
                 with os.fdopen(file_descriptor, "rb") as stream:
                     file_descriptor = -1
@@ -585,16 +628,27 @@ class NexaRuntimeManager:
                         digest.update(chunk)
                     final_info = os.fstat(stream.fileno())
                 if (
-                    (file_info.st_dev, file_info.st_ino, file_info.st_size, file_info.st_mtime_ns)
-                    != (final_info.st_dev, final_info.st_ino, final_info.st_size, final_info.st_mtime_ns)
+                    (
+                        file_info.st_dev, file_info.st_ino, file_info.st_size,
+                        file_info.st_mtime_ns, file_info.st_ctime_ns,
+                    )
+                    != (
+                        final_info.st_dev, final_info.st_ino, final_info.st_size,
+                        final_info.st_mtime_ns, final_info.st_ctime_ns,
+                    )
                     or digest.hexdigest() != entry["sha256"]
                 ):
                     return None
+                verified_payloads[entry["path"]] = fingerprint
             except OSError:
                 return None
             finally:
                 if file_descriptor >= 0:
                     os.close(file_descriptor)
+        if manifest_cache_key is not None:
+            self._proton_manifest_cache_key = manifest_cache_key
+            self._proton_manifest_cache = manifest
+            self._proton_payload_cache = verified_payloads
         return manifest
 
     def verified_proton_runtime(self) -> Path | None:

@@ -830,7 +830,7 @@ class NexaCompatClient:
                 "host": eac_linux_v2_host,
                 "publisher": selected_publisher,
             }
-        selected_anti_cheat = runtime_profile.anti_cheat if runtime_profile is not None else anti_cheat
+        selected_anti_cheat = anti_cheat
         selected_profile = runtime_profile.core_policy if runtime_profile is not None else None
         return self._run_plan(
             "windows_application",
