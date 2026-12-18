@@ -387,6 +387,199 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+
+  wine-10-on-forky-control:
+    name: Wine 10.0 on Forky graphics / controlled comparison
+    runs-on: ubuntu-24.04
+    container: debian:forky-slim
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Wine 10 from Trixie with pinned Forky graphics stack
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          dpkg --add-architecture i386
+          printf 'deb http://deb.debian.org/debian trixie main\n' \
+            > /etc/apt/sources.list.d/nexaos-trixie-wine10.list
+          cat > /etc/apt/apt.conf.d/99nexaos-forky-default-release <<'EOF'
+          APT::Default-Release "forky";
+          EOF
+          apt-get update
+
+          packages=(
+            build-essential ca-certificates cmake curl git libssl-dev openssl
+            passwd python3 zlib1g-dev util-linux
+            wine=10.0~repack-6
+            wine64=10.0~repack-6
+            wine32:i386=10.0~repack-6
+            libgl1:i386 libglx-mesa0:i386 libgl1-mesa-dri:i386
+            mingw-w64 mono-mcs wixl xvfb xauth xfonts-base unzip
+            dxvk=3.2+ds-1
+            dxvk-wine32:i386=3.2+ds-1
+            dxvk-wine64:amd64=3.2+ds-1
+            libvulkan1:amd64=1.4.363.0-1
+            libvulkan1:i386=1.4.363.0-1
+            mesa-vulkan-drivers:amd64=26.3.2-2
+            mesa-vulkan-drivers:i386=26.3.2-2
+            vulkan-tools=1.4.341.0+dfsg1-1
+            zstd
+          )
+
+          apt-get -s install --no-install-recommends -y "\${packages[@]}" \
+            | tee "$RUNNER_TEMP/wine10-forky-apt-simulation.log"
+          if grep -Fq 'The following packages will be DOWNGRADED:' \
+            "$RUNNER_TEMP/wine10-forky-apt-simulation.log"; then
+            echo "Refusing the control lane because apt proposed a package downgrade." >&2
+            exit 1
+          fi
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y "\${packages[@]}"
+
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs"
+          cp "$RUNNER_TEMP/wine10-forky-apt-simulation.log" \
+            "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs/wine10-forky-apt-simulation.log"
+
+      - name: Verify Wine 10 identity and identical Forky graphics package versions
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          wine --version
+          python3 - <<'PY'
+          import subprocess
+          import sys
+
+          expected = {
+              "wine": "10.0~repack-6",
+              "wine64": "10.0~repack-6",
+              "wine32:i386": "10.0~repack-6",
+              "libwine:amd64": "10.0~repack-6",
+              "libwine:i386": "10.0~repack-6",
+              "dxvk": "3.2+ds-1",
+              "dxvk-wine32:i386": "3.2+ds-1",
+              "dxvk-wine64:amd64": "3.2+ds-1",
+              "libvulkan1:amd64": "1.4.363.0-1",
+              "libvulkan1:i386": "1.4.363.0-1",
+              "mesa-vulkan-drivers:amd64": "26.3.2-2",
+              "mesa-vulkan-drivers:i386": "26.3.2-2",
+              "vulkan-tools": "1.4.341.0+dfsg1-1",
+          }
+          failures = []
+          for package, wanted in expected.items():
+              result = subprocess.run(
+                  ["dpkg-query", "-W", "-f=\${Version}", package],
+                  check=False, capture_output=True, text=True,
+              )
+              actual = result.stdout.strip()
+              ok = result.returncode == 0 and actual == wanted
+              print(
+                  f"CONTROL_PIN_CHECK package={package} expected={wanted} "
+                  f"actual={actual or '(missing)'} status={'PASS' if ok else 'FAIL'}",
+                  flush=True,
+              )
+              if not ok:
+                  failures.append(f"{package}: expected {wanted}, got {actual!r}")
+          if failures:
+              print("WINE10_FORKY_CONTROL_IDENTITY=FAIL", file=sys.stderr)
+              for failure in failures:
+                  print(f"  {failure}", file=sys.stderr)
+              raise SystemExit(1)
+          print("WINE10_FORKY_CONTROL_IDENTITY=PASS", flush=True)
+          PY
+
+          vulkan_log="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs/wine10-forky-vulkaninfo-summary.log"
+          if ! timeout 30s vulkaninfo --summary > "$vulkan_log" 2>&1; then
+            status=$?
+            printf 'vulkaninfo failed with status %s\n' "$status" | tee -a "$vulkan_log"
+            exit "$status"
+          fi
+          cat "$vulkan_log"
+
+      - name: Build pinned upstream osslsigncode 2.16 verifier
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/osslsigncode-source"
+          build_dir="$RUNNER_TEMP/osslsigncode-build"
+          source_commit="04c9aa7e50a6f7d0ccf0bfc1c657aa1054c6c798"
+
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/mtrojnar/osslsigncode.git
+          git -C "$source_dir" fetch --depth 1 origin "$source_commit"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$source_commit"
+
+          cmake -S "$source_dir" -B "$build_dir" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build "$build_dir" --parallel 2
+          test -x "$build_dir/osslsigncode"
+          install -D -m 0755 "$build_dir/osslsigncode" /usr/local/bin/osslsigncode
+          verifier_version="$(/usr/local/bin/osslsigncode --version 2>&1)"
+          printf '%s\n' "$verifier_version"
+          grep -Fq '2.16' <<< "$verifier_version"
+          test "$(command -v osslsigncode)" = "/usr/local/bin/osslsigncode"
+
+      - name: Fetch the same pinned Wine Mono 10.4.1 runtime
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-wine-mono-runtime.sh" /usr/share/wine/mono
+
+      - name: Fetch pinned VKD3D-Proton 3.2 runtime
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-vkd3d-proton-runtime.sh" /usr/share/wine/vkd3d-proton
+
+      - name: Build the same NexaOS-owned compatibility fixture payload
+        run: bash "$GITHUB_WORKSPACE/scripts/build-wine-compatibility-fixtures.sh" /usr/share/nexaos/compat-tests
+
+      - name: Run project-owned x86 and x64 fixtures
+        shell: bash
+        run: |
+          set -o pipefail
+          useradd --create-home --uid 1001 nexaos-compat
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs"
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE/artifacts"
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
+            NEXAOS_SKIP_REAL_APPS=1 NEXAOS_REQUIRE_DXVK=1 NEXAOS_REQUIRE_VKD3D=1 NEXAOS_REQUIRE_DOTNET_MONO=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
+
+      - name: Fetch the same checksum-pinned real Windows applications
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-real-app-compatibility-fixtures.sh" /usr/share/nexaos/real-apps
+
+      - name: Run the same VS Code DirectComposition A/B diagnostic
+        shell: bash
+        run: |
+          set -o pipefail
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
+            bash "$GITHUB_WORKSPACE/scripts/run-vscode-direct-composition-ab.sh" \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/vscode-directcomposition-ab.log"
+
+      - name: Run the same x64 and WoW64 real-app suite
+        shell: bash
+        run: |
+          set -o pipefail
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
+            NEXAOS_REAL_APPS_ONLY=1 NEXAOS_REQUIRE_REAL_APPS=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" \
+            2>&1 | tee -a "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
+
+      - name: Upload Wine 10 on Forky control logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-wine10-forky-control-\${{ github.run_id }}
+          path: |
+            artifacts/nexaos-windows-compatibility.log
+            artifacts/vscode-directcomposition-ab.log
+            artifacts/nexaos-windows-compatibility-logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+
   umu-proton-smoke:
     name: UMU-managed Proton execution smoke
     runs-on: ubuntu-24.04
