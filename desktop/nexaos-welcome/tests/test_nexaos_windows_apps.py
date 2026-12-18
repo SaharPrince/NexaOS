@@ -233,11 +233,19 @@ class FakeCompatibilityClient:
         self.calls: list[Path] = []
         self.graphics_calls: list[str] = []
         self.anti_cheat_calls: list[str] = []
+        self.runtime_profiles: list[object] = []
 
-    def plan_windows_workload(self, *, anti_cheat: str, graphics: str = "none"):
+    def plan_windows_workload(
+        self,
+        *,
+        anti_cheat: str,
+        graphics: str = "none",
+        runtime_profile=None,
+    ):
         self.asserted_anti_cheat = anti_cheat
         self.anti_cheat_calls.append(anti_cheat)
         self.graphics_calls.append(graphics)
+        self.runtime_profiles.append(runtime_profile)
         if self.wine_executable is not None:
             self.calls.append(self.wine_executable)
         return SimpleNamespace(
