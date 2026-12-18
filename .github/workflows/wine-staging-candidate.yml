@@ -25,7 +25,9 @@ permissions:
 # baseline workflow. A candidate run must never cancel baseline evidence.
 concurrency:
   group: nexaos-wine-staging-candidate-${{ github.ref_name }}
-  cancel-in-progress: true
+  # Keep the expensive pinned source build running when a later test-harness
+  # commit lands. GitHub may retain one pending candidate run for this branch.
+  cancel-in-progress: false
 
 jobs:
   wine-staging-12-candidate:
