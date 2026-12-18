@@ -417,6 +417,85 @@ class WindowsAppRunnerTests(unittest.TestCase):
             for name in ("dxgi.dll", "d3d12.dll", "d3d12core.dll"):
                 (directory / name).write_bytes(b"verified runtime fixture")
 
+    def test_profile_launch_uses_the_same_runner_and_private_bubblewrap_prefix(self) -> None:
+        profile_root = self.root / "profiles"
+        profile_root.mkdir(mode=0o700)
+        profile_root.chmod(0o700)
+        self.runner.runtime_profile_root = profile_root
+        profile_path = profile_root / f"{self.app.app_id}.toml"
+        profile_path.write_text(
+            f"""schema_version = 1
+
+[app]
+id = "{self.app.app_id}"
+name = "Sample Editor"
+executable = 'C:\\Program Files\\Sample Editor\\app.exe'
+arch = "x86_64"
+category = "app"
+anti_cheat = "none"
+
+[runtime]
+preferred = "auto"
+wine_version = "11.0"
+proton_version = "11.0-3"
+wow64 = true
+windows_version = "win10"
+ntsync_preferred = true
+
+[graphics]
+dxvk_version = "3.2.1"
+vkd3d_proton_version = "3.2"
+prefer_vulkan_1_3 = true
+low_igpu_fallback = "disabled"
+software_fallback = "wined3d"
+
+[dependencies]
+wine_mono = false
+vc_redist = []
+fonts = []
+
+[isolation]
+prefix_mode = "per_app"
+use_bubblewrap = true
+strict_sha256 = true
+""",
+            encoding="utf-8",
+        )
+        profile_path.chmod(0o600)
+
+        bubblewrap = self.root / "bwrap"
+        bubblewrap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        bubblewrap.chmod(0o700)
+        self.runtime_manager.verified_bubblewrap_executable = lambda: bubblewrap
+
+        with patch.dict(os.environ, {"DISPLAY": ":77"}, clear=True):
+            process = self.runner.launch_application(self.app, self.prefix)
+
+        self.assertEqual(process.pid, 1234)
+        self.assertEqual(len(self.compatibility_client.runtime_profiles), 1)
+        selected_profile = self.compatibility_client.runtime_profiles[0]
+        self.assertEqual(selected_profile.app_id, self.app.app_id)
+        self.assertEqual(selected_profile.core_policy["preferred"], "auto")
+        command, options = self.calls[0]
+        self.assertEqual(command[0], str(bubblewrap.resolve()))
+        self.assertIn("--ro-bind", command)
+        self.assertIn("/", command)
+        self.assertIn("--unshare-pid", command)
+        self.assertIn(str(self.prefix_path), command)
+        self.assertEqual(options["env"]["WINEPREFIX"], str(self.prefix_path))
+        self.assertEqual(options["env"]["HOME"], str(self.prefix_path / ".nexa-home"))
+        self.assertEqual(options["start_new_session"], True)
+
+    def test_bubblewrap_fails_closed_without_a_verified_system_binary(self) -> None:
+        self.runtime_manager.verified_bubblewrap_executable = lambda: None
+        with self.assertRaisesRegex(WindowsAppError, "requires a trusted bubblewrap"):
+            self.runner._bubblewrap_command(
+                [str(self.wine), str(self.app_path)],
+                self.prefix_path,
+                self.app_path.parent,
+                self.runner.build_environment(self.prefix),
+            )
+
     def test_builds_direct_wine_command_without_a_shell(self) -> None:
         command = WindowsAppRunner.build_application_command(self.wine, self.app)
         self.assertEqual(command, [str(self.wine), str(self.app_path)])
