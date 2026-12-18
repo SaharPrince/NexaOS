@@ -225,11 +225,11 @@ jobs:
             dxvk=3.2+ds-1 \
             dxvk-wine32:i386=3.2+ds-1 \
             dxvk-wine64:amd64=3.2+ds-1 \
-            libvulkan1 \
-            libvulkan1:i386 \
+            libvulkan1=1.4.363.0-1 \
+            libvulkan1:i386=1.4.363.0-1 \
             mesa-vulkan-drivers=26.3.2-2 \
             mesa-vulkan-drivers:i386=26.3.2-2 \
-            vulkan-tools \
+            vulkan-tools=1.4.341.0+dfsg1-1 \
             zstd
 
       - name: Record and verify pinned Wine 11.0 candidate identity
@@ -241,12 +241,16 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' wine32:i386)" = "11.0~repack-3"
           dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' \
             dxvk dxvk-wine32:i386 dxvk-wine64:amd64 \
-            mesa-vulkan-drivers mesa-vulkan-drivers:i386 libvulkan1
+            mesa-vulkan-drivers mesa-vulkan-drivers:i386 \
+            libvulkan1 libvulkan1:i386 vulkan-tools
           test "$(dpkg-query -W -f='${Version}' dxvk)" = "3.2+ds-1"
           test "$(dpkg-query -W -f='${Version}' dxvk-wine32:i386)" = "3.2+ds-1"
           test "$(dpkg-query -W -f='${Version}' dxvk-wine64:amd64)" = "3.2+ds-1"
           test "$(dpkg-query -W -f='${Version}' mesa-vulkan-drivers)" = "26.3.2-2"
           test "$(dpkg-query -W -f='${Version}' mesa-vulkan-drivers:i386)" = "26.3.2-2"
+          test "$(dpkg-query -W -f='${Version}' libvulkan1)" = "1.4.363.0-1"
+          test "$(dpkg-query -W -f='${Version}' libvulkan1:i386)" = "1.4.363.0-1"
+          test "$(dpkg-query -W -f='${Version}' vulkan-tools)" = "1.4.341.0+dfsg1-1"
           vulkaninfo --summary
 
       - name: Build pinned upstream osslsigncode 2.16 verifier
