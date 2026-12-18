@@ -768,8 +768,12 @@ class NexaCompatClient:
         UMU uses the selected NexaOS prefix via its documented WINEPREFIX
         interface and initializes Proton before the first workload launch.
         """
+        selected_manager = runtime_manager or NexaRuntimeManager()
         inventory = self.detect_runtime_inventory(
-            home, system_path, runtime_components, runtime_manager
+            home,
+            system_path,
+            runtime_components,
+            selected_manager,
         )
         direct_backends = [
             backend for backend in inventory
@@ -836,7 +840,7 @@ class NexaCompatClient:
             eac_linux_v2=eac_profile,
             runtime_profile=selected_profile,
             ntsync_accessible=(
-                bool(getattr(runtime_manager or NexaRuntimeManager(), "probe_ntsync_accessible", lambda: False)())
+                bool(getattr(selected_manager, "probe_ntsync_accessible", lambda: False)())
             ),
         )
 

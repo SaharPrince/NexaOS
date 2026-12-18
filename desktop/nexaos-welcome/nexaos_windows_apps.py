@@ -1123,7 +1123,19 @@ class WindowsAppRunner:
             "--dev", "/dev",
             "--proc", "/proc",
             "--bind", str(prefix_path), str(prefix_path),
+            "--tmpfs", "/tmp",
+            "--dir", "/tmp/.X11-unix",
         ]
+        # Preserve the X11 socket across the private temporary-filesystem mount.
+        # The alias is placed inside this app's writable prefix and is read-only.
+        host_x11 = Path("/tmp/.X11-unix")
+        if host_x11.is_dir() and not host_x11.is_symlink():
+            x11_alias = prefix_path / ".nexa-host-x11"
+            x11_alias.mkdir(mode=0o700, exist_ok=True)
+            args.extend([
+                "--ro-bind-try", str(host_x11), str(x11_alias),
+                "--ro-bind-try", str(x11_alias), "/tmp/.X11-unix",
+            ])
         # Expose only hardware device nodes needed by a Windows workload.
         for device in ("/dev/dri", "/dev/snd", "/dev/input"):
             selected = Path(device)
