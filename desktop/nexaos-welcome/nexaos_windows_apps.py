@@ -41,7 +41,12 @@ from nexaos_prefix_manager import (
     WinePrefixManager,
     PrefixManagerError,
 )
-from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
+from nexaos_compat_runtime import (
+    LoadedWindowsRuntimeProfile,
+    NexaCompatClient,
+    NexaCompatError,
+    load_windows_runtime_profile,
+)
 from nexaos_compat_launchers import wine_z_path_for_host_executable
 from nexaos_app_inspector import NexaAppInspector, PeInspectionError
 from nexaos_runtime_manager import NexaRuntimeManager, RuntimeProvisionError
