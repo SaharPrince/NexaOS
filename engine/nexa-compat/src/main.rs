@@ -4,7 +4,7 @@ use std::io::{self, Read};
 use nexa_compat::{
     anti_cheat::{EacLinuxV2HostReadiness, PublisherEnablement},
     capabilities::{ApiCapabilityEvidence, ApiCompatibilityProfile},
-    CompatibilityRequest, RuntimeInventory,
+    CompatibilityRequest, RuntimeInventory, RuntimeProfile,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -19,6 +19,8 @@ struct PlanInput {
     inventory: RuntimeInventory,
     #[serde(default)]
     eac_linux_v2: Option<EacLinuxV2PlanInput>,
+    #[serde(default)]
+    profile: Option<RuntimeProfile>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,11 +44,22 @@ fn handle(input: &[u8]) -> Result<Value, &'static str> {
         return Err("unsupported_protocol_version");
     }
 
-    let plan = match command.eac_linux_v2 {
-        Some(eac) => command
+    let plan = match (command.eac_linux_v2, command.profile) {
+        (Some(eac), Some(profile)) => command.inventory.plan_eac_linux_v2_with_profile(
+            command.request,
+            eac.host,
+            &eac.publisher,
+            &profile,
+        ),
+        (Some(eac), None) => {
+            command
+                .inventory
+                .plan_eac_linux_v2(command.request, eac.host, &eac.publisher)
+        }
+        (None, Some(profile)) => command
             .inventory
-            .plan_eac_linux_v2(command.request, eac.host, &eac.publisher),
-        None => command.inventory.plan(command.request),
+            .plan_with_profile(command.request, &profile),
+        (None, None) => command.inventory.plan(command.request),
     };
     serde_json::to_value(plan)
         .map(|plan| json!({"protocol_version": 1, "plan": plan}))

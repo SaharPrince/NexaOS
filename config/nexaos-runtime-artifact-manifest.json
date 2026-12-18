@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "manifest_date": "2026-12-18",
+  "purpose": "Version and integrity inventory for NexaCompat runtime components. Debian repository packages use signed APT metadata and must also have their installed package versions recorded; downloadable upstream assets use exact SHA-256 and size checks.",
+  "production_baseline": {
+    "distribution": "Debian 13 (Trixie)",
+    "repository_package_policy": "APT signed repository metadata; do not invent static artifact SHA-256 values for repository-managed packages. Record installed package name, version and architecture for every compatibility test.",
+    "observed_ci_package_versions": {
+      "wine": "10.0~repack-6",
+      "dxvk": "2.6+ds-1",
+      "mesa_vulkan_drivers": "25.0.7-2+deb13u1",
+      "libvulkan1": "1.4.309.0-1",
+      "vulkan_tools": "1.4.304.0+dfsg1-1"
+    },
+    "packages": {
+      "wine": [
+        "wine",
+        "wine32:i386"
+      ],
+      "dxvk": [
+        "dxvk",
+        "dxvk-wine32:i386",
+        "dxvk-wine64:amd64"
+      ],
+      "vulkan": [
+        "libvulkan1",
+        "libvulkan1:i386",
+        "mesa-vulkan-drivers",
+        "mesa-vulkan-drivers:i386"
+      ]
+    }
+  },
+  "artifacts": [
+    {
+      "id": "wine-mono-production",
+      "version": "10.4.1",
+      "scope": "production-prefix-prerequisite",
+      "source": "upstream-release",
+      "url": "https://github.com/wine-mono/wine-mono/releases/download/wine-mono-10.4.1/wine-mono-10.4.1-x86.msi",
+      "filename": "wine-mono-10.4.1-x86.msi",
+      "sha256": "071f4b2887e1c97a11d791ff3d65be9429eed6dec4c2708888bfd546ba358e23",
+      "size_bytes": 85504000,
+      "destination": "/usr/share/wine/mono"
+    },
+    {
+      "id": "vkd3d-proton-production",
+      "version": "3.2",
+      "scope": "production-runtime-component",
+      "source": "upstream-release",
+      "url": "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst",
+      "filename": "vkd3d-proton-3.2.tar.zst",
+      "sha256": "48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b",
+      "size_bytes": 5739576,
+      "destination": "/usr/share/wine/vkd3d-proton"
+    },
+    {
+      "id": "umu-launcher-debian-13",
+      "version": "1.4.4-1",
+      "scope": "production-runtime-component",
+      "source": "upstream-release-debian-package",
+      "target": "debian-13",
+      "url": "https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/python3-umu-launcher_1.4.4-1_amd64_debian-13.deb",
+      "filename": "python3-umu-launcher_1.4.4-1_amd64_debian-13.deb",
+      "sha256": "602c4ac7210a54b835530f927b10c2781e51e294b1cf46448006e48fae66f232",
+      "package": "python3-umu-launcher",
+      "architecture": "amd64"
+    },
+    {
+      "id": "umu-launcher-ubuntu-noble",
+      "version": "1.4.4-1",
+      "scope": "alternative-fetcher-target",
+      "source": "upstream-release-debian-package",
+      "target": "ubuntu-noble",
+      "url": "https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/python3-umu-launcher_1.4.4-1_amd64_ubuntu-noble.deb",
+      "filename": "python3-umu-launcher_1.4.4-1_amd64_ubuntu-noble.deb",
+      "sha256": "86b7a234f77fbcd13699654656192a12ed3852ec2bcc721506ae4f91436b3793",
+      "package": "python3-umu-launcher",
+      "architecture": "amd64"
+    },
+    {
+      "id": "umu-proton-ci-fixture",
+      "version": "UMU-Proton-11.0-2e",
+      "scope": "ci-only-test-runtime",
+      "source": "upstream-release",
+      "url": "https://github.com/Open-Wine-Components/umu-proton/releases/download/UMU-Proton-11.0-2e/UMU-Proton-11.0-2e-x86_64.tar.gz",
+      "filename": "UMU-Proton-11.0-2e-x86_64.tar.gz",
+      "sha256": "6c5c2fdcef91c5c2a604625ce75008e5a3bada1a5a3317db6dbff2f33211aa9a",
+      "architecture": "x86_64"
+    },
+    {
+      "id": "steam-linux-runtime-4-ci-fixture",
+      "version": "4.0.20261110.268882",
+      "scope": "ci-only-test-runtime",
+      "source": "upstream-runtime-image",
+      "url": "https://repo.steampowered.com/steamrt4/images/4.0.20261110.268882/SteamLinuxRuntime_4.tar.xz",
+      "filename": "SteamLinuxRuntime_4.tar.xz",
+      "sha256": "44ac1a893aab6d8b602e08f36e857c1aaae268a7842731683b09db83dc627f24"
+    }
+  ],
+  "candidate_stacks": {
+    "wine11_forky_dxvk32_ci": {
+      "scope": "ci-only-full-compatibility-candidate",
+      "distribution": "Debian testing (Forky)",
+      "packages": {
+        "wine": "11.0~repack-3",
+        "dxvk": "3.2+ds-1",
+        "dxvk_wine32_i386": "3.2+ds-1",
+        "dxvk_wine64_amd64": "3.2+ds-1",
+        "mesa_vulkan_drivers": "26.3.2-2",
+        "mesa_vulkan_drivers_i386": "26.3.2-2",
+        "libvulkan1": "1.4.363.0-1",
+        "libvulkan1_i386": "1.4.363.0-1",
+        "vulkan_tools": "1.4.341.0+dfsg1-1"
+      },
+      "note": "This is a full-stack candidate. Forky changes Wine, DXVK, Mesa, Vulkan loader and other dependencies; do not attribute compatibility differences to Wine alone."
+    }
+  },
+  "runtime_policy": {
+    "production_umu_proton": {
+      "manager": "UMU",
+      "pinned_in_production": false,
+      "actual_runtime_identity_required": true,
+      "note": "UMU manages the Proton runtime in production. Record the actual Proton and Steam Linux Runtime build on every run; CI-only pins do not imply production pinning."
+    },
+    "prefixes": {
+      "isolation": "Per-application Windows state; a prefix is not a host security sandbox.",
+      "shared_runtime_policy": "Only immutable, integrity-verified system runtime payloads may be shared. Per-prefix registry and application state must remain isolated."
+    }
+  },
+  "evidence_identity_fields": [
+    "application_name",
+    "application_version_and_build",
+    "installer_sha256",
+    "installed_executable_sha256",
+    "runtime_backend",
+    "wine_or_proton_version",
+    "umu_version",
+    "steam_linux_runtime_version",
+    "prefix_architecture",
+    "prefix_configuration",
+    "dxvk_version_and_dll_hashes",
+    "vkd3d_proton_version_and_dll_hashes",
+    "gpu_physical_device",
+    "kernel_version",
+    "graphics_driver_version",
+    "vulkan_api_version",
+    "vulkan_device_extensions",
+    "vulkan_required_feature_bits",
+    "vulkan_descriptor_indexing_limits",
+    "test_id",
+    "result",
+    "artifact_log_reference"
+  ]
+}

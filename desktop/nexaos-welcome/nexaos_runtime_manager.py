@@ -8,12 +8,14 @@ administrator-configured APT repositories after a polkit authorization prompt.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import stat
 import subprocess
 from functools import lru_cache
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable
 
 APT_GET = Path("/usr/bin/apt-get")
@@ -45,6 +47,11 @@ UMU_PACKAGE_VERSION = "1.4.4-1"
 UMU_EXECUTABLE = Path("/usr/bin/umu-run")
 DXVK_SETUP_EXECUTABLE = Path("/usr/bin/dxvk-setup")
 VULKANINFO_EXECUTABLE = Path("/usr/bin/vulkaninfo")
+BUBBLEWRAP_EXECUTABLE = Path("/usr/bin/bwrap")
+PROTON_RUNTIME_ROOT = Path("/usr/share/nexaos/compat-runtimes/proton-11.0-3")
+MAX_PROTON_MANIFEST_BYTES = 1_048_576
+MAX_PROTON_MANIFEST_FILES = 100_000
+MAX_PROTON_RUNTIME_BYTES = 20 * 1024 * 1024 * 1024
 
 # This allowlist is deliberately limited to the shared Windows execution stack.
 # Debian's signed repository metadata supplies package authenticity and hashes.
@@ -56,6 +63,7 @@ REQUIRED_PACKAGES = (
     "unzip",
     "curl",
     "zstd",
+    "bubblewrap",
     "libgl1:i386",
     "libglx-mesa0:i386",
     "libgl1-mesa-dri:i386",
@@ -114,6 +122,7 @@ class NexaRuntimeManager:
         trusted_artifact: Callable[[Path], bool] | None = None,
         wine_root: Path = Path("/usr/share/wine"),
         umu_executable: Path = UMU_EXECUTABLE,
+        proton_runtime_root: Path = PROTON_RUNTIME_ROOT,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -124,6 +133,10 @@ class NexaRuntimeManager:
         self._trusted_artifact = trusted_artifact or self._is_trusted_system_artifact
         self.wine_root = Path(wine_root)
         self.umu_executable = Path(umu_executable)
+        self.proton_runtime_root = Path(proton_runtime_root)
+        self._proton_manifest_cache_key: tuple[object, ...] | None = None
+        self._proton_manifest_cache: dict[str, object] | None = None
+        self._proton_payload_cache: dict[str, tuple[int, int, int, int, int]] | None = None
 
     @staticmethod
     def _is_trusted_system_artifact(path: Path) -> bool:
@@ -366,6 +379,299 @@ class NexaRuntimeManager:
             int(major) > 1 or (int(major) == 1 and int(minor) >= 3)
             for major, minor in versions
         )
+
+
+    def _installed_package_version(self, package: str) -> str | None:
+        """Return a Debian version only for a package in the installed state."""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]*(?::(?:amd64|i386))?", package):
+            return None
+        if not self._trusted_program(DPKG_QUERY):
+            return None
+        try:
+            result = self._run(
+                [str(DPKG_QUERY), "-W", "-f=${Status}\t${Version}", package],
+                timeout=20.0,
+            )
+        except RuntimeProvisionError:
+            return None
+        if result.returncode != 0 or not isinstance(result.stdout, str):
+            return None
+        fields = result.stdout.strip().split("\t", 1)
+        if len(fields) != 2 or fields[0] != "install ok installed" or not fields[1]:
+            return None
+        return fields[1]
+
+
+    def verified_bubblewrap_executable(self) -> Path | None:
+        """Return bubblewrap only when the fixed system binary and package are trusted."""
+        package_version = self._installed_package_version("bubblewrap")
+        executable = BUBBLEWRAP_EXECUTABLE
+        if package_version is None or not self._trusted_program(executable):
+            return None
+        try:
+            resolved = executable.resolve(strict=True)
+        except OSError:
+            return None
+        if resolved != executable:
+            return None
+        return resolved
+
+    def verified_wine_version(self) -> str | None:
+        """Return Wine 11 stable or Wine 12 RC only when binary and package agree."""
+        package_version = self._installed_package_version("wine")
+        if package_version is None:
+            return None
+        try:
+            binary = Path("/usr/bin/wine").resolve(strict=True)
+        except OSError:
+            return None
+        if not self._trusted_program(binary):
+            return None
+        try:
+            result = self._run([str(binary), "--version"], timeout=10.0)
+        except RuntimeProvisionError:
+            return None
+        if result.returncode != 0 or not isinstance(result.stdout, str):
+            return None
+        match = re.fullmatch(r"wine-(11\.0|12\.0-rc2)", result.stdout.strip())
+        if match is None:
+            return None
+        version = match.group(1)
+        if not package_version.startswith(version):
+            return None
+        return version
+
+    def verified_wine_wow64_available(self) -> bool:
+        """Require version-matched x86 and x86-64 Wine packages."""
+        version = self.verified_wine_version()
+        if version is None:
+            return False
+        x86 = self._installed_package_version("wine32:i386")
+        x64 = self._installed_package_version("wine64:amd64")
+        return bool(x86 and x64 and x86.startswith(version) and x64.startswith(version))
+
+    def verified_dxvk_version(self) -> str | None:
+        """Return only DXVK 3.2.1 when both guest-architecture packages agree."""
+        x86 = self._installed_package_version("dxvk-wine32:i386")
+        x64 = self._installed_package_version("dxvk-wine64:amd64")
+        if not x86 or not x64 or not re.search(r"(?:^|:)3\.2\.1(?:[-+~.]|$)", x86):
+            return None
+        if not re.search(r"(?:^|:)3\.2\.1(?:[-+~.]|$)", x64):
+            return None
+        return "3.2.1"
+
+    def probe_ntsync_accessible(self) -> bool:
+        """Open /dev/ntsync read-write without loading modules or changing the host."""
+        descriptor = -1
+        try:
+            descriptor = os.open(
+                "/dev/ntsync",
+                os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            )
+            return stat.S_ISCHR(os.fstat(descriptor).st_mode)
+        except OSError:
+            return False
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+    def _verified_proton_manifest(self) -> dict[str, object] | None:
+        """Verify all files in the fixed Proton bundle against a root-owned SHA-256 manifest."""
+        root = self.proton_runtime_root
+        manifest_path = root / "manifest.json"
+        if not self._trusted_artifact(root) or not self._trusted_artifact(manifest_path):
+            return None
+        descriptor = -1
+        manifest_cache_key: tuple[object, ...] | None = None
+        try:
+            descriptor = os.open(
+                manifest_path,
+                os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            )
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != 0
+                or info.st_mode & 0o022
+                or info.st_size <= 0
+                or info.st_size > MAX_PROTON_MANIFEST_BYTES
+            ):
+                return None
+            manifest_cache_key = (
+                str(root.absolute()), info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns,
+            )
+            if (
+                self._proton_manifest_cache is not None
+                and self._proton_payload_cache is not None
+                and self._proton_manifest_cache_key == manifest_cache_key
+            ):
+                cache_valid = True
+                for relative_text, fingerprint in self._proton_payload_cache.items():
+                    cached_path = root.joinpath(*PurePosixPath(relative_text).parts)
+                    if not self._trusted_artifact(cached_path):
+                        cache_valid = False
+                        break
+                    try:
+                        cached_info = cached_path.lstat()
+                    except OSError:
+                        cache_valid = False
+                        break
+                    current = (
+                        cached_info.st_dev, cached_info.st_ino, cached_info.st_size,
+                        cached_info.st_mtime_ns, cached_info.st_ctime_ns,
+                    )
+                    if (
+                        not stat.S_ISREG(cached_info.st_mode)
+                        or cached_info.st_uid != 0
+                        or cached_info.st_mode & 0o022
+                        or current != fingerprint
+                    ):
+                        cache_valid = False
+                        break
+                if cache_valid:
+                    return self._proton_manifest_cache
+            with os.fdopen(descriptor, "rb") as stream:
+                descriptor = -1
+                raw = stream.read(MAX_PROTON_MANIFEST_BYTES + 1)
+                after = os.fstat(stream.fileno())
+            if (
+                len(raw) > MAX_PROTON_MANIFEST_BYTES
+                or len(raw) != info.st_size
+                or (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+            ):
+                return None
+            manifest = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+        required_keys = {
+            "schema_version",
+            "runtime",
+            "version",
+            "guest_architectures",
+            "graphics",
+            "files",
+        }
+        architectures = manifest.get("guest_architectures") if isinstance(manifest, dict) else None
+        graphics = manifest.get("graphics") if isinstance(manifest, dict) else None
+        if (
+            not isinstance(manifest, dict)
+            or set(manifest) != required_keys
+            or manifest.get("schema_version") != 1
+            or manifest.get("runtime") != "proton"
+            or manifest.get("version") != "11.0-3"
+            or not isinstance(architectures, list)
+            or set(architectures) != {"x86", "x86_64"}
+            or graphics != {"dxvk": "3.2.1", "vkd3d_proton": "3.2"}
+            or not isinstance(manifest.get("files"), list)
+            or not 0 < len(manifest["files"]) <= MAX_PROTON_MANIFEST_FILES
+        ):
+            return None
+
+        total_bytes = 0
+        seen: set[str] = set()
+        verified_payloads: dict[str, tuple[int, int, int, int, int]] = {}
+        for entry in manifest["files"]:
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"path", "sha256"}
+                or not isinstance(entry["path"], str)
+                or not isinstance(entry["sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+            ):
+                return None
+            relative = PurePosixPath(entry["path"])
+            if (
+                relative.is_absolute()
+                or not relative.parts
+                or any(part in {"", ".", ".."} for part in relative.parts)
+                or entry["path"] in seen
+            ):
+                return None
+            seen.add(entry["path"])
+            selected = root.joinpath(*relative.parts)
+            if not self._trusted_artifact(selected):
+                return None
+            file_descriptor = -1
+            try:
+                file_descriptor = os.open(
+                    selected,
+                    os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+                )
+                file_info = os.fstat(file_descriptor)
+                if (
+                    not stat.S_ISREG(file_info.st_mode)
+                    or file_info.st_uid != 0
+                    or file_info.st_mode & 0o022
+                    or file_info.st_size < 0
+                ):
+                    return None
+                total_bytes += file_info.st_size
+                if total_bytes > MAX_PROTON_RUNTIME_BYTES:
+                    return None
+                fingerprint = (
+                    file_info.st_dev, file_info.st_ino, file_info.st_size,
+                    file_info.st_mtime_ns, file_info.st_ctime_ns,
+                )
+                digest = hashlib.sha256()
+                with os.fdopen(file_descriptor, "rb") as stream:
+                    file_descriptor = -1
+                    while True:
+                        chunk = stream.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                    final_info = os.fstat(stream.fileno())
+                if (
+                    (
+                        file_info.st_dev, file_info.st_ino, file_info.st_size,
+                        file_info.st_mtime_ns, file_info.st_ctime_ns,
+                    )
+                    != (
+                        final_info.st_dev, final_info.st_ino, final_info.st_size,
+                        final_info.st_mtime_ns, final_info.st_ctime_ns,
+                    )
+                    or digest.hexdigest() != entry["sha256"]
+                ):
+                    return None
+                verified_payloads[entry["path"]] = fingerprint
+            except OSError:
+                return None
+            finally:
+                if file_descriptor >= 0:
+                    os.close(file_descriptor)
+        if manifest_cache_key is not None:
+            self._proton_manifest_cache_key = manifest_cache_key
+            self._proton_manifest_cache = manifest
+            self._proton_payload_cache = verified_payloads
+        return manifest
+
+    def verified_proton_runtime(self) -> Path | None:
+        """Return Proton 11.0-3 only after every manifest-listed payload hash passes."""
+        return (
+            self.proton_runtime_root
+            if self._verified_proton_manifest() is not None
+            else None
+        )
+
+    def verified_proton_version(self) -> str | None:
+        manifest = self._verified_proton_manifest()
+        return manifest.get("version") if manifest is not None else None
+
+    def verified_proton_wow64_available(self) -> bool:
+        return self._verified_proton_manifest() is not None
+
+    def verified_proton_graphics_versions(self) -> tuple[str | None, str | None]:
+        manifest = self._verified_proton_manifest()
+        if manifest is None:
+            return None, None
+        graphics = manifest["graphics"]
+        return graphics["dxvk"], graphics["vkd3d_proton"]
 
     def host_supports_dxvk(self) -> bool:
         """Require packaged Debian DXVK plus a Vulkan 1.3+ physical device."""

@@ -1,9 +1,85 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-export PATH="/usr/bin:/usr/sbin:/bin:/sbin"
+SYSTEM_PATH="/usr/bin:/usr/sbin:/bin:/sbin"
+WINE_RUNTIME_BIN="${NEXAOS_WINE_RUNTIME_BIN:-}"
+
+if [[ -n "$WINE_RUNTIME_BIN" ]]; then
+    # The source-built candidate is an explicit, fixed CI-only runtime path.
+    # Do not permit an arbitrary environment-provided executable directory.
+    WINE_PREFIX="/opt/nexaos-wine-staging-12.0-rc2"
+    if [[ "$WINE_RUNTIME_BIN" != "$WINE_PREFIX/bin" ]]; then
+        printf 'Refusing an unapproved Wine runtime directory: %s\n' "$WINE_RUNTIME_BIN" >&2
+        exit 2
+    fi
+
+    for directory in /opt "$WINE_PREFIX" "$WINE_RUNTIME_BIN"; do
+        if [[ -L "$directory" || ! -d "$directory" ]]; then
+            printf 'Wine candidate directory is missing or symlinked: %s\n' "$directory" >&2
+            exit 2
+        fi
+        if [[ "$(stat -c '%u:%a' -- "$directory")" != "0:755" ]]; then
+            printf 'Wine candidate directory must be root-owned mode 0755: %s\n' "$directory" >&2
+            exit 2
+        fi
+    done
+
+    for executable in wine wineboot wineserver; do
+        candidate="$WINE_RUNTIME_BIN/$executable"
+        if [[ ! -x "$candidate" ]]; then
+            printf 'Wine candidate executable is missing: %s\n' "$candidate" >&2
+            exit 2
+        fi
+        resolved="$(readlink -f -- "$candidate")"
+        if [[ "$resolved" != "$WINE_PREFIX/"* ]]; then
+            printf 'Wine candidate executable escaped its fixed prefix: %s\n' "$candidate" >&2
+            exit 2
+        fi
+        read -r owner mode < <(stat -Lc '%u %a' -- "$candidate")
+        if [[ "$owner" != "0" ]] || (( (8#$mode & 022) != 0 )); then
+            printf 'Wine candidate executable has unsafe ownership or mode: %s\n' "$candidate" >&2
+            exit 2
+        fi
+    done
+
+    export PATH="$WINE_RUNTIME_BIN:$SYSTEM_PATH"
+else
+    export PATH="$SYSTEM_PATH"
+fi
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$SCRIPT_DIR/lib/wine-prefix-watchdog.sh"
+
 # Wine maps Windows Unicode paths through the process locale; keep tests deterministic.
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
+
+# Wine 11 supports a diagnostic-only GLX fallback on X11. Restrict the
+# override to a fresh real-app-only prefix; normal compatibility runs
+# retain Wine's default graphics backend.
+WINE_X11_USE_EGL_DIAGNOSTIC="${NEXAOS_WINE_USE_EGL:-}"
+if [[ -n "$WINE_X11_USE_EGL_DIAGNOSTIC" ]]; then
+    case "$WINE_X11_USE_EGL_DIAGNOSTIC" in
+        Y|N) ;;
+        *)
+            printf 'NEXAOS_WINE_USE_EGL must be Y or N.\n' >&2
+            exit 2
+            ;;
+    esac
+    if [[ "${NEXAOS_REAL_APPS_ONLY:-0}" != "1" ]]; then
+        printf 'NEXAOS_WINE_USE_EGL is permitted only for the real-app-only diagnostic.\n' >&2
+        exit 2
+    fi
+    wine_diagnostic_version="$(wine --version)"
+    case "$wine_diagnostic_version" in
+        wine-11*) ;;
+        *)
+            printf 'The X11 EGL/GLX diagnostic requires Wine 11.x; got %s.\n' "$wine_diagnostic_version" >&2
+            exit 2
+            ;;
+    esac
+    printf 'WINE_X11_BACKEND_DIAGNOSTIC wine=%s UseEGL=%s\n' \
+        "$wine_diagnostic_version" "$WINE_X11_USE_EGL_DIAGNOSTIC"
+fi
 
 UNDER_XVFB=0
 if [[ "$#" -gt 0 && "$1" == "--xvfb-child" ]]; then
@@ -180,7 +256,7 @@ OPTIONAL_FAILED=0
 cleanup() {
     for prefix in "$PREFIX64" "$PREFIX32"; do
         if command -v wineserver >/dev/null 2>&1; then
-            WINEPREFIX="$prefix" wineserver -k >/dev/null 2>&1 || true
+            WINEPREFIX="$prefix" timeout --signal=TERM --kill-after=2s 10s wineserver -k >/dev/null 2>&1 || true
         fi
     done
     rm -rf -- "$TEMP_DIR"
@@ -198,7 +274,7 @@ run_program() {
     local output
     TOTAL=$((TOTAL + 1))
 
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$executable" 2>&1)"; then
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 45 wine "$executable" 2>&1)"; then
         printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         return 1
@@ -221,7 +297,7 @@ run_com_inproc_suite() {
     local architecture="$4"
     local output
     TOTAL=$((TOTAL + 1))
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 45s wine "$executable" 2>&1)"; then
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 45 wine "$executable" 2>&1)"; then
         printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         return 1
@@ -270,8 +346,8 @@ run_dynamic_module_load_trace() {
     # wineserver can outlive the probe and inherit that limit, contaminating
     # subsequent graphics tests that share its prefix.
     if ! WINEPREFIX="$trace_prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 60s wineboot --init >/dev/null 2>&1; then
-        WINEPREFIX="$trace_prefix" wineserver -k >/dev/null 2>&1 || true
+        run_wine_with_prefix_watchdog "$trace_prefix" 60 wineboot --init >/dev/null 2>&1; then
+        WINEPREFIX="$trace_prefix" timeout --signal=TERM --kill-after=2s 10s wineserver -k >/dev/null 2>&1 || true
         printf 'FAIL: %s could not initialize its isolated trace prefix.\n' "$label" >&2
         FAILED=$((FAILED + 1))
         return 1
@@ -279,12 +355,13 @@ run_dynamic_module_load_trace() {
 
     # Only this owned probe enables +loaddll. The collector stores at most 1 MiB
     # but drains the full pipe, so Wine and wineserver inherit no file-size limit.
-    # timeout caps execution at 45 seconds; the high-volume +relay channel stays off.
+    # The prefix watchdog bounds execution and reaps detached wineserver children;
+    # the high-volume +relay channel stays off.
     set +e
     (
         cd "$app_directory"
         WINEPREFIX="$trace_prefix" WINEARCH="$architecture" WINEDEBUG=+loaddll \
-            timeout 45s wine ./dynamic-load-smoke.exe
+            run_wine_with_prefix_watchdog "$trace_prefix" 45 wine ./dynamic-load-smoke.exe
     ) 2>&1 | LC_ALL=C awk -v limit=1048576 '
         {
             line = $0 "\n"
@@ -312,7 +389,7 @@ run_dynamic_module_load_trace() {
     capture_status="${pipeline_status[1]:-1}"
 
     # Stop this prefix's Wine server before subsequent tests begin.
-    WINEPREFIX="$trace_prefix" wineserver -k >/dev/null 2>&1 || true
+    WINEPREFIX="$trace_prefix" timeout --signal=TERM --kill-after=2s 10s wineserver -k >/dev/null 2>&1 || true
 
     log_size="$(stat -c '%s' "$log_file" 2>/dev/null || printf '0')"
     if [[ "$capture_status" -eq 3 ]]; then
@@ -371,7 +448,7 @@ run_msi_installer_suite() {
 
     TOTAL=$((TOTAL + 1))
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 120s wine msiexec /i "$installer" /qn /norestart 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 120 wine msiexec /i "$installer" /qn /norestart 2>&1)"; then
         printf 'FAIL: %s MSI installation failed\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         return 1
@@ -395,7 +472,7 @@ run_msi_installer_suite() {
     # repair branch is unfinished. Use the supported package-install path with
     # the standard REINSTALL properties to exercise the same MSI repair engine.
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 120s wine msiexec /i "$installer" REINSTALL=ALL REINSTALLMODE=amus \
+        run_wine_with_prefix_watchdog "$prefix" 120 wine msiexec /i "$installer" REINSTALL=ALL REINSTALLMODE=amus \
         /qn /norestart /L*V "$repair_log" 2>&1)"; then
         marker_path="$(find "$prefix/drive_c" -type f -name "$MSI_MARKER_FILE" -print -quit)"
         if [[ -z "$marker_path" ]]; then
@@ -425,7 +502,7 @@ run_msi_installer_suite() {
     fi
 
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 120s wine msiexec /x "$MSI_PRODUCT_CODE" /qn /norestart 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 120 wine msiexec /x "$MSI_PRODUCT_CODE" /qn /norestart 2>&1)"; then
         failure_reason="${failure_reason:+$failure_reason; }MSI uninstall failed: $output"
     fi
 
@@ -458,7 +535,7 @@ run_optional_program() {
     local output
     TOTAL=$((TOTAL + 1))
 
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wine "$executable" 2>&1)"; then
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 60 wine "$executable" 2>&1)"; then
         printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
@@ -492,7 +569,7 @@ run_job_object_limit_query_diagnostic() {
     TOTAL=$((TOTAL + 1))
 
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 45s wine "$executable" --query-limit-readback 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 45 wine "$executable" --query-limit-readback 2>&1)"; then
         printf 'FAIL: %s\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
@@ -525,67 +602,6 @@ record_optional_skip() {
     printf 'SKIP: %s — %s\n' "$label" "$reason"
 }
 
-
-run_wine_with_prefix_watchdog() {
-    local prefix="$1"
-    local limit_seconds="$2"
-    shift 2
-
-    local timeout_marker
-    timeout_marker="$(mktemp "${TMPDIR:-/tmp}/nexaos-wine-timeout.XXXXXX")"
-    rm -f -- "$timeout_marker"
-
-    # Wine applications can outlive the initial wine client through wineserver.
-    # A timeout around only the client PID can leave descendants holding the
-    # captured output pipe open. The watchdog therefore terminates this
-    # disposable prefix as a unit when the per-app deadline expires.
-    (
-        sleep "$limit_seconds" &
-        local sleeper_pid=$!
-        trap 'kill "$sleeper_pid" 2>/dev/null || true; exit 0' TERM INT
-        wait "$sleeper_pid"
-        printf 'timeout\n' > "$timeout_marker"
-        WINEPREFIX="$prefix" timeout 10s wineserver -k >/dev/null 2>&1 || true
-    ) >/dev/null 2>&1 &
-    local watchdog_pid=$!
-
-    local command_status=0
-    local cleanup_status=0
-    # timeout creates a separate process group and applies a hard kill after
-    # the grace period. Wine can also leave a detached child that inherits the
-    # captured output pipe after the initial client exits, so the prefix must
-    # be shut down after every invocation, not only when the deadline expires.
-    timeout --signal=TERM --kill-after=5s "$limit_seconds"s "$@" || command_status=$?
-
-    kill -TERM "$watchdog_pid" >/dev/null 2>&1 || true
-    wait "$watchdog_pid" 2>/dev/null || true
-
-    # -k selects only the wineserver associated with this disposable prefix.
-    # It closes any orphaned app/installer children and releases captured pipes.
-    if WINEPREFIX="$prefix" timeout --signal=TERM --kill-after=2s 10s \
-        wineserver -k >/dev/null 2>&1; then
-        :
-    else
-        cleanup_status=$?
-    fi
-
-    if [[ -f "$timeout_marker" ]]; then
-        rm -f -- "$timeout_marker"
-        printf 'NEXAOS_WINE_PROCESS_TIMEOUT: per-application limit of %ss reached; terminated processes in disposable prefix %s.\n' \
-            "$limit_seconds" "$prefix" >&2
-        return 124
-    fi
-
-    rm -f -- "$timeout_marker"
-    if [[ "$cleanup_status" -ne 0 ]]; then
-        printf 'NEXAOS_WINE_PREFIX_CLEANUP_FAILED: wineserver shutdown returned %s for disposable prefix %s.\n' \
-            "$cleanup_status" "$prefix" >&2
-        if [[ "$command_status" -eq 0 ]]; then
-            return 125
-        fi
-    fi
-    return "$command_status"
-}
 
 run_real_app_stage() {
     local stage="$1"
@@ -681,7 +697,7 @@ run_real_app_notepadpp() {
     mkdir -p -- "$prefix/drive_c/NexaOSCompat"
     printf 'NexaOS Notepad++ real-application GUI smoke test\n' \
         > "$prefix/drive_c/NexaOSCompat/NexaOS-Compatibility-Smoke.txt"
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s \
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 60 \
         wine "$FIXTURE_DIR/real-app-window-smoke-$suffix.exe" \
         "$app_win_path" "C:\NexaOSCompat\NexaOS-Compatibility-Smoke.txt" "-multiInst -nosession" 2>&1)"; then
         printf 'FAIL: %s Notepad++ GUI/document startup\n%s\n' "$label" "$output" >&2
@@ -744,7 +760,7 @@ run_real_app_sumatra() {
     # Portable settings disable update checks. Open only the fixed local fixture.
     printf 'CheckForUpdates = false\n' > "$target_dir/SumatraPDF-settings.txt"
     cp -- "$FIXTURE_DIR/compatibility-smoke.pdf" "$document_path"
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s \
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 60 \
         wine "$FIXTURE_DIR/real-app-window-smoke-$suffix.exe" \
         "$app_win_path" "$document_win_path" "" 2>&1)"; then
         printf 'FAIL: %s SumatraPDF 3.6.1 PDF/document startup\n%s\n' "$label" "$output" >&2
@@ -850,7 +866,7 @@ EOF
     chmod u+w "$target_dir"
     printf 'KeePass 2.62 portable executable verified: %s (%s bytes)\n' "$app_path" "$(stat -c '%s' "$app_path")"
 
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 90s \
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 90 \
         wine "$FIXTURE_DIR/dotnet-real-app-window-smoke-$suffix.exe" "$app_win_path" 2>&1)"; then
         printf 'FAIL: %s KeePass 2.62 Wine Mono desktop startup/shutdown\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
@@ -1107,7 +1123,8 @@ run_real_app_libreoffice() {
     local calc_window_helper="$FIXTURE_DIR/real-app-window-smoke-x64.exe"
     local calc_app_win_path='C:\Program Files\LibreOffice\program\soffice.exe'
     local calc_doc_win_path='C:\NexaOSCompat\calc-smoke.csv'
-    local calc_arguments='--calc --nologo --nodefault --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui'
+    local calc_arguments='--calc --nologo --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui'
+    local calc_blank_arguments='--calc --nologo --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-blank'
     local output
 
     # This is a Windows build of LibreOffice, not Microsoft Office.
@@ -1157,6 +1174,24 @@ run_real_app_libreoffice() {
         printf 'FAIL: %s LibreOffice Writer did not produce a valid PDF\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
+
+    # Control: prove that Calc's ordinary blank-sheet GUI works independently
+    # of CSV import. Keep it in a separate profile so it cannot inherit the
+    # CSV import dialog or workbook state from the following test.
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        run_wine_with_prefix_watchdog "$prefix" 120 wine "$calc_window_helper" \
+        "$calc_app_win_path" "$calc_doc_win_path" "$calc_blank_arguments" 2>&1)"; then
+        printf 'FAIL: %s LibreOffice Calc blank-sheet GUI startup/shutdown\n%s\n' "$label" "$output" >&2
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
+        printf 'FAIL: %s LibreOffice Calc blank sheet did not confirm its GUI window and clean close\n%s\n' "$label" "$output" >&2
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ -n "$LOG_DIR" ]]; then printf '%s\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
+    printf 'PASS: %s LibreOffice Calc blank-sheet GUI startup/shutdown\n' "$label"
 
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         run_wine_with_prefix_watchdog "$prefix" 120 wine "$calc_window_helper" \
@@ -1357,7 +1392,7 @@ configure_modern_windows_prefix() {
 
     TOTAL=$((TOTAL + 1))
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 30s winecfg -v win10 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 30 winecfg -v win10 2>&1)"; then
         printf 'FAIL: %s could not set the modern real-app Wine prefix to Windows 10\n%s\n' \
             "$label" "$output" >&2
         FAILED=$((FAILED + 1))
@@ -1368,7 +1403,7 @@ configure_modern_windows_prefix() {
     # builds: Wine 10.0 maps win10 to 19043, while later Wine versions may use
     # 19045. Validate the OS identity, not one release-specific build number.
     if ! registry_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 30s wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 30 wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' 2>&1)"; then
         printf 'FAIL: %s could not read the configured Windows identity from the Wine prefix\n%s\n' \
             "$label" "$registry_output" >&2
         FAILED=$((FAILED + 1))
@@ -1473,7 +1508,7 @@ run_dxvk_program() {
 
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG="$wine_debug" \
         DXVK_LOG_LEVEL=info DXVK_LOG_PATH="$log_directory" \
-        timeout 60s wine "$executable" 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 60 wine "$executable" 2>&1)"; then
         run_status=0
     else
         run_status=$?
@@ -1496,13 +1531,47 @@ run_dxvk_program() {
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
     fi
-    if [[ ! -s "$log_file" ]] || ! grep -Fq 'DXVK:' "$log_file"; then
-        printf 'FAIL: %s rendered without verifiable DXVK log evidence\n' "$label" >&2
+    # DXVK's D3D10 entry point runs through its D3D11 backend. Its log format
+    # differs across the pinned Trixie 2.6 and Forky 3.2 package lines:
+    # 2.6 emits 'Device properties' / 'Enabled device extensions', while
+    # 3.2 emits 'Creating device' / 'Enabled extensions'. Accept either
+    # exact format while still requiring device+driver+extension evidence,
+    # a numeric DXVK version banner, fixture markers, and native DLL loads.
+    local backend_verified=0
+    if [[ "$api" == "d3d10" ]]; then
+        if [[ -s "$log_file" ]] \
+            && grep -Eq 'Creating device:|Device properties:' "$log_file" \
+            && grep -Eq 'Driver[[:space:]]*:' "$log_file" \
+            && grep -Eq 'Enabled (device )?extensions:' "$log_file" \
+            && grep -Eq 'DXVK: [0-9]+(\.[0-9]+)+' <<< "$output" \
+            && grep -Fq 'D3D10_STAGE: DXGI adapter enumerated' <<< "$output" \
+            && grep -Fq 'D3D11InternalCreateDevice: Using feature level' <<< "$output" \
+            && grep -F 'd3d10core.dll' <<< "$output" | grep -Fq ': native' \
+            && grep -F 'd3d11.dll' <<< "$output" | grep -Fq ': native' \
+            && grep -F 'dxgi.dll' <<< "$output" | grep -Fq ': native'; then
+            backend_verified=1
+        fi
+    elif [[ -s "$log_file" ]] && grep -Fq 'DXVK:' "$log_file"; then
+        backend_verified=1
+    fi
+    if [[ "$backend_verified" -ne 1 ]]; then
+        printf 'FAIL: %s rendered without verifiable DXVK backend evidence\n' "$label" >&2
+        if [[ -s "$log_file" ]]; then
+            printf 'DXVK log did not satisfy the backend evidence contract (%s):\n' "$log_file" >&2
+            sed -n '1,100p' "$log_file" >&2
+        else
+            printf 'Expected DXVK log was not created: %s\n' "$log_file" >&2
+        fi
+        printf 'Files produced in the isolated DXVK log directory (%s):\n' "$log_directory" >&2
+        find "$log_directory" -maxdepth 1 -type f -printf '%f (%s bytes)\n' 2>/dev/null | sort >&2 || true
+        if [[ "$api" == "d3d10" ]]; then
+            printf 'D3D10 loader/exception diagnostics (bounded):\n' >&2
+            printf '%s\n' "$output" | grep -Ei 'd3d10core|d3d11|dxgi|DXVK|D3D11InternalCreateDevice|err:module|err:seh|failed to load|wrong ELF|not found' | tail -80 >&2 || true
+        fi
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
     fi
-
     PASSED=$((PASSED + 1))
     OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
     printf 'PASS: %s (DXVK log verified: %s)\n' "$label" "$(basename "$log_file")"
@@ -1516,7 +1585,7 @@ run_vkd3d_program() {
     mkdir -p -- "$log_directory"
     log_file="$log_directory/$(basename "$executable" .exe).log"
     if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        VKD3D_DEBUG=info VKD3D_LOG_FILE="$log_file" VKD3D_SHADER_CACHE_PATH=0 timeout 90s wine "$executable" 2>&1)"; then
+        VKD3D_DEBUG=info VKD3D_LOG_FILE="$log_file" VKD3D_SHADER_CACHE_PATH=0 run_wine_with_prefix_watchdog "$prefix" 90 wine "$executable" 2>&1)"; then
         run_status=0
     else
         run_status=$?
@@ -1547,7 +1616,7 @@ run_vkd3d_program() {
             local trace_output trace_status=0
             trace_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=+loaddll,+seh \
                 VKD3D_DEBUG=info VKD3D_LOG_FILE="$log_file.trace" VKD3D_SHADER_CACHE_PATH=0 \
-                timeout 45s wine "$executable" 2>&1)" || trace_status=$?
+                run_wine_with_prefix_watchdog "$prefix" 45 wine "$executable" 2>&1)" || trace_status=$?
             printf 'Diagnostic retry exit status: %s\n' "$trace_status" >&2
             printf '%s\n' "$trace_output" | grep -Ei \
                 'd3d12|d3d12core|vkd3d|dxgi|err:module|err:seh|failed to load|not found|import_dll|status_c000' \
@@ -1655,13 +1724,13 @@ run_vkd3d_suite() {
 
     for dll in d3d12 d3d12core; do
         if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-            timeout 20s wine reg add 'HKCU\Software\Wine\DllOverrides' /v "$dll" /d native /f 2>&1)"; then
+            run_wine_with_prefix_watchdog "$prefix" 20 wine reg add 'HKCU\Software\Wine\DllOverrides' /v "$dll" /d native /f 2>&1)"; then
             printf 'FAIL: could not set native %s override in %s prefix:\n%s\n' "$dll" "$label" "$override_output" >&2
             TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
             return 0
         fi
         if ! override_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-            timeout 20s wine reg query 'HKCU\Software\Wine\DllOverrides' /v "$dll" 2>&1)" \
+            run_wine_with_prefix_watchdog "$prefix" 20 wine reg query 'HKCU\Software\Wine\DllOverrides' /v "$dll" 2>&1)" \
             || ! grep -Eiq "$dll[[:space:]]+REG_SZ[[:space:]]+native" <<< "$override_output"; then
             printf 'FAIL: native %s override verification failed in %s prefix:\n%s\n' "$dll" "$label" "$override_output" >&2
             TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1)); OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
@@ -1741,7 +1810,7 @@ install_wine_mono() {
     local prefix="$2"
     local architecture="$3"
     local output
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 300s wine msiexec /i "$DOTNET_MONO_MSI" /qn /norestart 2>&1)"; then
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all run_wine_with_prefix_watchdog "$prefix" 300 wine msiexec /i "$DOTNET_MONO_MSI" /qn /norestart 2>&1)"; then
         printf 'FAIL: %s Wine Mono installation\n%s\n' "$label" "$output" >&2
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
@@ -1757,14 +1826,63 @@ run_architecture() {
     local suffix="$3"
     local prefix="$4"
     local output
+    local bootstrap_status=0
+    local x11_backend_write_output=""
+    local x11_backend_query_output=""
 
+    printf 'START: %s architecture=%s Wine prefix bootstrap (60s bounded client + prefix watchdog)\n' \
+        "$label" "$architecture"
     mkdir -p -- "$prefix"
-    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all timeout 60s wineboot --init 2>&1)"; then
-        printf 'FAIL: %s Wine prefix initialization\n%s\n' "$label" "$output" >&2
+    if output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        run_wine_with_prefix_watchdog "$prefix" 60 wineboot --init 2>&1)"; then
+        printf 'PASS: %s Wine prefix bootstrap completed and wineserver cleanup verified.\n' "$label"
+    else
+        bootstrap_status=$?
+        printf 'FAIL: %s Wine prefix initialization (exit=%s)\n%s\n' \
+            "$label" "$bootstrap_status" "$output" >&2
         FAILED=$((FAILED + 17))
         TOTAL=$((TOTAL + 17))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 7))
         return 0
+    fi
+
+    if [[ -n "$WINE_X11_USE_EGL_DIAGNOSTIC" ]]; then
+        TOTAL=$((TOTAL + 1))
+        if ! x11_backend_write_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            run_wine_with_prefix_watchdog "$prefix" 30 wine reg add \
+            "HKCU\Software\Wine\X11 Driver" /v UseEGL /t REG_SZ \
+            /d "$WINE_X11_USE_EGL_DIAGNOSTIC" /f 2>&1)"; then
+            printf 'FAIL: could not set diagnostic Wine X11 UseEGL value.\n%s\n' \
+                "$x11_backend_write_output" >&2
+            FAILED=$((FAILED + 1))
+            return 0
+        fi
+        if ! x11_backend_query_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            run_wine_with_prefix_watchdog "$prefix" 30 wine reg query \
+            "HKCU\Software\Wine\X11 Driver" /v UseEGL 2>&1)"; then
+            printf 'FAIL: could not read back diagnostic Wine X11 UseEGL value.\n%s\n' \
+                "$x11_backend_query_output" >&2
+            FAILED=$((FAILED + 1))
+            return 0
+        fi
+        if ! grep -Eiq "UseEGL[[:space:]]+REG_SZ[[:space:]]+$WINE_X11_USE_EGL_DIAGNOSTIC([[:space:]]|$)" \
+            <<< "$x11_backend_query_output"; then
+            printf 'FAIL: Wine X11 UseEGL registry value did not match the requested override.\n%s\n' \
+                "$x11_backend_query_output" >&2
+            FAILED=$((FAILED + 1))
+            return 0
+        fi
+        if [[ -n "$LOG_DIR" ]]; then
+            {
+                printf "WINE_VERSION=%s\n" "$(wine --version)"
+                printf "REQUESTED_USE_EGL=%s\n" "$WINE_X11_USE_EGL_DIAGNOSTIC"
+                printf "%s\n" "$x11_backend_write_output"
+                printf "%s\n" "$x11_backend_query_output"
+            } > "$LOG_DIR/wine-x11-backend-override-win64.log"
+        fi
+        PASSED=$((PASSED + 1))
+        printf 'PASS: diagnostic Wine X11 backend override UseEGL=%s was written and read back.\n' \
+            "$WINE_X11_USE_EGL_DIAGNOSTIC"
     fi
 
     if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
@@ -1775,9 +1893,9 @@ run_architecture() {
             return 0
         fi
 
-        # Debian's multiarch Wine setup runs 32-bit PE applications in the
-        # shared 64-bit WoW64 prefix. The first compatibility pass separately
-        # exercises a pure win32 prefix, so do not create a second one here.
+        # Both the Debian multiarch baseline and the source-built new-WoW64
+        # candidate execute x86 PE apps from a 64-bit prefix here. The normal
+        # fixture lane separately tests the baseline's pure win32 prefix.
         run_real_app_suite "$label" "$prefix" "$architecture" "x64"
         run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
         if [[ -n "$DOTNET_MONO_MSI" ]]; then
@@ -1926,7 +2044,15 @@ printf 'Audio scope: device enumeration and multimedia timers only; playback req
 printf 'Scope: project-owned Win32/graphics fixtures plus real-app workflows for 7-Zip, Notepad++, SumatraPDF, Chrome Enterprise MSI, Firefox, LibreOffice, OpenTTD with OpenGFX, and Visual Studio Code; KeePass requires a separate Microsoft .NET Framework 4.5+ lane; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
-if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
+if [[ "$(printenv NEXAOS_WOW64_SINGLE_PREFIX 2>/dev/null || true)" == "1" ]]; then
+    if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
+        run_architecture "64-bit WoW64" "win64" "x64" "$PREFIX64"
+    else
+        # Exercise x64 and x86 PE binaries using one new-WoW64 prefix.
+        run_architecture "64-bit WoW64" "win64" "x64" "$PREFIX64"
+        run_architecture "32-bit WoW64" "win64" "x86" "$PREFIX64"
+    fi
+elif [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
     run_architecture "64-bit WoW64" "win64" "x64" "$PREFIX64"
 else
     run_architecture "64-bit" "win64" "x64" "$PREFIX64"

@@ -41,7 +41,12 @@ from nexaos_prefix_manager import (
     WinePrefixManager,
     PrefixManagerError,
 )
-from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
+from nexaos_compat_runtime import (
+    LoadedWindowsRuntimeProfile,
+    NexaCompatClient,
+    NexaCompatError,
+    load_windows_runtime_profile,
+)
 from nexaos_compat_launchers import wine_z_path_for_host_executable
 from nexaos_app_inspector import NexaAppInspector, PeInspectionError
 from nexaos_runtime_manager import NexaRuntimeManager, RuntimeProvisionError
@@ -69,12 +74,16 @@ _SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 ANTI_CHEAT_PROFILE_LABELS = {
     "unknown": "Unknown — require verification",
     "not_required": "Desktop application — no anti-cheat",
-    "user_mode_linux_module_enabled": "Legacy EAC/BattlEye — try Proton only if publisher-enabled",
+    "user_mode_linux_module_enabled": "Publisher-enabled legacy EAC/BattlEye (trusted title metadata only)",
     "publisher_enablement_required": "Publisher Linux/Proton enablement required — blocked",
     "easy_anti_cheat_linux_v2": "Easy Anti-Cheat Linux v2 — vendor host checks required",
     "kernel_mode_driver_required": "Windows kernel anti-cheat — unsupported",
 }
-ANTI_CHEAT_PROFILE_VALUES = tuple(ANTI_CHEAT_PROFILE_LABELS)
+ANTI_CHEAT_PROFILE_VALUES = tuple(
+    key for key in ANTI_CHEAT_PROFILE_LABELS
+    if key != "user_mode_linux_module_enabled"
+)
+_PERSISTED_ANTI_CHEAT_PROFILE_VALUES = frozenset(ANTI_CHEAT_PROFILE_LABELS)
 
 # Fixed, reviewed Winetricks verbs for the native runtime import families
 # recognized by nexaos_app_inspector. No profile or executable can supply
@@ -230,7 +239,7 @@ class WindowsAppRegistry:
         architecture = record.get("architecture")
         created_at = record.get("created_at")
         anti_cheat = record.get("anti_cheat", "unknown")
-        if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
+        if anti_cheat not in _PERSISTED_ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("The Windows application registry contains an invalid anti-cheat profile.")
         try:
             umu_profile = validate_umu_game_profile(
@@ -370,6 +379,11 @@ class WindowsAppRegistry:
         umu_database_revision: str | None = None,
     ) -> WindowsApp:
         normalized_name = self.validate_name(name)
+        if anti_cheat == "user_mode_linux_module_enabled":
+            raise WindowsAppError(
+                "Publisher Linux anti-cheat enablement can only come from a trusted, "
+                "version-scoped NexaOS title profile."
+            )
         if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("Choose a recognized anti-cheat compatibility profile.")
         try:
@@ -414,6 +428,11 @@ class WindowsAppRegistry:
         return app
 
     def update_anti_cheat_profile(self, app_id: str, anti_cheat: str) -> WindowsApp:
+        if anti_cheat == "user_mode_linux_module_enabled":
+            raise WindowsAppError(
+                "Publisher Linux anti-cheat enablement can only come from a trusted, "
+                "version-scoped NexaOS title profile."
+            )
         if anti_cheat not in ANTI_CHEAT_PROFILE_VALUES:
             raise WindowsAppError("Choose a recognized anti-cheat compatibility profile.")
         selected = self.get_application(app_id)
@@ -515,6 +534,7 @@ class WindowsAppRunner:
         runtime_manager: NexaRuntimeManager | None = None,
         app_inspector: NexaAppInspector | None = None,
         runtime_initializer: Callable | None = None,
+        runtime_profile_root: Path | None = None,
     ) -> None:
         self.wine_path = Path(wine_path) if wine_path is not None else Path("/usr/bin/wine")
         self.winetricks_path = (
@@ -525,6 +545,11 @@ class WindowsAppRunner:
         self.compatibility_client = compatibility_client or NexaCompatClient()
         self.runtime_manager = runtime_manager or NexaRuntimeManager()
         self.app_inspector = app_inspector or NexaAppInspector()
+        self.runtime_profile_root = (
+            Path(runtime_profile_root)
+            if runtime_profile_root is not None
+            else Path.home() / ".config" / "nexaos" / "compatibility" / "profiles"
+        )
         self.last_runtime_assessment = None
         self.last_native_runtime_assessment = None
         self.last_api_family_requirements = ()
@@ -806,17 +831,99 @@ class WindowsAppRunner:
             raise WindowsAppError("The system Wine runtime is missing or not executable.")
         return resolved
 
+    def _load_runtime_profile(
+        self,
+        app: WindowsApp,
+        executable_architecture: str,
+    ) -> LoadedWindowsRuntimeProfile | None:
+        """Load only the private profile bound to this registered app and PE architecture."""
+        root = self.runtime_profile_root
+        try:
+            root_info = root.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise WindowsAppError(f"Could not inspect the Windows runtime profile directory: {error}") from error
+        if (
+            stat.S_ISLNK(root_info.st_mode)
+            or not stat.S_ISDIR(root_info.st_mode)
+            or root_info.st_uid != os.getuid()
+            or root_info.st_mode & 0o077
+        ):
+            raise WindowsAppError("The Windows runtime profile directory must be a private user-owned directory with mode 0700.")
+        profile_path = root / f"{app.app_id}.toml"
+        try:
+            profile_path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise WindowsAppError(f"Could not inspect the registered app runtime profile: {error}") from error
+        try:
+            return load_windows_runtime_profile(
+                profile_path,
+                expected_app_id=app.app_id,
+                expected_architecture=executable_architecture,
+            )
+        except NexaCompatError as error:
+            raise WindowsAppError(f"The registered app runtime profile was rejected: {error}") from error
+
+    @staticmethod
+    def _default_umu_game_profile(
+        app: WindowsApp,
+        executable_architecture: str,
+    ) -> LoadedWindowsRuntimeProfile:
+        """Create the canonical pinned Proton profile for game workloads."""
+        return LoadedWindowsRuntimeProfile(
+            app_id=app.app_id,
+            architecture=executable_architecture,
+            category="game",
+            anti_cheat="not_required",
+            executable=app.executable,
+            core_policy={
+                "schema_version": 1,
+                "category": "game",
+                "preferred": "proton_umu",
+                "wine_version": "11.0",
+                "proton_version": "11.0-3",
+                "wow64": True,
+                "dxvk_version": "3.2.1",
+                "vkd3d_proton_version": "3.2",
+                "prefer_vulkan_1_3": True,
+                "low_igpu_fallback": "disabled",
+                "software_fallback": "wine_d3d",
+                "ntsync_preferred": True,
+            },
+            dependencies={"wine_mono": False, "vc_redist": [], "fonts": []},
+            use_bubblewrap=True,
+            strict_sha256=True,
+        )
+
+    @staticmethod
+    def _most_restrictive_anti_cheat(*requirements: str) -> str:
+        """A user profile may tighten, never weaken, an anti-cheat gate."""
+        rank = {
+            "not_required": 0,
+            "unknown": 1,
+            "publisher_enablement_required": 2,
+            "user_mode_linux_module_enabled": 2,
+            "easy_anti_cheat_linux_v2": 3,
+            "kernel_mode_driver_required": 4,
+        }
+        valid = [value for value in requirements if value in rank]
+        return max(valid, key=lambda value: rank[value]) if valid else "unknown"
     def _ensure_compatibility_plan(
         self,
         graphics: str = "none",
         anti_cheat: str = "not_required",
+        runtime_profile: LoadedWindowsRuntimeProfile | None = None,
     ):
         """Require one canonical workload plan for graphics and anti-cheat requirements."""
         try:
-            plan = self.compatibility_client.plan_windows_workload(
-                anti_cheat=anti_cheat,
-                graphics=graphics,
-            )
+            options = {"anti_cheat": anti_cheat, "graphics": graphics}
+            if runtime_profile is not None:
+                options["runtime_profile"] = runtime_profile
+            options["runtime_manager"] = self.runtime_manager
+            plan = self.compatibility_client.plan_windows_workload(**options)
         except NexaCompatError as error:
             raise WindowsAppError(f"NexaCompat could not verify the runtime: {error}") from error
         if (
@@ -832,7 +939,7 @@ class WindowsAppRunner:
                 "needs_eac_linux_v2_verification": "EAC Linux v2 still needs verified host security evidence and publisher approval for this exact game build.",
                 "needs_eac_linux_v2_service_setup": "The official EAC Linux v2 vendor service must be installed through the supported game setup.",
                 "blocked_eac_linux_v2_host": "This device does not meet one or more EAC Linux v2 host security requirements.",
-                "blocked_kernel_mode_anti_cheat": "This application requires an unsupported Windows kernel anti-cheat driver.",
+                "blocked_kernel_mode_anti_cheat": "Unsupported on Linux: requires Windows kernel anti-cheat and publisher enablement.",
             }.get(plan.status, "NexaCompat did not approve this application runtime plan.")
             raise WindowsAppError(reason)
         return plan
@@ -956,13 +1063,26 @@ class WindowsAppRunner:
             return [str(umu), windows_path]
         raise WindowsAppError("Choose a Windows .exe or .msi installer.")
 
-    def _prepare_umu_prefix(self, umu: Path, prefix: WinePrefix) -> None:
-        """Let UMU provision Proton and initialize this exact prefix."""
+    def _prepare_umu_prefix(
+        self,
+        umu: Path,
+        prefix: WinePrefix,
+        *,
+        proton_path: Path | None = None,
+    ) -> None:
+        """Initialize this prefix using the same pinned Proton build as launch."""
         prefix_path = self._validate_prefix(prefix)
         environment = self.build_umu_environment(
             prefix,
             install_directory=prefix_path / "drive_c",
         )
+        if proton_path is not None:
+            try:
+                environment["PROTONPATH"] = str(proton_path.resolve(strict=True))
+            except OSError as error:
+                raise WindowsAppError(
+                    "The pinned Proton runtime could not be resolved before prefix initialization."
+                ) from error
         # Initialize Proton through a real Windows command inside the prefix.
         # UMU's empty-executable mode reports ShellExecuteEx failure even though
         # it has already created some prefix files, so it is not a valid
@@ -1006,6 +1126,85 @@ class WindowsAppRunner:
                 f"The Windows program was not launched.{suffix}"
             )
 
+    def _bubblewrap_command(
+        self,
+        command: list[str],
+        prefix_path: Path,
+        working_directory: Path,
+        environment: dict[str, str],
+    ) -> tuple[list[str], dict[str, str]]:
+        resolver = getattr(self.runtime_manager, "verified_bubblewrap_executable", None)
+        executable = resolver() if callable(resolver) else None
+        if executable is None:
+            raise WindowsAppError("This runtime profile requires a trusted bubblewrap executable, which is unavailable.")
+        try:
+            bubblewrap = Path(executable).resolve(strict=True)
+        except OSError as error:
+            raise WindowsAppError("The verified bubblewrap executable could not be resolved.") from error
+        if not bubblewrap.is_file() or not os.access(bubblewrap, os.X_OK):
+            raise WindowsAppError("The verified bubblewrap executable is missing or not executable.")
+
+        private_home = prefix_path / ".nexa-home"
+        private_tmp = prefix_path / ".nexa-tmp"
+        private_cache = private_home / ".cache"
+        private_config = private_home / ".config"
+        private_data = private_home / ".local" / "share"
+        for directory in (private_home, private_tmp, private_cache, private_config, private_data):
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = directory.lstat()
+            if (
+                stat.S_ISLNK(info.st_mode)
+                or not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+            ):
+                raise WindowsAppError("The per-app sandbox home/cache directory has unsafe ownership or permissions.")
+
+        child_environment = dict(environment)
+        child_environment.update({
+            "HOME": str(private_home),
+            "XDG_CACHE_HOME": str(private_cache),
+            "XDG_CONFIG_HOME": str(private_config),
+            "XDG_DATA_HOME": str(private_data),
+            "TMPDIR": str(private_tmp),
+            "TMP": str(private_tmp),
+            "TEMP": str(private_tmp),
+        })
+        args = [
+            str(bubblewrap),
+            "--die-with-parent",
+            "--new-session",
+            "--unshare-user",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--ro-bind", "/", "/",
+            "--dev", "/dev",
+            "--proc", "/proc",
+            "--bind", str(prefix_path), str(prefix_path),
+            "--tmpfs", "/tmp",
+            "--dir", "/tmp/.X11-unix",
+        ]
+        # Preserve the X11 socket across the private temporary-filesystem mount.
+        # The alias is placed inside this app's writable prefix and is read-only.
+        host_x11 = Path("/tmp/.X11-unix")
+        if host_x11.is_dir() and not host_x11.is_symlink():
+            x11_alias = prefix_path / ".nexa-host-x11"
+            x11_alias.mkdir(mode=0o700, exist_ok=True)
+            args.extend([
+                "--ro-bind-try", str(host_x11), str(x11_alias),
+                "--ro-bind-try", str(x11_alias), "/tmp/.X11-unix",
+            ])
+        # Expose only hardware device nodes needed by a Windows workload.
+        for device in ("/dev/dri", "/dev/snd", "/dev/input"):
+            selected = Path(device)
+            if selected.is_dir() and not selected.is_symlink():
+                args.extend(["--dev-bind-try", device, device])
+        ntsync = Path("/dev/ntsync")
+        if ntsync.exists() and not ntsync.is_symlink():
+            args.extend(["--dev-bind-try", str(ntsync), str(ntsync)])
+        args.extend(["--chdir", str(working_directory), "--", *command])
+        return args, child_environment
     def _start(
         self,
         command: list[str],
@@ -1013,15 +1212,24 @@ class WindowsAppRunner:
         *,
         working_directory: Path,
         environment: dict[str, str] | None = None,
+        sandbox: bool = False,
     ):
         prefix_path = self._validate_prefix(prefix)
         if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
             raise WindowsAppError("No graphical desktop session is available to display the Windows application.")
+        child_environment = environment if environment is not None else self.build_environment(prefix)
+        if sandbox:
+            command, child_environment = self._bubblewrap_command(
+                command,
+                prefix_path,
+                working_directory,
+                child_environment,
+            )
         try:
             return self._launcher(
                 command,
                 cwd=str(working_directory),
-                env=environment if environment is not None else self.build_environment(prefix),
+                env=child_environment,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -1088,15 +1296,84 @@ class WindowsAppRunner:
                 "This 64-bit Windows executable requires a 64-bit NexaOS prefix."
             )
 
-        anti_cheat_requirement = (
+        runtime_profile = self._load_runtime_profile(app, hints.architecture)
+        known_anti_cheat = (
             known_profile.anti_cheat_profile
             if known_profile is not None and known_profile.anti_cheat_profile is not None
             else app.anti_cheat
         )
+        if (
+            runtime_profile is None
+            and (
+                app.umu_game_id is not None
+                or known_profile is not None
+                and known_profile.runtime_target in {
+                    "windows_game",
+                    "umu_proton_eac_linux_v2",
+                }
+            )
+        ):
+            runtime_profile = self._default_umu_game_profile(
+                app, hints.architecture
+            )
+        is_game_workload = bool(
+            app.umu_game_id is not None
+            or runtime_profile is not None and runtime_profile.category == "game"
+        )
+        trusted_game_profile = bool(
+            known_profile is not None
+            and known_profile.runtime_target in {
+                "windows_game",
+                "umu_proton_eac_linux_v2",
+            }
+            and known_profile.anti_cheat_profile is not None
+        )
+        if is_game_workload and not trusted_game_profile:
+            known_anti_cheat = self._most_restrictive_anti_cheat(
+                known_anti_cheat, "unknown"
+            )
+        trusted_publisher_profile = bool(
+            known_profile is not None
+            and known_profile.anti_cheat_profile == "user_mode_linux_module_enabled"
+        )
+        if (
+            known_anti_cheat == "user_mode_linux_module_enabled"
+            and not trusted_publisher_profile
+        ):
+            known_anti_cheat = "publisher_enablement_required"
+        if runtime_profile is not None:
+            profile_anti_cheat = runtime_profile.anti_cheat
+            if (
+                profile_anti_cheat == "publisher_enablement_required"
+                and known_anti_cheat == "user_mode_linux_module_enabled"
+            ):
+                # Only the trusted built-in title profile can supply publisher
+                # opt-in evidence; the user TOML profile cannot assert it.
+                anti_cheat_requirement = known_anti_cheat
+            else:
+                anti_cheat_requirement = self._most_restrictive_anti_cheat(
+                    known_anti_cheat,
+                    profile_anti_cheat,
+                )
+        else:
+            anti_cheat_requirement = known_anti_cheat
         plan = self._ensure_compatibility_plan(
             hints.graphics_requirement,
             anti_cheat=anti_cheat_requirement,
+            runtime_profile=runtime_profile,
         )
+        if runtime_profile is not None:
+            dependencies = runtime_profile.dependencies
+            if dependencies["vc_redist"] or dependencies["fonts"]:
+                raise WindowsAppError(
+                    "This profile requests VC++ or font dependencies, but no verified per-artifact SHA-256 catalogue is staged. No installer was downloaded or launched."
+                )
+            if dependencies["wine_mono"] and plan.backend == "wine":
+                mono_resolver = getattr(self.runtime_manager, "verified_wine_mono_payload", None)
+                if not callable(mono_resolver) or mono_resolver() is None:
+                    raise WindowsAppError(
+                        "The profile requires Wine Mono, but its pinned SHA-256-verified MSI is unavailable."
+                    )
         if plan.backend == "wine":
             wine = self._resolve_wine()
             try:
@@ -1115,7 +1392,21 @@ class WindowsAppRunner:
             environment = self.build_environment(prefix)
         elif plan.backend == "umu_proton":
             umu = self._resolve_umu()
-            self._prepare_umu_prefix(umu, prefix)
+            proton_root = None
+            if runtime_profile is not None:
+                proton_resolver = getattr(self.runtime_manager, "verified_proton_runtime", None)
+                candidate = proton_resolver() if callable(proton_resolver) else None
+                if candidate is None:
+                    raise WindowsAppError(
+                        "The profile selected Proton, but the complete SHA-256-verified Proton 11.0-3 bundle is unavailable."
+                    )
+                try:
+                    proton_root = Path(candidate).resolve(strict=True)
+                except OSError as error:
+                    raise WindowsAppError(
+                        "The verified Proton 11.0-3 bundle could not be resolved."
+                    ) from error
+            self._prepare_umu_prefix(umu, prefix, proton_path=proton_root)
             command = self.build_umu_application_command(umu, app)
             environment = self.build_umu_environment(
                 prefix,
@@ -1123,16 +1414,26 @@ class WindowsAppRunner:
                 game_id=app.umu_game_id,
                 store=app.umu_store,
             )
+            if proton_root is not None:
+                environment["PROTONPATH"] = str(proton_root)
+                if getattr(plan, "wow64", False):
+                    environment["PROTON_USE_WOW64"] = "1"
         else:
             raise WindowsAppError(
                 "NexaCompat selected an execution backend that has no desktop adapter."
             )
+
+        if getattr(plan, "vkd3d_no_descriptor_heap", False):
+            environment["VKD3D_CONFIG"] = "no_descriptor_heap"
+        if getattr(plan, "software_fallback_llvmpipe", False):
+            environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
 
         return self._start(
             command,
             prefix,
             working_directory=executable.parent,
             environment=environment,
+            sandbox=runtime_profile is not None and runtime_profile.use_bubblewrap,
         )
 
     def install_program(self, installer: Path | str, prefix: WinePrefix):
@@ -1839,7 +2140,10 @@ class WindowsAppManagerDialog(QDialog):
         if known_profile is not None and known_profile.compatibility_path_allowed and known_profile.anti_cheat_profile:
             anti_cheat = known_profile.anti_cheat_profile
         else:
-            profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+            profile_labels = [
+                ANTI_CHEAT_PROFILE_LABELS[key]
+                for key in ANTI_CHEAT_PROFILE_VALUES
+            ]
             selected_profile, accepted = QInputDialog.getItem(
                 self,
                 "Set anti-cheat compatibility",
@@ -1854,8 +2158,8 @@ class WindowsAppManagerDialog(QDialog):
                 )
                 return
             anti_cheat = next(
-                key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-                if label == selected_profile
+                key for key in ANTI_CHEAT_PROFILE_VALUES
+                if ANTI_CHEAT_PROFILE_LABELS[key] == selected_profile
             )
         try:
             app = self.registry.add_application(
@@ -1955,7 +2259,10 @@ class WindowsAppManagerDialog(QDialog):
         if known_profile is not None and known_profile.compatibility_path_allowed and known_profile.anti_cheat_profile:
             anti_cheat = known_profile.anti_cheat_profile
         else:
-            profile_labels = list(ANTI_CHEAT_PROFILE_LABELS.values())
+            profile_labels = [
+                ANTI_CHEAT_PROFILE_LABELS[key]
+                for key in ANTI_CHEAT_PROFILE_VALUES
+            ]
             selected_profile, accepted = QInputDialog.getItem(
                 self,
                 "Set anti-cheat compatibility",
@@ -1967,8 +2274,8 @@ class WindowsAppManagerDialog(QDialog):
             if not accepted:
                 return
             anti_cheat = next(
-                key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-                if label == selected_profile
+                key for key in ANTI_CHEAT_PROFILE_VALUES
+                if ANTI_CHEAT_PROFILE_LABELS[key] == selected_profile
             )
         try:
             app = self.registry.add_application(
@@ -2037,8 +2344,14 @@ class WindowsAppManagerDialog(QDialog):
         app = self._selected_application()
         if app is None:
             return
-        options = list(ANTI_CHEAT_PROFILE_LABELS.values())
-        current_label = ANTI_CHEAT_PROFILE_LABELS[app.anti_cheat]
+        options = [
+            ANTI_CHEAT_PROFILE_LABELS[key]
+            for key in ANTI_CHEAT_PROFILE_VALUES
+        ]
+        current_label = ANTI_CHEAT_PROFILE_LABELS.get(
+            app.anti_cheat,
+            ANTI_CHEAT_PROFILE_LABELS["publisher_enablement_required"],
+        )
         current_index = options.index(current_label)
         selected_label, accepted = QInputDialog.getItem(
             self,
@@ -2051,8 +2364,8 @@ class WindowsAppManagerDialog(QDialog):
         if not accepted:
             return
         anti_cheat = next(
-            key for key, label in ANTI_CHEAT_PROFILE_LABELS.items()
-            if label == selected_label
+            key for key in ANTI_CHEAT_PROFILE_VALUES
+            if ANTI_CHEAT_PROFILE_LABELS[key] == selected_label
         )
         try:
             self.registry.update_anti_cheat_profile(app.app_id, anti_cheat)

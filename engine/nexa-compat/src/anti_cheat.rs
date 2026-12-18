@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AntiCheatRequirement, BackendKind, CompatibilityRequest, PlanStatus, RuntimeInventory,
-    RuntimePlan,
+    RuntimePlan, RuntimeProfile,
 };
 
 /// A read-only observation made by a trusted NexaOS host capability detector.
@@ -190,12 +190,7 @@ impl PublisherEnablement {
 }
 
 fn denied_plan(status: PlanStatus) -> RuntimePlan {
-    RuntimePlan {
-        status,
-        backend: None,
-        graphics: None,
-        launch_permitted: false,
-    }
+    RuntimePlan::blocked(status)
 }
 
 impl RuntimeInventory {
@@ -210,6 +205,28 @@ impl RuntimeInventory {
         request: CompatibilityRequest,
         host: EacLinuxV2HostReadiness,
         publisher: &PublisherEnablement,
+    ) -> RuntimePlan {
+        self.plan_eac_linux_v2_internal(request, host, publisher, None)
+    }
+
+    /// Profile-driven EAC v2 path. The profile must still select the single
+    /// Proton/UMU runner; an app/Wine profile cannot be used to authorize EAC.
+    pub fn plan_eac_linux_v2_with_profile(
+        &self,
+        request: CompatibilityRequest,
+        host: EacLinuxV2HostReadiness,
+        publisher: &PublisherEnablement,
+        profile: &RuntimeProfile,
+    ) -> RuntimePlan {
+        self.plan_eac_linux_v2_internal(request, host, publisher, Some(profile))
+    }
+
+    fn plan_eac_linux_v2_internal(
+        &self,
+        request: CompatibilityRequest,
+        host: EacLinuxV2HostReadiness,
+        publisher: &PublisherEnablement,
+        profile: Option<&RuntimeProfile>,
     ) -> RuntimePlan {
         if request.anti_cheat != AntiCheatRequirement::EasyAntiCheatLinuxV2 {
             return denied_plan(PlanStatus::NeedsAntiCheatVerification);
@@ -249,7 +266,19 @@ impl RuntimeInventory {
             anti_cheat: AntiCheatRequirement::UserModeLinuxModuleEnabled,
             ..request
         };
-        let plan = self.plan(proton_request);
+        let plan = match profile {
+            Some(profile)
+                if profile.category == crate::WorkloadCategory::Game
+                    && matches!(
+                        profile.preferred,
+                        crate::RuntimePreference::Auto | crate::RuntimePreference::ProtonUmu
+                    ) =>
+            {
+                self.plan_with_profile(proton_request, profile)
+            }
+            Some(_) => return denied_plan(PlanStatus::NeedsAntiCheatVerification),
+            None => self.plan(proton_request),
+        };
         if plan.backend == Some(BackendKind::Wine) {
             return denied_plan(PlanStatus::NeedsAntiCheatVerification);
         }
