@@ -432,9 +432,9 @@ jobs:
 
           apt-get -s install --no-install-recommends -y "\${packages[@]}" \
             | tee "$RUNNER_TEMP/wine10-forky-apt-simulation.log"
-          if grep -Fq 'The following packages will be DOWNGRADED:' \
+          if grep -Eq 'The following packages will be (DOWNGRADED|REMOVED):' \
             "$RUNNER_TEMP/wine10-forky-apt-simulation.log"; then
-            echo "Refusing the control lane because apt proposed a package downgrade." >&2
+            echo "Refusing the control lane because apt proposed a package downgrade or removal." >&2
             exit 1
           fi
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y "\${packages[@]}"
@@ -491,7 +491,9 @@ jobs:
           PY
 
           vulkan_log="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs/wine10-forky-vulkaninfo-summary.log"
-          if ! timeout 30s vulkaninfo --summary > "$vulkan_log" 2>&1; then
+          if timeout 30s vulkaninfo --summary > "$vulkan_log" 2>&1; then
+            :
+          else
             status=$?
             printf 'vulkaninfo failed with status %s\n' "$status" | tee -a "$vulkan_log"
             exit "$status"
