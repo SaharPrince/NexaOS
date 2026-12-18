@@ -25,7 +25,7 @@ DEFAULT_HELPER = Path("/usr/lib/nexaos/nexa-compat")
 MAX_RESPONSE_BYTES = 32 * 1024
 MAX_RUNTIME_PROFILE_BYTES = 64 * 1024
 _PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-_WINDOWS_EXE_PATH = re.compile(r"^[A-Za-z]:\\\\(?:[^\\\\/:*?\"<>|\r\n]+\\\\)*[^\\\\/:*?\"<>|\r\n]+$")
+_WINDOWS_EXE_PATH = re.compile(r"^[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+\\)*[^\\/:*?\"<>|\r\n]+$")
 _ALLOWED_VC_REDIST = {"2015-2022-x64", "2015-2022-x86"}
 _ALLOWED_FONTS = {"corefonts", "tahoma", "arial", "segoe-ui"}
 
@@ -140,8 +140,11 @@ def load_windows_runtime_profile(
         or not isinstance(app["executable"], str)
         or len(app["executable"]) > 512
         or not _WINDOWS_EXE_PATH.fullmatch(app["executable"])
+        or not isinstance(app["arch"], str)
         or app["arch"] not in {"x86", "x86_64", "arm64"}
+        or not isinstance(app["category"], str)
         or app["category"] not in {"app", "game"}
+        or not isinstance(app["anti_cheat"], str)
         or app["anti_cheat"] not in {"none", "eac_v1", "eac_v2", "battleye", "windows_kernel_only"}
     ):
         raise NexaCompatError("The Windows runtime profile contains invalid application metadata.")
@@ -159,9 +162,13 @@ def load_windows_runtime_profile(
         "runtime",
     )
     if (
-        runtime["preferred"] not in {"auto", "wine11", "wine12_rc", "proton_umu"}
+        not isinstance(runtime["preferred"], str)
+        or runtime["preferred"] not in {"auto", "wine11", "wine12_rc", "proton_umu"}
+        or not isinstance(runtime["wine_version"], str)
         or runtime["wine_version"] not in {"11.0", "12.0-rc2"}
+        or not isinstance(runtime["proton_version"], str)
         or runtime["proton_version"] != "11.0-3"
+        or not isinstance(runtime["windows_version"], str)
         or not isinstance(runtime["wow64"], bool)
         or not runtime["wow64"]
         or runtime["windows_version"] != "win10"
@@ -179,10 +186,14 @@ def load_windows_runtime_profile(
         "graphics",
     )
     if (
-        graphics["dxvk_version"] != "3.2.1"
+        not isinstance(graphics["dxvk_version"], str)
+        or graphics["dxvk_version"] != "3.2.1"
+        or not isinstance(graphics["vkd3d_proton_version"], str)
         or graphics["vkd3d_proton_version"] != "3.2"
         or not isinstance(graphics["prefer_vulkan_1_3"], bool)
+        or not isinstance(graphics["low_igpu_fallback"], str)
         or graphics["low_igpu_fallback"] not in {"disabled", "no_descriptor_heap"}
+        or not isinstance(graphics["software_fallback"], str)
         or graphics["software_fallback"] not in {"wined3d", "llvmpipe"}
     ):
         raise NexaCompatError("The Windows runtime profile requests an unsupported graphics configuration.")
@@ -192,18 +203,19 @@ def load_windows_runtime_profile(
         not isinstance(dependencies["wine_mono"], bool)
         or not isinstance(dependencies["vc_redist"], list)
         or len(dependencies["vc_redist"]) > 8
-        or any(item not in _ALLOWED_VC_REDIST for item in dependencies["vc_redist"])
+        or any(not isinstance(item, str) or item not in _ALLOWED_VC_REDIST for item in dependencies["vc_redist"])
         or len(set(dependencies["vc_redist"])) != len(dependencies["vc_redist"])
         or not isinstance(dependencies["fonts"], list)
         or len(dependencies["fonts"]) > 16
-        or any(item not in _ALLOWED_FONTS for item in dependencies["fonts"])
+        or any(not isinstance(item, str) or item not in _ALLOWED_FONTS for item in dependencies["fonts"])
         or len(set(dependencies["fonts"])) != len(dependencies["fonts"])
     ):
         raise NexaCompatError("The Windows runtime profile contains an unsupported dependency request.")
 
     isolation = _profile_mapping(root["isolation"], {"prefix_mode", "use_bubblewrap", "strict_sha256"}, "isolation")
     if (
-        isolation["prefix_mode"] != "per_app"
+        not isinstance(isolation["prefix_mode"], str)
+        or isolation["prefix_mode"] != "per_app"
         or not isinstance(isolation["use_bubblewrap"], bool)
         or not isolation["use_bubblewrap"]
         or isolation["strict_sha256"] is not True
