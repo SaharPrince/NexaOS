@@ -1317,9 +1317,9 @@ class WindowsAppRunner:
                 "NexaCompat selected an execution backend that has no desktop adapter."
             )
 
-        if plan.vkd3d_no_descriptor_heap:
+        if getattr(plan, "vkd3d_no_descriptor_heap", False):
             environment["VKD3D_CONFIG"] = "no_descriptor_heap"
-        if plan.software_fallback_llvmpipe:
+        if getattr(plan, "software_fallback_llvmpipe", False):
             environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
 
         return self._start(
