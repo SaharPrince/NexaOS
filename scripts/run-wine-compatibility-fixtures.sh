@@ -1830,17 +1830,11 @@ run_architecture() {
             return 0
         fi
 
-        if [[ "$(printenv NEXAOS_WOW64_SINGLE_PREFIX 2>/dev/null || true)" == "1" ]]; then
-            # New WoW64 builds run both PE architectures in one 64-bit Unix
-            # prefix. Keep the x86 real-app pass explicit and separately named.
-            run_real_app_suite "$label" "$prefix" "$architecture" "x64"
-            run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
-        else
-            # Debian's multiarch Wine setup uses this shared-prefix model too,
-            # while the main baseline separately tests a pure win32 prefix.
-            run_real_app_suite "$label" "$prefix" "$architecture" "x64"
-            run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
-        fi
+        # Both the Debian multiarch baseline and the source-built new-WoW64
+        # candidate execute x86 PE apps from a 64-bit prefix here. The normal
+        # fixture lane separately tests the baseline's pure win32 prefix.
+        run_real_app_suite "$label" "$prefix" "$architecture" "x64"
+        run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
         if [[ -n "$DOTNET_MONO_MSI" ]]; then
             run_real_app_stage "$label KeePass" run_real_app_keepass "$label" "$prefix" "$architecture" "x64" || true
         fi
