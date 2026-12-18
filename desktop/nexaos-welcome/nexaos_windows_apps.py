@@ -1332,7 +1332,14 @@ class WindowsAppRunner:
             known_anti_cheat = self._most_restrictive_anti_cheat(
                 known_anti_cheat, "unknown"
             )
-        if known_profile is None and known_anti_cheat == "user_mode_linux_module_enabled":
+        trusted_publisher_profile = bool(
+            known_profile is not None
+            and known_profile.anti_cheat_profile == "user_mode_linux_module_enabled"
+        )
+        if (
+            known_anti_cheat == "user_mode_linux_module_enabled"
+            and not trusted_publisher_profile
+        ):
             known_anti_cheat = "publisher_enablement_required"
         if runtime_profile is not None:
             profile_anti_cheat = runtime_profile.anti_cheat
