@@ -1515,14 +1515,24 @@ run_dxvk_program() {
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
     fi
-    # DXVK's D3D10 entry point runs through its D3D11 backend. The D3D10
-    # test log records Vulkan device/driver/features, while the DXVK banner
-    # and D3D11 device trace are captured from Wine's process output.
-    # Verify both evidence channels and native DLL loads; a render marker
-    # by itself is never accepted as proof of DXVK backend use.
+    # DXVK's D3D10 entry point runs through its D3D11 backend. Its log format
+    # differs across the pinned Trixie 2.6 and Forky 3.2 package lines:
+    # 2.6 emits 'Device properties' / 'Enabled device extensions', while
+    # 3.2 emits 'Creating device' / 'Enabled extensions'. Accept either
+    # exact format while still requiring device+driver+extension evidence,
+    # a numeric DXVK version banner, fixture markers, and native DLL loads.
     local backend_verified=0
     if [[ "$api" == "d3d10" ]]; then
-        if [[ -s "$log_file" ]] && grep -Fq 'Creating device:' "$log_file" && grep -Fq 'Driver   :' "$log_file" && grep -Fq 'Enabled extensions:' "$log_file" && grep -Fq 'DXVK: 3.' <<< "$output" && grep -Fq 'D3D10_STAGE: DXGI adapter enumerated' <<< "$output" && grep -Fq 'D3D11InternalCreateDevice: Using feature level' <<< "$output" && grep -F 'd3d10core.dll' <<< "$output" | grep -Fq ': native' && grep -F 'd3d11.dll' <<< "$output" | grep -Fq ': native' && grep -F 'dxgi.dll' <<< "$output" | grep -Fq ': native'; then
+        if [[ -s "$log_file" ]] \
+            && grep -Eq 'Creating device:|Device properties:' "$log_file" \
+            && grep -Eq 'Driver[[:space:]]*:' "$log_file" \
+            && grep -Eq 'Enabled (device )?extensions:' "$log_file" \
+            && grep -Eq 'DXVK: [0-9]+(\.[0-9]+)+' <<< "$output" \
+            && grep -Fq 'D3D10_STAGE: DXGI adapter enumerated' <<< "$output" \
+            && grep -Fq 'D3D11InternalCreateDevice: Using feature level' <<< "$output" \
+            && grep -F 'd3d10core.dll' <<< "$output" | grep -Fq ': native' \
+            && grep -F 'd3d11.dll' <<< "$output" | grep -Fq ': native' \
+            && grep -F 'dxgi.dll' <<< "$output" | grep -Fq ': native'; then
             backend_verified=1
         fi
     elif [[ -s "$log_file" ]] && grep -Fq 'DXVK:' "$log_file"; then
