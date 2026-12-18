@@ -91,7 +91,11 @@ UMU supports explicit `WINEPREFIX`, `PROTONPATH`, `GAMEID`, `STORE`, and runtime
 
 ### Kernel synchronization and NTSYNC
 
-Wine 11.0 includes NTSYNC support, but do not infer that a machine supports it only from `uname -r` being 6.14 or newer. The driver is a kernel facility that may be absent, disabled, unavailable in a container, or inaccessible to the user. NexaCompat should record the running kernel release, the presence and type of `/dev/ntsync`, whether the application user can open it, and whether the runtime actually selects the NTSYNC path. A missing or inaccessible device must leave Wine's normal synchronization path available; it must not block launching an otherwise compatible application.
+**Already implemented in NexaOS:** `desktop/nexaos-welcome/nexaos_ntsync.py` performs bounded, read-only host inspection of the running kernel release/config, `/sys/module/ntsync`, the type/owner of `/dev/ntsync`, and current-user read/write accessibility. `desktop/nexaos-welcome/nexaos_compatibility.py` includes that report in the existing single NexaCompat Runtime dialog. Unit tests cover built-in/module configurations, unavailable modules, missing/invalid device nodes, denied access, and the distinction between host availability and actual runtime use.
+
+**Remaining integration gap:** the NTSYNC report is currently presented in the runtime diagnostics view; it is not yet part of the exact runtime identity attached to each compatibility test or app evidence record. Add the observed `NtsyncHostStatus` fields to test-run evidence (kernel release, kernel config state, module loaded, device accessible). Where the Wine/Proton runtime exposes a documented way to report whether NTSYNC was actually selected, record that separately. Do not infer runtime use from kernel version or device presence.
+
+Wine 11.0 includes NTSYNC support, but do not infer that a machine supports it only from `uname -r` being 6.14 or newer. The driver may be absent, disabled, unavailable in a container, or inaccessible to the user. Missing or inaccessible device must leave Wine's normal synchronization path available; it must not block launching an otherwise compatible application. NexaOS must not load the module, change device permissions, create device nodes, or upgrade the kernel automatically.
 
 ## 4. Compatibility domains that need full, explicit coverage
 
