@@ -207,6 +207,7 @@ jobs:
           runuser -u nexaos-compat -- env \
             HOME=/home/nexaos-compat \
             PATH="$WINE_PREFIX/bin:$PATH" \
+            NEXAOS_WINE_RUNTIME_BIN="$WINE_PREFIX/bin" \
             NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/wine-staging/logs" \
             NEXAOS_WOW64_SINGLE_PREFIX=1 \
             NEXAOS_SKIP_REAL_APPS=1 \
@@ -237,6 +238,7 @@ jobs:
           runuser -u nexaos-compat -- env \
             HOME=/home/nexaos-compat \
             PATH="$WINE_PREFIX/bin:$PATH" \
+            NEXAOS_WINE_RUNTIME_BIN="$WINE_PREFIX/bin" \
             NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/wine-staging/logs" \
             NEXAOS_WOW64_SINGLE_PREFIX=1 \
             NEXAOS_REAL_APPS_ONLY=1 \
