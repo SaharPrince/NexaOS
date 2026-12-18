@@ -264,7 +264,7 @@ jobs:
             cat "$vulkan_summary_log"
           else
             vulkan_status=$?
-            printf 'VULKANINFO_DIAGNOSTIC status=%s; continuing to mandatory DXVK/VKD3D fixture assertions.\\n' "$vulkan_status" >&2
+            printf 'VULKANINFO_DIAGNOSTIC status=%s; continuing to mandatory DXVK/VKD3D fixture assertions.\n' "$vulkan_status" >&2
             cat "$vulkan_summary_log" >&2
           fi
 
