@@ -60,13 +60,15 @@ The runtime currently pins Wine Mono 10.4.1. Wine Mono is a replacement for .NET
 
 ### Direct3D 8–11: DXVK
 
-DXVK implements Direct3D 8/9/10/11 on Vulkan. Upstream DXVK 3.2.1 was released on 2026-12-08 and includes fixes for a D3D9 regression affecting game launchers, shader-compiler lockups, newer WebView2 initialization, and Unity/Turnip behavior.
+DXVK translates Direct3D 8/9/10/11 to Vulkan. The Debian Trixie baseline resolves the distribution-managed DXVK 2.6 package line; the Wine 11/Forky candidate job actually installed `dxvk`, `dxvk-wine32`, and `dxvk-wine64` version `3.2+ds-1` together with Mesa Vulkan drivers `26.3.2-2`.
 
-**Decision:** run DXVK 3.2.1 as a separate candidate against the same existing D3D8–11 fixtures and real app/game matrix. Preserve the current version as a fallback. Record GPU, driver, Vulkan extensions/features, architecture, runtime build, and the actual DXVK DLL hashes in each result. The newest DXVK is not automatically the best choice for older GPUs.
+**Important upstream correction from Gemini's proposal:** DXVK 3.x is not accurately described by a generic Vulkan 1.3 minimum. Its current driver guidance requires Vulkan 1.4 (with a note for some older AMD GCN hardware) and specific Vulkan extensions/features, including depth-clip enable, maintenance5/6, load-store-op-none, robustness2, transform feedback, descriptor indexing, scalar block layout, 8/16/64-bit integer types, and at least 256 bytes of push constants. Wine 10.1 or newer is needed for winevulkan support. The 2.x Trixie baseline and 3.x candidate therefore need different capability profiles.
+
+**Decision:** retain the Trixie DXVK 2.6 path, and test the Forky DXVK 3.2 candidate separately. Gate each DXVK generation on its own runtime/driver requirements, record the selected physical device and its extensions/features, and preserve a WineD3D fallback only when the application's graphics requirements allow it. A successful D3D10 render without a backend log is not proof that DXVK was used. The Wine 11 candidate currently has this exact D3D10 evidence gap on both architectures; diagnostic capture has been added without weakening the assertion.
 
 ### Direct3D 12: VKD3D-Proton
 
-VKD3D-Proton implements Direct3D 12 on Vulkan and shares DXGI implementation with DXVK. Its upstream requirements include Vulkan 1.3, extensive descriptor-indexing support, `samplerMirrorClampToEdge`, `shaderDrawParameters`, `VK_EXT_robustness2`, and `VK_KHR_push_descriptor`; current driver guidance is hardware- and vendor-dependent.
+VKD3D-Proton implements Direct3D 12 on Vulkan and shares DXGI implementation with DXVK. Its upstream requirements include Vulkan 1.3, at least 1,000,000 update-after-bind descriptors for each supported descriptor type other than uniform buffers, the descriptor-indexing feature set, `samplerMirrorClampToEdge`, `shaderDrawParameters`, `VK_EXT_robustness2`, and `VK_KHR_push_descriptor`; current driver guidance is hardware- and vendor-dependent.
 
 **Confirmed repository gap:** `NexaRuntimeManager.host_supports_vulkan_13()` currently runs `vulkaninfo --summary` and checks only whether any reported physical device has API version 1.3 or newer. `host_supports_dxvk()` and the runtime inventory build on that result. This does not prove the device exposes VKD3D-Proton's required extensions, feature bits, or descriptor-indexing capacities; it can therefore overstate D3D12 readiness and does not bind the result to the GPU selected for a workload.
 
@@ -86,6 +88,10 @@ The first implementation step should be a small, reviewed Vulkan capability prob
 UMU supports explicit `WINEPREFIX`, `PROTONPATH`, `GAMEID`, `STORE`, and runtime update control. UMU's documentation explains that Proton builds are designed for the Steam Linux Runtime; choosing a random system Proton directory can violate those runtime assumptions.
 
 **Decision:** keep UMU internal to the single NexaCompat experience. Record the actual Proton build, Steam Linux Runtime build, UMU version, prefix identity, game metadata revision, and environment allowlist for every test. The production baseline currently pins the UMU launcher package, but the UMU-managed Proton runtime is not pinned as a complete product component. Runtime updates need a controlled candidate/rollback plan before becoming automatic.
+
+### Kernel synchronization and NTSYNC
+
+Wine 11.0 includes NTSYNC support, but do not infer that a machine supports it only from `uname -r` being 6.14 or newer. The driver is a kernel facility that may be absent, disabled, unavailable in a container, or inaccessible to the user. NexaCompat should record the running kernel release, the presence and type of `/dev/ntsync`, whether the application user can open it, and whether the runtime actually selects the NTSYNC path. A missing or inaccessible device must leave Wine's normal synchronization path available; it must not block launching an otherwise compatible application.
 
 ## 4. Compatibility domains that need full, explicit coverage
 
@@ -107,13 +113,13 @@ The table is a research and test scope, not a statement that these APIs are alre
 
 ## 5. Security and anti-cheat boundaries
 
-A Wine prefix isolates Windows registry/filesystem state; it is not an operating-system security sandbox. The existing normal Wine path runs with the logged-in user's permissions. Before broad external installer testing, NexaOS needs a carefully reviewed isolation boundary for untrusted installers and applications, with explicit host file, network, D-Bus, device, GPU, and audio permissions. Keep the production desktop UX simple; the security mechanism should be managed internally.
+A Wine prefix isolates Windows registry/filesystem state; it is not an operating-system security sandbox. The existing normal Wine path runs with the logged-in user's permissions. UMU/pressure-vessel's default container also exposes the user's home directory, so it must not be treated as a private per-application host-filesystem boundary. Before broad external installer testing, NexaOS needs a carefully reviewed isolation boundary for untrusted installers and applications, with explicit host file, network, D-Bus, device, GPU, and audio permissions. Keep the production desktop UX simple; the security mechanism should be managed internally. Do not blindly wrap every Proton launch in a second container: preserve Steam Linux Runtime integration and validate device/graphics/audio handoff with the selected runtime.
 
 Publisher-controlled anti-cheat is a special boundary. Valve's Steamworks documentation says EAC requires publisher-side Linux-client enablement and an activated Linux module; BattlEye requires title-specific configuration. Valve also states kernel-space anti-cheat is not currently supported by Proton. NexaOS may support publisher-approved user-mode integrations, but must not bypass anti-cheat, spoof platform identity, tamper with DRM, or load unsupported Windows kernel drivers.
 
 ## 6. Current real-application evidence and gaps
 
-The current PR #37 Windows smoke run used Debian Trixie Wine 10.0 and DXVK 2.6. Its project-owned fixture phase reported 82 total, 78 passed, 4 skipped, and 0 failed. However, the broader real-application section ended with 10 passed, 2 skipped, and 2 failed. The observed failures included a LibreOffice Calc CSV import dialog flow and a VS Code visible-window/GUI flow in the 64-bit WoW64 lane. KeePass was skipped because the tested path requires .NET Framework 4.5 or later and the available Wine Mono state was insufficient for that test. These results must remain visible in the support matrix.
+The Debian Trixie Wine 10.0 / DXVK 2.6 baseline fixture run reported 82 total, 78 passed, 4 skipped, and 0 failed. Its broader real-application section ended with 10 passed, 2 skipped, and 2 failed: a LibreOffice Calc CSV import dialog flow and a VS Code visible-window/GUI flow in the 64-bit WoW64 lane. KeePass was skipped because that path requires .NET Framework 4.5 or later and the lane provisions Wine Mono rather than Microsoft .NET Framework. The first full Wine 11.0 / Forky / DXVK 3.2 candidate run reported 82 total, 76 passed, 4 skipped, and 2 failed; both failures were D3D10 backend-log verification gaps on x86 and x64 after the rendering fixtures emitted their success markers. That does not prove DXVK was active, so the tests remain failed pending loader/log diagnostics. These results must remain visible in the support matrix.
 
 **Decision:** do not describe the baseline as universally compatible. Reproduce failures with saved logs and exact application/runtime identities, then compare candidate versions against the same tests.
 
