@@ -427,6 +427,40 @@ static BOOL probe_vscode_window(HWND hwnd, const char *stage) {
     return TRUE;
 }
 
+/*
+ * LibreOffice closes the CSV import dialog before its Calc frame is ready to
+ * process shutdown messages. Require the verified worksheet window's message
+ * pump to become responsive before sending WM_CLOSE; otherwise the test can
+ * mistake a transient import/layout phase for a completed GUI workflow.
+ */
+static BOOL wait_for_window_responsive(HWND hwnd, const char *stage, DWORD timeout_ms) {
+    DWORD started_at = GetTickCount();
+    DWORD attempts = 0;
+    DWORD last_error = ERROR_SUCCESS;
+
+    while ((GetTickCount() - started_at) < timeout_ms) {
+        DWORD_PTR message_result = 0;
+        SetLastError(ERROR_SUCCESS);
+        if (SendMessageTimeoutA(hwnd, WM_NULL, 0, 0,
+                               SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &message_result)) {
+            fprintf(stderr,
+                    "WINDOW_RESPONSIVENESS stage=%s result=responsive elapsed_ms=%lu attempts=%lu\\n",
+                    stage, (unsigned long)(GetTickCount() - started_at),
+                    (unsigned long)attempts);
+            return TRUE;
+        }
+        last_error = GetLastError();
+        attempts++;
+        Sleep(250);
+    }
+
+    fprintf(stderr,
+            "WINDOW_RESPONSIVENESS stage=%s result=timeout elapsed_ms=%lu attempts=%lu last_error=%lu\\n",
+            stage, (unsigned long)(GetTickCount() - started_at),
+            (unsigned long)attempts, (unsigned long)last_error);
+    return FALSE;
+}
+
 int main(int argc, char **argv) {
     STARTUPINFOA startup;
     PROCESS_INFORMATION process;
@@ -754,6 +788,21 @@ int main(int argc, char **argv) {
             return 1;
         }
         close_owner_handle = TRUE;
+    }
+
+    if (strcmp(application_basename, "soffice.exe") == 0 &&
+        !wait_for_window_responsive(search.result, "calc_after_csv_import", 15000U)) {
+        fprintf(stderr,
+                "LibreOffice Calc worksheet window did not become responsive after CSV import.\\n");
+        report_window_snapshot("calc_unresponsive_after_import", search.result);
+        report_matching_processes(expected_image, "calc_unresponsive_after_import", 15000U);
+        report_target_thread_windows("calc_unresponsive_after_import");
+        TerminateProcess(owner_process, 1);
+        WaitForSingleObject(owner_process, 5000);
+        if (close_owner_handle) CloseHandle(owner_process);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 1;
     }
 
     {
