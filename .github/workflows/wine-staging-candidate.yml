@@ -5,6 +5,7 @@ on:
     paths:
       - "engine/windows-compat/**"
       - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/build-wine-compatibility-fixtures.sh"
       - "scripts/test-wine-compatibility.sh"
       - "scripts/fetch-wine-mono-runtime.sh"
       - "scripts/fetch-vkd3d-proton-runtime.sh"
