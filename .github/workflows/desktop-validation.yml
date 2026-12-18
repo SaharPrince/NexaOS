@@ -10,6 +10,8 @@ on:
       - "scripts/qemu_send_boot_key.py"
       - "scripts/tests/**"
       - "scripts/validate-desktop-config.py"
+      - "scripts/validate-runtime-artifact-manifest.py"
+      - "config/nexaos-runtime-artifact-manifest.json"
       - "engine/desktop-shell/**"
       - "engine/nexa-compat/**"
       - "engine/windows-compat/**"
@@ -88,6 +90,7 @@ jobs:
             scripts/qemu_send_boot_key.py \
             scripts/test-nexa-inspect-smoke.py
           python3 scripts/validate-desktop-config.py
+          python3 scripts/validate-runtime-artifact-manifest.py
           python3 scripts/update-anti-cheat-catalogue.py --check
           test -s desktop/nexaos-welcome/nexaos_compatibility.py
           test -s desktop/nexaos-welcome/nexaos_ntsync.py
