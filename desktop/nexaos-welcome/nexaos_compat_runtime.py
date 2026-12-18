@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -21,6 +23,11 @@ from nexaos_runtime_manager import NexaRuntimeManager, UpstreamRuntimeComponents
 SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 DEFAULT_HELPER = Path("/usr/lib/nexaos/nexa-compat")
 MAX_RESPONSE_BYTES = 32 * 1024
+MAX_RUNTIME_PROFILE_BYTES = 64 * 1024
+_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_WINDOWS_EXE_PATH = re.compile(r"^[A-Za-z]:\\\\(?:[^\\\\/:*?\"<>|\r\n]+\\\\)*[^\\\\/:*?\"<>|\r\n]+$")
+_ALLOWED_VC_REDIST = {"2015-2022-x64", "2015-2022-x86"}
+_ALLOWED_FONTS = {"corefonts", "tahoma", "arial", "segoe-ui"}
 
 
 class NexaCompatError(RuntimeError):
@@ -33,6 +40,209 @@ class CompatibilityPlan:
     backend: str | None
     graphics: str | None
     launch_permitted: bool
+    runtime_version: str | None = None
+    vkd3d_no_descriptor_heap: bool = False
+    software_fallback_llvmpipe: bool = False
+    ntsync_enabled: bool = False
+    wow64: bool = False
+
+
+@dataclass(frozen=True)
+class LoadedWindowsRuntimeProfile:
+    """Validated user profile. It supplies policy, never executable commands."""
+
+    app_id: str
+    architecture: str
+    category: str
+    anti_cheat: str
+    executable: str
+    core_policy: dict[str, object]
+    dependencies: dict[str, object]
+    use_bubblewrap: bool
+    strict_sha256: bool
+
+
+def _profile_mapping(value: object, expected: set[str], label: str) -> dict[str, object]:
+    if not isinstance(value, dict) or set(value) != expected:
+        raise NexaCompatError(f"The Windows runtime profile has an invalid {label} schema.")
+    return value
+
+
+def load_windows_runtime_profile(
+    path: Path | str,
+    *,
+    expected_app_id: str,
+    expected_architecture: str | None = None,
+) -> LoadedWindowsRuntimeProfile:
+    """Load a bounded, private TOML profile without following symlinks.
+
+    The profile is an untrusted preference document. Its only authority is to
+    narrow runtime choices; publisher approval and downloaded-artifact trust
+    must still come from service-side evidence and verified runtime manifests.
+    """
+    selected = Path(path)
+    if not selected.is_absolute() or not _PROFILE_ID.fullmatch(expected_app_id):
+        raise NexaCompatError("The selected Windows runtime profile path or app ID is invalid.")
+
+    descriptor = -1
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(selected, flags)
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.getuid()
+            or before.st_mode & 0o022
+            or before.st_size <= 0
+            or before.st_size > MAX_RUNTIME_PROFILE_BYTES
+        ):
+            raise NexaCompatError(
+                "The Windows runtime profile must be a bounded regular file owned by you and not writable by others."
+            )
+        with os.fdopen(descriptor, "rb") as stream:
+            descriptor = -1
+            raw = stream.read(MAX_RUNTIME_PROFILE_BYTES + 1)
+            after = os.fstat(stream.fileno())
+        if (
+            len(raw) > MAX_RUNTIME_PROFILE_BYTES
+            or len(raw) != before.st_size
+            or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+            != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+        ):
+            raise NexaCompatError("The Windows runtime profile changed or exceeded its size limit.")
+        parsed = tomllib.loads(raw.decode("utf-8"))
+    except NexaCompatError:
+        raise
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise NexaCompatError("The Windows runtime profile could not be read safely.") from error
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+    root = _profile_mapping(
+        parsed,
+        {"schema_version", "app", "runtime", "graphics", "dependencies", "isolation"},
+        "top-level",
+    )
+    if root["schema_version"] != 1 or isinstance(root["schema_version"], bool):
+        raise NexaCompatError("Only Windows runtime profile schema version 1 is supported.")
+
+    app = _profile_mapping(
+        root["app"],
+        {"id", "name", "executable", "arch", "category", "anti_cheat"},
+        "app",
+    )
+    if (
+        not isinstance(app["id"], str)
+        or app["id"] != expected_app_id
+        or not isinstance(app["name"], str)
+        or not 1 <= len(app["name"].strip()) <= 128
+        or not isinstance(app["executable"], str)
+        or len(app["executable"]) > 512
+        or not _WINDOWS_EXE_PATH.fullmatch(app["executable"])
+        or app["arch"] not in {"x86", "x86_64", "arm64"}
+        or app["category"] not in {"app", "game"}
+        or app["anti_cheat"] not in {"none", "eac_v1", "eac_v2", "battleye", "windows_kernel_only"}
+    ):
+        raise NexaCompatError("The Windows runtime profile contains invalid application metadata.")
+    if app["arch"] == "arm64":
+        raise NexaCompatError(
+            "ARM64 Windows execution is not enabled yet; a verified Box64/FEX runtime is required."
+        )
+    normalized_arch = "x64" if app["arch"] == "x86_64" else "x86"
+    if expected_architecture is not None and normalized_arch != expected_architecture:
+        raise NexaCompatError("The Windows runtime profile architecture does not match the inspected executable.")
+
+    runtime = _profile_mapping(
+        root["runtime"],
+        {"preferred", "wine_version", "proton_version", "wow64", "windows_version", "ntsync_preferred"},
+        "runtime",
+    )
+    if (
+        runtime["preferred"] not in {"auto", "wine11", "wine12_rc", "proton_umu"}
+        or runtime["wine_version"] not in {"11.0", "12.0-rc2"}
+        or runtime["proton_version"] != "11.0-3"
+        or not isinstance(runtime["wow64"], bool)
+        or not runtime["wow64"]
+        or runtime["windows_version"] != "win10"
+        or not isinstance(runtime["ntsync_preferred"], bool)
+    ):
+        raise NexaCompatError("The Windows runtime profile requests an unsupported runtime version or architecture mode.")
+    if app["category"] == "app" and runtime["preferred"] == "proton_umu":
+        raise NexaCompatError("Desktop application profiles must use the Wine runtime channel.")
+    if app["category"] == "game" and runtime["preferred"] in {"wine11", "wine12_rc"}:
+        raise NexaCompatError("Game profiles must use UMU/Proton or the automatic game policy.")
+
+    graphics = _profile_mapping(
+        root["graphics"],
+        {"dxvk_version", "vkd3d_proton_version", "prefer_vulkan_1_3", "low_igpu_fallback", "software_fallback"},
+        "graphics",
+    )
+    if (
+        graphics["dxvk_version"] != "3.2.1"
+        or graphics["vkd3d_proton_version"] != "3.2"
+        or not isinstance(graphics["prefer_vulkan_1_3"], bool)
+        or graphics["low_igpu_fallback"] not in {"disabled", "no_descriptor_heap"}
+        or graphics["software_fallback"] not in {"wined3d", "llvmpipe"}
+    ):
+        raise NexaCompatError("The Windows runtime profile requests an unsupported graphics configuration.")
+
+    dependencies = _profile_mapping(root["dependencies"], {"wine_mono", "vc_redist", "fonts"}, "dependencies")
+    if (
+        not isinstance(dependencies["wine_mono"], bool)
+        or not isinstance(dependencies["vc_redist"], list)
+        or len(dependencies["vc_redist"]) > 8
+        or any(item not in _ALLOWED_VC_REDIST for item in dependencies["vc_redist"])
+        or len(set(dependencies["vc_redist"])) != len(dependencies["vc_redist"])
+        or not isinstance(dependencies["fonts"], list)
+        or len(dependencies["fonts"]) > 16
+        or any(item not in _ALLOWED_FONTS for item in dependencies["fonts"])
+        or len(set(dependencies["fonts"])) != len(dependencies["fonts"])
+    ):
+        raise NexaCompatError("The Windows runtime profile contains an unsupported dependency request.")
+
+    isolation = _profile_mapping(root["isolation"], {"prefix_mode", "use_bubblewrap", "strict_sha256"}, "isolation")
+    if (
+        isolation["prefix_mode"] != "per_app"
+        or not isinstance(isolation["use_bubblewrap"], bool)
+        or not isolation["use_bubblewrap"]
+        or isolation["strict_sha256"] is not True
+    ):
+        raise NexaCompatError("The Windows runtime profile must require private per-app prefixes, bubblewrap, and SHA-256 verification.")
+
+    anti_cheat_policy = {
+        "none": "not_required",
+        # A user-authored profile cannot prove publisher enablement.
+        "eac_v1": "publisher_enablement_required",
+        "battleye": "publisher_enablement_required",
+        "eac_v2": "easy_anti_cheat_linux_v2",
+        "windows_kernel_only": "kernel_mode_driver_required",
+    }[app["anti_cheat"]]
+    core_policy = {
+        "schema_version": 1,
+        "category": "application" if app["category"] == "app" else "game",
+        "preferred": runtime["preferred"],
+        "wine_version": runtime["wine_version"],
+        "proton_version": runtime["proton_version"],
+        "wow64": runtime["wow64"],
+        "dxvk_version": graphics["dxvk_version"],
+        "vkd3d_proton_version": graphics["vkd3d_proton_version"],
+        "prefer_vulkan_1_3": graphics["prefer_vulkan_1_3"],
+        "low_igpu_fallback": graphics["low_igpu_fallback"],
+        "software_fallback": "wine_d3d" if graphics["software_fallback"] == "wined3d" else "llvm_pipe",
+        "ntsync_preferred": runtime["ntsync_preferred"],
+    }
+    return LoadedWindowsRuntimeProfile(
+        app_id=app["id"],
+        architecture=normalized_arch,
+        category=app["category"],
+        anti_cheat=anti_cheat_policy,
+        executable=app["executable"],
+        core_policy=core_policy,
+        dependencies=dict(dependencies),
+        use_bubblewrap=isolation["use_bubblewrap"],
+        strict_sha256=isolation["strict_sha256"],
+    )
 
 
 @dataclass(frozen=True)
@@ -213,6 +423,7 @@ class NexaCompatClient:
         anti_cheat: str,
         backends: list[dict[str, object]],
         eac_linux_v2: dict[str, object] | None = None,
+        runtime_profile: dict[str, object] | None = None,
     ) -> CompatibilityPlan:
         legacy_workloads = {"desktop_application", "steam_game", "non_steam_game"}
         if workload in legacy_workloads:
@@ -242,6 +453,8 @@ class NexaCompatClient:
         }
         if eac_linux_v2 is not None:
             payload["eac_linux_v2"] = eac_linux_v2
+        if runtime_profile is not None:
+            payload["profile"] = runtime_profile
         helper = self._resolve_helper()
         environment = {
             "HOME": str(Path.home()),
@@ -283,14 +496,39 @@ class NexaCompatClient:
         backend = raw_plan.get("backend")
         graphics = raw_plan.get("graphics")
         launch_permitted = raw_plan.get("launch_permitted")
+        runtime_version = raw_plan.get("runtime_version")
+        vkd3d_no_descriptor_heap = raw_plan.get("vkd3d_no_descriptor_heap", False)
+        software_fallback_llvmpipe = raw_plan.get("software_fallback_llvmpipe", False)
+        ntsync_enabled = raw_plan.get("ntsync_enabled", False)
+        wow64 = raw_plan.get("wow64", False)
         if (
             not isinstance(status, str)
             or backend is not None and not isinstance(backend, str)
             or graphics is not None and not isinstance(graphics, str)
             or not isinstance(launch_permitted, bool)
+            or runtime_version is not None and not isinstance(runtime_version, str)
+            or not all(
+                isinstance(flag, bool)
+                for flag in (
+                    vkd3d_no_descriptor_heap,
+                    software_fallback_llvmpipe,
+                    ntsync_enabled,
+                    wow64,
+                )
+            )
         ):
             raise NexaCompatError("The NexaCompat policy response contains invalid plan fields.")
-        return CompatibilityPlan(status, backend, graphics, launch_permitted)
+        return CompatibilityPlan(
+            status,
+            backend,
+            graphics,
+            launch_permitted,
+            runtime_version,
+            vkd3d_no_descriptor_heap,
+            software_fallback_llvmpipe,
+            ntsync_enabled,
+            wow64,
+        )
 
     def assess_windows_api_profile(
         self,
@@ -453,6 +691,7 @@ class NexaCompatClient:
         runtime_manager: NexaRuntimeManager | None = None,
         eac_linux_v2_host: dict[str, str] | None = None,
         publisher_evidence: dict[str, object] | None = None,
+        runtime_profile: LoadedWindowsRuntimeProfile | None = None,
     ) -> CompatibilityPlan:
         """Plan any Windows executable through the common direct-execution policy.
 
@@ -521,12 +760,15 @@ class NexaCompatClient:
                 "host": eac_linux_v2_host,
                 "publisher": selected_publisher,
             }
+        selected_anti_cheat = runtime_profile.anti_cheat if runtime_profile is not None else anti_cheat
+        selected_profile = runtime_profile.core_policy if runtime_profile is not None else None
         return self._run_plan(
             "windows_application",
             graphics,
-            anti_cheat,
+            selected_anti_cheat,
             direct_backends,
             eac_linux_v2=eac_profile,
+            runtime_profile=selected_profile,
         )
 
     def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:
