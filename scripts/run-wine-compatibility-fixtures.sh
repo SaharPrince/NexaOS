@@ -1515,49 +1515,37 @@ run_dxvk_program() {
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
     fi
-    # DXVK's D3D10 entry point runs through its D3D11 backend. Its D3D10
-    # test log records the Vulkan device/driver/feature report, while the
-    # DXVK version banner and D3D11 device-creation trace are captured from
-    # Wine's process output. Verify both channels and the three native DLL
-    # loads; never infer backend use from the rendering marker alone.
+    # DXVK's D3D10 entry point runs through its D3D11 backend. The D3D10
+    # test log records Vulkan device/driver/features, while the DXVK banner
+    # and D3D11 device trace are captured from Wine's process output.
+    # Verify both evidence channels and native DLL loads; a render marker
+    # by itself is never accepted as proof of DXVK backend use.
     local backend_verified=0
     if [[ "$api" == "d3d10" ]]; then
-        if [[ -s "$log_file" ]] \\
-            && grep -Fq 'Creating device:' "$log_file" \\
-            && grep -Fq 'Driver   :' "$log_file" \\
-            && grep -Fq 'Enabled extensions:' "$log_file" \\
-            && grep -Fq 'DXVK: 3.' <<< "$output" \\
-            && grep -Fq 'D3D10_STAGE: DXGI adapter enumerated' <<< "$output" \\
-            && grep -Fq 'D3D11InternalCreateDevice: Using feature level' <<< "$output" \\
-            && grep -F 'd3d10core.dll' <<< "$output" | grep -Fq ': native' \\
-            && grep -F 'd3d11.dll' <<< "$output" | grep -Fq ': native' \\
-            && grep -F 'dxgi.dll' <<< "$output" | grep -Fq ': native'; then
+        if [[ -s "$log_file" ]] && grep -Fq 'Creating device:' "$log_file" && grep -Fq 'Driver   :' "$log_file" && grep -Fq 'Enabled extensions:' "$log_file" && grep -Fq 'DXVK: 3.' <<< "$output" && grep -Fq 'D3D10_STAGE: DXGI adapter enumerated' <<< "$output" && grep -Fq 'D3D11InternalCreateDevice: Using feature level' <<< "$output" && grep -F 'd3d10core.dll' <<< "$output" | grep -Fq ': native' && grep -F 'd3d11.dll' <<< "$output" | grep -Fq ': native' && grep -F 'dxgi.dll' <<< "$output" | grep -Fq ': native'; then
             backend_verified=1
         fi
     elif [[ -s "$log_file" ]] && grep -Fq 'DXVK:' "$log_file"; then
         backend_verified=1
     fi
     if [[ "$backend_verified" -ne 1 ]]; then
-        printf 'FAIL: %s rendered without verifiable DXVK backend evidence\\n' "$label" >&2
+        printf 'FAIL: %s rendered without verifiable DXVK backend evidence\n' "$label" >&2
         if [[ -s "$log_file" ]]; then
-            printf 'DXVK log did not satisfy the backend evidence contract (%s):\\n' "$log_file" >&2
+            printf 'DXVK log did not satisfy the backend evidence contract (%s):\n' "$log_file" >&2
             sed -n '1,100p' "$log_file" >&2
         else
-            printf 'Expected DXVK log was not created: %s\\n' "$log_file" >&2
+            printf 'Expected DXVK log was not created: %s\n' "$log_file" >&2
         fi
-        printf 'Files produced in the isolated DXVK log directory (%s):\\n' "$log_directory" >&2
-        find "$log_directory" -maxdepth 1 -type f -printf '%f (%s bytes)\\n' 2>/dev/null | sort >&2 || true
+        printf 'Files produced in the isolated DXVK log directory (%s):\n' "$log_directory" >&2
+        find "$log_directory" -maxdepth 1 -type f -printf '%f (%s bytes)\n' 2>/dev/null | sort >&2 || true
         if [[ "$api" == "d3d10" ]]; then
-            printf 'D3D10 loader/exception diagnostics (bounded):\\n' >&2
-            printf '%s\\n' "$output" | grep -Ei \\
-                'd3d10core|d3d11|dxgi|DXVK|D3D11InternalCreateDevice|err:module|err:seh|failed to load|wrong ELF|not found' \\
-                | tail -80 >&2 || true
+            printf 'D3D10 loader/exception diagnostics (bounded):\n' >&2
+            printf '%s\n' "$output" | grep -Ei 'd3d10core|d3d11|dxgi|DXVK|D3D11InternalCreateDevice|err:module|err:seh|failed to load|wrong ELF|not found' | tail -80 >&2 || true
         fi
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
     fi
-
     PASSED=$((PASSED + 1))
     OPTIONAL_PASSED=$((OPTIONAL_PASSED + 1))
     printf 'PASS: %s (DXVK log verified: %s)\n' "$label" "$(basename "$log_file")"
