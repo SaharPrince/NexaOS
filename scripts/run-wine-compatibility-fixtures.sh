@@ -1498,6 +1498,20 @@ run_dxvk_program() {
     fi
     if [[ ! -s "$log_file" ]] || ! grep -Fq 'DXVK:' "$log_file"; then
         printf 'FAIL: %s rendered without verifiable DXVK log evidence\n' "$label" >&2
+        if [[ -s "$log_file" ]]; then
+            printf 'Expected DXVK log exists but has no DXVK backend marker (%s):\n' "$log_file" >&2
+            sed -n '1,100p' "$log_file" >&2
+        else
+            printf 'Expected DXVK log was not created: %s\n' "$log_file" >&2
+        fi
+        printf 'Files produced in the isolated DXVK log directory (%s):\n' "$log_directory" >&2
+        find "$log_directory" -maxdepth 1 -type f -printf '%f (%s bytes)\n' 2>/dev/null | sort >&2 || true
+        if [[ "$api" == "d3d10" ]]; then
+            printf 'D3D10 loader/exception diagnostics (bounded):\n' >&2
+            printf '%s\n' "$output" | grep -Ei \
+                'd3d10core|d3d11|dxgi|DXVK|err:module|err:seh|failed to load|wrong ELF|not found' \
+                | tail -80 >&2 || true
+        fi
         FAILED=$((FAILED + 1))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
