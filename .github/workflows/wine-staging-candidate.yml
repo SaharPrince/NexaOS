@@ -7,6 +7,8 @@ on:
     paths:
       - "engine/windows-compat/**"
       - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/lib/wine-prefix-watchdog.sh"
+      - "scripts/tests/test_wine_prefix_watchdog.sh"
       - "scripts/test-wine-compatibility.sh"
       - "scripts/build-wine-compatibility-fixtures.sh"
       - "scripts/fetch-wine-mono-runtime.sh"
@@ -48,6 +50,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           bash -n scripts/run-wine-compatibility-fixtures.sh
+          bash -n scripts/lib/wine-prefix-watchdog.sh
+          bash -n scripts/tests/test_wine_prefix_watchdog.sh
+          timeout --signal=TERM --kill-after=2s 20s bash scripts/tests/test_wine_prefix_watchdog.sh
           bash -n scripts/test-wine-compatibility.sh
           bash -n scripts/build-wine-compatibility-fixtures.sh
           bash -n scripts/fetch-wine-mono-runtime.sh
