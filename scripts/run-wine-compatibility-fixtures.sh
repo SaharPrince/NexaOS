@@ -228,7 +228,7 @@ OPTIONAL_FAILED=0
 cleanup() {
     for prefix in "$PREFIX64" "$PREFIX32"; do
         if command -v wineserver >/dev/null 2>&1; then
-            WINEPREFIX="$prefix" wineserver -k >/dev/null 2>&1 || true
+            WINEPREFIX="$prefix" timeout --signal=TERM --kill-after=2s 10s wineserver -k >/dev/null 2>&1 || true
         fi
     done
     rm -rf -- "$TEMP_DIR"
@@ -319,7 +319,7 @@ run_dynamic_module_load_trace() {
     # subsequent graphics tests that share its prefix.
     if ! WINEPREFIX="$trace_prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         run_wine_with_prefix_watchdog "$trace_prefix" 60 wineboot --init >/dev/null 2>&1; then
-        WINEPREFIX="$trace_prefix" wineserver -k >/dev/null 2>&1 || true
+        WINEPREFIX="$trace_prefix" timeout --signal=TERM --kill-after=2s 10s wineserver -k >/dev/null 2>&1 || true
         printf 'FAIL: %s could not initialize its isolated trace prefix.\n' "$label" >&2
         FAILED=$((FAILED + 1))
         return 1
@@ -361,7 +361,7 @@ run_dynamic_module_load_trace() {
     capture_status="${pipeline_status[1]:-1}"
 
     # Stop this prefix's Wine server before subsequent tests begin.
-    WINEPREFIX="$trace_prefix" wineserver -k >/dev/null 2>&1 || true
+    WINEPREFIX="$trace_prefix" timeout --signal=TERM --kill-after=2s 10s wineserver -k >/dev/null 2>&1 || true
 
     log_size="$(stat -c '%s' "$log_file" 2>/dev/null || printf '0')"
     if [[ "$capture_status" -eq 3 ]]; then
