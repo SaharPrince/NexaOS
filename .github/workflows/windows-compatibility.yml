@@ -400,7 +400,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Wine 10 from Trixie with pinned Forky graphics stack
+      - name: Update the disposable Forky base before adding Trixie Wine 10 packages
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -412,12 +412,23 @@ jobs:
           EOF
           apt-get update
 
+          apt-get -s full-upgrade --no-install-recommends -y \
+            | tee "$RUNNER_TEMP/wine10-forky-base-upgrade-simulation.log"
+          if grep -Eq 'The following packages will be REMOVED:' \
+            "$RUNNER_TEMP/wine10-forky-base-upgrade-simulation.log"; then
+            echo "Refusing the control lane because a Forky base upgrade proposed removals." >&2
+            exit 1
+          fi
+          DEBIAN_FRONTEND=noninteractive apt-get full-upgrade --no-install-recommends -y
+
           packages=(
             build-essential ca-certificates cmake curl git libssl-dev openssl
             passwd python3 zlib1g-dev util-linux
             wine=10.0~repack-6
             wine64=10.0~repack-6
             wine32:i386=10.0~repack-6
+            libwine:amd64=10.0~repack-6
+            libwine:i386=10.0~repack-6
             libgl1:i386 libglx-mesa0:i386 libgl1-mesa-dri:i386
             mingw-w64 mono-mcs wixl xvfb xauth xfonts-base unzip
             dxvk=3.2+ds-1
@@ -435,12 +446,14 @@ jobs:
             | tee "$RUNNER_TEMP/wine10-forky-apt-simulation.log"
           if grep -Eq 'The following packages will be (DOWNGRADED|REMOVED):' \
             "$RUNNER_TEMP/wine10-forky-apt-simulation.log"; then
-            echo "Refusing the control lane because apt proposed a package downgrade or removal." >&2
+            echo "Refusing the control lane because apt proposed a downgrade or removal." >&2
             exit 1
           fi
           DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y "${packages[@]}"
 
           mkdir -p "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs"
+          cp "$RUNNER_TEMP/wine10-forky-base-upgrade-simulation.log" \
+            "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs/wine10-forky-base-upgrade-simulation.log"
           cp "$RUNNER_TEMP/wine10-forky-apt-simulation.log" \
             "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs/wine10-forky-apt-simulation.log"
 
