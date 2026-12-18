@@ -1364,7 +1364,7 @@ configure_modern_windows_prefix() {
 
     TOTAL=$((TOTAL + 1))
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
-        timeout 30s winecfg -v win10 2>&1)"; then
+        run_wine_with_prefix_watchdog "$prefix" 30 winecfg -v win10 2>&1)"; then
         printf 'FAIL: %s could not set the modern real-app Wine prefix to Windows 10\n%s\n' \
             "$label" "$output" >&2
         FAILED=$((FAILED + 1))
