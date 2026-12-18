@@ -546,7 +546,7 @@ int main(int argc, char **argv) {
             "--calc --nologo --norestore --nolockcheck "
             "--nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui";
         static const char expected_blank[] =
-            "--calc --nologo --nodefault --norestore --nolockcheck "
+            "--calc --nologo --norestore --nolockcheck "
             "--nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-blank";
         if (strcmp(argv[1], libreoffice_app_path) != 0 ||
             (strcmp(application_arguments, expected_csv) != 0 &&
