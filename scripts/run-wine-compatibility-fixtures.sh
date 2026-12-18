@@ -1108,6 +1108,7 @@ run_real_app_libreoffice() {
     local calc_app_win_path='C:\Program Files\LibreOffice\program\soffice.exe'
     local calc_doc_win_path='C:\NexaOSCompat\calc-smoke.csv'
     local calc_arguments='--calc --nologo --nodefault --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui'
+    local calc_blank_arguments='--calc --nologo --nodefault --norestore --nolockcheck --nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-blank'
     local output
 
     # This is a Windows build of LibreOffice, not Microsoft Office.
@@ -1157,6 +1158,24 @@ run_real_app_libreoffice() {
         printf 'FAIL: %s LibreOffice Writer did not produce a valid PDF\n' "$label" >&2
         FAILED=$((FAILED + 1)); return 1
     fi
+
+    # Control: prove that Calc's ordinary blank-sheet GUI works independently
+    # of CSV import. Keep it in a separate profile so it cannot inherit the
+    # CSV import dialog or workbook state from the following test.
+    if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+        run_wine_with_prefix_watchdog "$prefix" 120 wine "$calc_window_helper" \
+        "$calc_app_win_path" "$calc_doc_win_path" "$calc_blank_arguments" 2>&1)"; then
+        printf 'FAIL: %s LibreOffice Calc blank-sheet GUI startup/shutdown\\n%s\\n' "$label" "$output" >&2
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
+        printf 'FAIL: %s LibreOffice Calc blank sheet did not confirm its GUI window and clean close\\n%s\\n' "$label" "$output" >&2
+        if [[ -n "$LOG_DIR" ]]; then printf '%s\\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
+        FAILED=$((FAILED + 1)); return 1
+    fi
+    if [[ -n "$LOG_DIR" ]]; then printf '%s\\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
+    printf 'PASS: %s LibreOffice Calc blank-sheet GUI startup/shutdown\\n' "$label"
 
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         run_wine_with_prefix_watchdog "$prefix" 120 wine "$calc_window_helper" \
