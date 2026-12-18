@@ -375,6 +375,34 @@ jobs:
             NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs" \
             NEXAOS_REAL_APPS_ONLY=1 NEXAOS_REQUIRE_REAL_APPS=1 \
             bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee -a "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility.log"
+      - name: Diagnostic-only Wine 11 GLX fallback comparison (non-gating)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          log_dir="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs-wine11-glx-control"
+          mkdir -p "$log_dir"
+          log_file="$GITHUB_WORKSPACE/artifacts/nexaos-wine11-glx-control.log"
+          set +e
+          runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
+            NEXAOS_COMPAT_LOG_DIR="$log_dir" \
+            NEXAOS_WINE_USE_EGL=N \
+            NEXAOS_REAL_APPS_ONLY=1 NEXAOS_REQUIRE_REAL_APPS=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" 2>&1 | tee "$log_file"
+          diagnostic_status="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$diagnostic_status" -eq 0 ]]; then
+            diagnostic_result="PASS"
+          else
+            diagnostic_result="FAIL"
+          fi
+          {
+            printf '## Wine 11 GLX fallback diagnostic\n'
+            printf -- '- Override: `HKCU\\Software\\Wine\\X11 Driver\\UseEGL=N` (Wine 11 GLX fallback).\n'
+            printf -- '- Real-app suite result: **%s** (exit %s).\n' "$diagnostic_result" "$diagnostic_status"
+            printf '%s\n' 'Non-gating A/B diagnostic; the default Wine 11 EGL compatibility job remains the candidate gate.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$diagnostic_status"
 
       - name: Upload Windows compatibility diagnostic logs
         if: always()
@@ -385,6 +413,8 @@ jobs:
             artifacts/nexaos-windows-compatibility.log
             artifacts/vscode-directcomposition-ab.log
             artifacts/nexaos-windows-compatibility-logs/
+            artifacts/nexaos-wine11-glx-control.log
+            artifacts/nexaos-windows-compatibility-logs-wine11-glx-control/
           if-no-files-found: warn
           retention-days: 14
 

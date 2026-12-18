@@ -53,6 +53,34 @@ source "$SCRIPT_DIR/lib/wine-prefix-watchdog.sh"
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
 
+# Wine 11 supports a diagnostic-only GLX fallback on X11. Restrict the
+# override to a fresh real-app-only prefix; normal compatibility runs
+# retain Wine's default graphics backend.
+WINE_X11_USE_EGL_DIAGNOSTIC="${NEXAOS_WINE_USE_EGL:-}"
+if [[ -n "$WINE_X11_USE_EGL_DIAGNOSTIC" ]]; then
+    case "$WINE_X11_USE_EGL_DIAGNOSTIC" in
+        Y|N) ;;
+        *)
+            printf 'NEXAOS_WINE_USE_EGL must be Y or N.\n' >&2
+            exit 2
+            ;;
+    esac
+    if [[ "${NEXAOS_REAL_APPS_ONLY:-0}" != "1" ]]; then
+        printf 'NEXAOS_WINE_USE_EGL is permitted only for the real-app-only diagnostic.\n' >&2
+        exit 2
+    fi
+    wine_diagnostic_version="$(wine --version)"
+    case "$wine_diagnostic_version" in
+        wine-11*) ;;
+        *)
+            printf 'The X11 EGL/GLX diagnostic requires Wine 11.x; got %s.\n' "$wine_diagnostic_version" >&2
+            exit 2
+            ;;
+    esac
+    printf 'WINE_X11_BACKEND_DIAGNOSTIC wine=%s UseEGL=%s\n' \
+        "$wine_diagnostic_version" "$WINE_X11_USE_EGL_DIAGNOSTIC"
+fi
+
 UNDER_XVFB=0
 if [[ "$#" -gt 0 && "$1" == "--xvfb-child" ]]; then
     UNDER_XVFB=1
@@ -1799,6 +1827,8 @@ run_architecture() {
     local prefix="$4"
     local output
     local bootstrap_status=0
+    local x11_backend_write_output=""
+    local x11_backend_query_output=""
 
     printf 'START: %s architecture=%s Wine prefix bootstrap (60s bounded client + prefix watchdog)\n' \
         "$label" "$architecture"
@@ -1814,6 +1844,45 @@ run_architecture() {
         TOTAL=$((TOTAL + 17))
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 7))
         return 0
+    fi
+
+    if [[ -n "$WINE_X11_USE_EGL_DIAGNOSTIC" ]]; then
+        TOTAL=$((TOTAL + 1))
+        if ! x11_backend_write_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            run_wine_with_prefix_watchdog "$prefix" 30 wine reg add \
+            "HKCU\Software\Wine\X11 Driver" /v UseEGL /t REG_SZ \
+            /d "$WINE_X11_USE_EGL_DIAGNOSTIC" /f 2>&1)"; then
+            printf 'FAIL: could not set diagnostic Wine X11 UseEGL value.\n%s\n' \
+                "$x11_backend_write_output" >&2
+            FAILED=$((FAILED + 1))
+            return 0
+        fi
+        if ! x11_backend_query_output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
+            run_wine_with_prefix_watchdog "$prefix" 30 wine reg query \
+            "HKCU\Software\Wine\X11 Driver" /v UseEGL 2>&1)"; then
+            printf 'FAIL: could not read back diagnostic Wine X11 UseEGL value.\n%s\n' \
+                "$x11_backend_query_output" >&2
+            FAILED=$((FAILED + 1))
+            return 0
+        fi
+        if ! grep -Eiq "UseEGL[[:space:]]+REG_SZ[[:space:]]+$WINE_X11_USE_EGL_DIAGNOSTIC([[:space:]]|$)" \
+            <<< "$x11_backend_query_output"; then
+            printf 'FAIL: Wine X11 UseEGL registry value did not match the requested override.\n%s\n' \
+                "$x11_backend_query_output" >&2
+            FAILED=$((FAILED + 1))
+            return 0
+        fi
+        if [[ -n "$LOG_DIR" ]]; then
+            {
+                printf "WINE_VERSION=%s\n" "$(wine --version)"
+                printf "REQUESTED_USE_EGL=%s\n" "$WINE_X11_USE_EGL_DIAGNOSTIC"
+                printf "%s\n" "$x11_backend_write_output"
+                printf "%s\n" "$x11_backend_query_output"
+            } > "$LOG_DIR/wine-x11-backend-override-win64.log"
+        fi
+        PASSED=$((PASSED + 1))
+        printf 'PASS: diagnostic Wine X11 backend override UseEGL=%s was written and read back.\n' \
+            "$WINE_X11_USE_EGL_DIAGNOSTIC"
     fi
 
     if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
