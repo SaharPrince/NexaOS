@@ -394,10 +394,17 @@ class NexaCompatClient:
 
         backends: list[dict[str, object]] = []
         if wine is not None:
-            # A package or setup executable alone is not proof that this GPU
-            # exposes a usable Vulkan device. VKD3D here also depends on DXVK's
-            # shared DXGI prefix setup, so do not advertise it without DXVK.
+            # Runtime identity comes from the installed Wine binary and dpkg,
+            # while WoW64 is separately proven from matching i386/amd64 packages.
+            wine_version_probe = getattr(manager, "verified_wine_version", None)
+            wine_version = wine_version_probe() if callable(wine_version_probe) else None
+            wow64_probe = getattr(manager, "verified_wine_wow64_available", None)
+            wow64_available = bool(wow64_probe()) if callable(wow64_probe) else False
+            dxvk_version_probe = getattr(manager, "verified_dxvk_version", None)
+            dxvk_version = dxvk_version_probe() if callable(dxvk_version_probe) else None
             host_supports_dxvk = getattr(manager, "host_supports_dxvk", None)
+            vulkan_probe = getattr(manager, "host_supports_vulkan_13", None)
+            vulkan_1_3 = bool(vulkan_probe()) if callable(vulkan_probe) else False
             dxvk_available = bool(host_supports_dxvk()) if callable(host_supports_dxvk) else False
             backends.append({
                 "kind": "wine",
@@ -406,6 +413,18 @@ class NexaCompatClient:
                 "vkd3d_proton_available": (
                     components.vkd3d_proton_available and dxvk_available
                 ),
+                "runtime_version": wine_version,
+                "proton_version": None,
+                "dxvk_version": dxvk_version,
+                "vkd3d_proton_version": (
+                    components.vkd3d_proton_version
+                    if components.vkd3d_proton_available
+                    else None
+                ),
+                "verified": wine_version is not None,
+                "wow64_available": wow64_available,
+                "low_vram_integrated_gpu": False,
+                "vulkan_1_3": vulkan_1_3,
             })
         if steam is not None and proton_tools:
             backends.append({
@@ -413,18 +432,46 @@ class NexaCompatClient:
                 "wine_d3d_available": False,
                 "dxvk_available": False,
                 "vkd3d_proton_available": False,
+                "runtime_version": None,
+                "proton_version": None,
+                "dxvk_version": None,
+                "vkd3d_proton_version": None,
+                "verified": False,
+                "wow64_available": False,
+                "low_vram_integrated_gpu": False,
+                "vulkan_1_3": False,
             })
         if umu is not None and components.umu_available:
-            # UMU manages its own Proton distribution, including DXVK and
-            # VKD3D-Proton. Do not confuse the verified launcher package with
-            # a usable graphics device: require Vulkan on the host first.
+            # UMU's installed launcher package is not proof of a Proton tool
+            # version. Only the full root-owned, hash-verified Proton manifest
+            # may populate profile-pinned Proton fields.
             host_vulkan = getattr(manager, "host_supports_vulkan_13", None)
-            proton_graphics = bool(host_vulkan()) if callable(host_vulkan) else False
+            vulkan_1_3 = bool(host_vulkan()) if callable(host_vulkan) else False
+            proton_version_probe = getattr(manager, "verified_proton_version", None)
+            proton_version = proton_version_probe() if callable(proton_version_probe) else None
+            proton_wow64_probe = getattr(manager, "verified_proton_wow64_available", None)
+            proton_wow64_available = bool(proton_wow64_probe()) if callable(proton_wow64_probe) else False
+            proton_graphics_probe = getattr(manager, "verified_proton_graphics_versions", None)
+            proton_dxvk, proton_vkd3d = (
+                proton_graphics_probe()
+                if callable(proton_graphics_probe)
+                else (None, None)
+            )
+            proton_root_probe = getattr(manager, "verified_proton_runtime", None)
+            proton_root = proton_root_probe() if callable(proton_root_probe) else None
             backends.append({
                 "kind": "umu_proton",
                 "wine_d3d_available": True,
-                "dxvk_available": proton_graphics,
-                "vkd3d_proton_available": proton_graphics,
+                "dxvk_available": vulkan_1_3 and proton_dxvk is not None,
+                "vkd3d_proton_available": vulkan_1_3 and proton_vkd3d is not None,
+                "runtime_version": None,
+                "proton_version": proton_version,
+                "dxvk_version": proton_dxvk,
+                "vkd3d_proton_version": proton_vkd3d,
+                "verified": proton_root is not None and proton_version is not None,
+                "wow64_available": proton_wow64_available,
+                "low_vram_integrated_gpu": False,
+                "vulkan_1_3": vulkan_1_3,
             })
         return backends
 
@@ -436,6 +483,7 @@ class NexaCompatClient:
         backends: list[dict[str, object]],
         eac_linux_v2: dict[str, object] | None = None,
         runtime_profile: dict[str, object] | None = None,
+        ntsync_accessible: bool = False,
     ) -> CompatibilityPlan:
         legacy_workloads = {"desktop_application", "steam_game", "non_steam_game"}
         if workload in legacy_workloads:
@@ -461,7 +509,10 @@ class NexaCompatClient:
                 "graphics": graphics,
                 "anti_cheat": anti_cheat,
             },
-            "inventory": {"backends": backends},
+            "inventory": {
+                "backends": backends,
+                "ntsync_accessible": bool(ntsync_accessible),
+            },
         }
         if eac_linux_v2 is not None:
             payload["eac_linux_v2"] = eac_linux_v2
@@ -781,6 +832,9 @@ class NexaCompatClient:
             direct_backends,
             eac_linux_v2=eac_profile,
             runtime_profile=selected_profile,
+            ntsync_accessible=(
+                bool(getattr(runtime_manager or NexaRuntimeManager(), "probe_ntsync_accessible", lambda: False)())
+            ),
         )
 
     def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:
