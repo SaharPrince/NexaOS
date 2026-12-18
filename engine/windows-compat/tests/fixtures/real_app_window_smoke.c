@@ -806,7 +806,7 @@ int main(int argc, char **argv) {
         !wait_for_window_responsive(search.result,
                                     libreoffice_blank_mode ? "calc_blank_startup" : "calc_after_csv_import",
                                     15000U)) {
-        fprintf(stderr, "LibreOffice Calc window did not become responsive during %s.\\n",
+        fprintf(stderr, "LibreOffice Calc window did not become responsive during %s.\n",
                 libreoffice_blank_mode ? "blank-sheet startup" : "CSV import");
         report_window_snapshot("calc_unresponsive_after_import", search.result);
         report_matching_processes(expected_image, "calc_unresponsive_after_import", 15000U);
