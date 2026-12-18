@@ -8,7 +8,11 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from nexaos_compat_runtime import NexaCompatClient, NexaCompatError
+from nexaos_compat_runtime import (
+    NexaCompatClient,
+    NexaCompatError,
+    load_windows_runtime_profile,
+)
 from nexaos_runtime_manager import UpstreamRuntimeComponents
 
 
@@ -96,6 +100,158 @@ class NexaCompatClientTests(unittest.TestCase):
         )
         with self.assertRaises(NexaCompatError):
             self.client.plan_desktop_application(self.wine)
+
+
+
+    def _write_runtime_profile(
+        self,
+        *,
+        anti_cheat: str = "none",
+        arch: str = "x86_64",
+        use_bubblewrap: bool = True,
+        strict_sha256: bool = True,
+    ) -> Path:
+        profile = self.root / "sample-app.toml"
+        profile.write_text(
+            f"""schema_version = 1
+
+[app]
+id = "sample-app"
+name = "Example App"
+executable = 'C:\\Program Files\\Example\\app.exe'
+arch = "{arch}"
+category = "app"
+anti_cheat = "{anti_cheat}"
+
+[runtime]
+preferred = "auto"
+wine_version = "11.0"
+proton_version = "11.0-3"
+wow64 = true
+windows_version = "win10"
+ntsync_preferred = true
+
+[graphics]
+dxvk_version = "3.2.1"
+vkd3d_proton_version = "3.2"
+prefer_vulkan_1_3 = true
+low_igpu_fallback = "no_descriptor_heap"
+software_fallback = "llvmpipe"
+
+[dependencies]
+wine_mono = true
+vc_redist = ["2015-2022-x64"]
+fonts = ["corefonts"]
+
+[isolation]
+prefix_mode = "per_app"
+use_bubblewrap = {str(use_bubblewrap).lower()}
+strict_sha256 = {str(strict_sha256).lower()}
+""",
+            encoding="utf-8",
+        )
+        profile.chmod(0o600)
+        return profile
+
+    def test_loads_strict_per_app_profile_into_core_policy_contract(self) -> None:
+        selected = self._write_runtime_profile()
+        profile = load_windows_runtime_profile(
+            selected,
+            expected_app_id="sample-app",
+            expected_architecture="x64",
+        )
+        self.assertEqual(profile.app_id, "sample-app")
+        self.assertEqual(profile.category, "app")
+        self.assertEqual(profile.core_policy["category"], "application")
+        self.assertEqual(profile.core_policy["preferred"], "auto")
+        self.assertEqual(profile.core_policy["software_fallback"], "llvm_pipe")
+        self.assertEqual(profile.core_policy["low_igpu_fallback"], "no_descriptor_heap")
+        self.assertEqual(profile.dependencies["vc_redist"], ["2015-2022-x64"])
+        self.assertTrue(profile.strict_sha256)
+        self.assertTrue(profile.use_bubblewrap)
+
+    def test_profile_never_self_asserts_publisher_enablement(self) -> None:
+        selected = self._write_runtime_profile(anti_cheat="eac_v1")
+        profile = load_windows_runtime_profile(selected, expected_app_id="sample-app")
+        self.assertEqual(profile.anti_cheat, "publisher_enablement_required")
+
+        selected = self._write_runtime_profile(anti_cheat="battleye")
+        profile = load_windows_runtime_profile(selected, expected_app_id="sample-app")
+        self.assertEqual(profile.anti_cheat, "publisher_enablement_required")
+
+        selected = self._write_runtime_profile(anti_cheat="windows_kernel_only")
+        profile = load_windows_runtime_profile(selected, expected_app_id="sample-app")
+        self.assertEqual(profile.anti_cheat, "kernel_mode_driver_required")
+
+        selected = self._write_runtime_profile(anti_cheat="eac_v2")
+        profile = load_windows_runtime_profile(selected, expected_app_id="sample-app")
+        self.assertEqual(profile.anti_cheat, "easy_anti_cheat_linux_v2")
+
+    def test_profile_rejects_untrusted_permissions_symlinks_and_schema_downgrades(self) -> None:
+        selected = self._write_runtime_profile()
+        selected.chmod(0o622)
+        with self.assertRaisesRegex(NexaCompatError, "owned by you"):
+            load_windows_runtime_profile(selected, expected_app_id="sample-app")
+
+        selected = self._write_runtime_profile()
+        link = self.root / "profile-link.toml"
+        link.symlink_to(selected)
+        with self.assertRaises(NexaCompatError):
+            load_windows_runtime_profile(link, expected_app_id="sample-app")
+
+        selected = self._write_runtime_profile(use_bubblewrap=False)
+        with self.assertRaisesRegex(NexaCompatError, "per-app prefixes"):
+            load_windows_runtime_profile(selected, expected_app_id="sample-app")
+
+        selected = self._write_runtime_profile(strict_sha256=False)
+        with self.assertRaisesRegex(NexaCompatError, "SHA-256"):
+            load_windows_runtime_profile(selected, expected_app_id="sample-app")
+
+    def test_profile_rejects_wrong_app_arch_and_unknown_fields(self) -> None:
+        selected = self._write_runtime_profile()
+        with self.assertRaisesRegex(NexaCompatError, "does not match"):
+            load_windows_runtime_profile(
+                selected,
+                expected_app_id="another-app",
+                expected_architecture="x64",
+            )
+        with self.assertRaisesRegex(NexaCompatError, "architecture"):
+            load_windows_runtime_profile(
+                selected,
+                expected_app_id="sample-app",
+                expected_architecture="x86",
+            )
+
+        text = selected.read_text(encoding="utf-8") + "\\n[unexpected]\\nrun = \"untrusted\"\\n"
+        selected.write_text(text, encoding="utf-8")
+        selected.chmod(0o600)
+        with self.assertRaisesRegex(NexaCompatError, "top-level"):
+            load_windows_runtime_profile(selected, expected_app_id="sample-app")
+
+    def test_profile_request_is_sent_to_rust_policy_engine(self) -> None:
+        profile = {
+            "schema_version": 1,
+            "category": "application",
+            "preferred": "wine11",
+            "wine_version": "11.0",
+            "proton_version": "11.0-3",
+            "wow64": True,
+            "dxvk_version": "3.2.1",
+            "vkd3d_proton_version": "3.2",
+            "prefer_vulkan_1_3": True,
+            "low_igpu_fallback": "no_descriptor_heap",
+            "software_fallback": "llvm_pipe",
+            "ntsync_preferred": True,
+        }
+        self.client._run_plan(
+            "windows_application",
+            "none",
+            "not_required",
+            [],
+            runtime_profile=profile,
+        )
+        payload = json.loads(self.calls[0][1]["input"])
+        self.assertEqual(payload["profile"], profile)
 
 
     def test_discovers_steam_proton_only_with_a_complete_tool_manifest(self) -> None:
