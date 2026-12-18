@@ -1,0 +1,238 @@
+name: Wine Staging 12.0-rc2 compatibility candidate
+
+on:
+  pull_request:
+    paths:
+      - "engine/windows-compat/**"
+      - "scripts/run-wine-compatibility-fixtures.sh"
+      - "scripts/test-wine-compatibility.sh"
+      - "scripts/fetch-wine-mono-runtime.sh"
+      - "scripts/fetch-vkd3d-proton-runtime.sh"
+      - "scripts/fetch-real-app-compatibility-fixtures.sh"
+      - "scripts/run-vscode-direct-composition-ab.sh"
+      - ".github/workflows/wine-staging-candidate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep this expensive source-build lane independent from the packaged Wine
+# baseline workflow. A candidate run must never cancel baseline evidence.
+concurrency:
+  group: nexaos-wine-staging-candidate-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wine-staging-12-candidate:
+    name: Wine 12.0-rc2 + Staging / new WoW64 candidate
+    runs-on: ubuntu-24.04
+    container: debian:forky-slim
+    timeout-minutes: 240
+    env:
+      WINE_SOURCE_COMMIT: a2dbe4e6354dfa797077a08d9674ddd274530a98
+      WINE_STAGING_COMMIT: dc3d298800f5e78ab6f44b0ab8c2f1da93473216
+      WINE_PREFIX: /opt/nexaos-wine-staging-12.0-rc2
+      WINE_SOURCE_DIR: /tmp/nexaos-wine-12.0-rc2-source
+      WINE_STAGING_DIR: /tmp/nexaos-wine-staging-12.0-rc2-source
+    steps:
+      - name: Check out NexaOS source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Forky build and graphics dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          dpkg --add-architecture i386
+          printf 'deb-src http://deb.debian.org/debian forky main\n' \
+            > /etc/apt/sources.list.d/nexaos-wine-build-deps.list
+          apt-get update
+          apt-get build-dep --no-install-recommends -y wine
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            build-essential \
+            ca-certificates \
+            cmake \
+            curl \
+            git \
+            openssl \
+            passwd \
+            python3 \
+            util-linux \
+            zlib1g-dev \
+            zstd \
+            mingw-w64 \
+            mono-mcs \
+            wixl \
+            xvfb \
+            xauth \
+            xfonts-base \
+            unzip \
+            dxvk=3.2+ds-1 \
+            dxvk-wine32:i386=3.2+ds-1 \
+            dxvk-wine64:amd64=3.2+ds-1 \
+            libvulkan1=1.4.363.0-1 \
+            libvulkan1:i386=1.4.363.0-1 \
+            mesa-vulkan-drivers=26.3.2-2 \
+            mesa-vulkan-drivers:i386=26.3.2-2 \
+            vulkan-tools=1.4.341.0+dfsg1-1 \
+            libgl1:i386 \
+            libglx-mesa0:i386 \
+            libgl1-mesa-dri:i386
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/wine-staging"
+
+      - name: Fetch and verify the exact upstream Wine and Wine Staging source commits
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git init "$WINE_SOURCE_DIR"
+          git -C "$WINE_SOURCE_DIR" remote add origin https://github.com/wine-mirror/wine.git
+          git -C "$WINE_SOURCE_DIR" fetch --depth 1 origin "$WINE_SOURCE_COMMIT"
+          git -C "$WINE_SOURCE_DIR" checkout --detach FETCH_HEAD
+          actual_wine_commit="$(git -C "$WINE_SOURCE_DIR" rev-parse HEAD)"
+          test "$actual_wine_commit" = "$WINE_SOURCE_COMMIT"
+
+          git init "$WINE_STAGING_DIR"
+          git -C "$WINE_STAGING_DIR" remote add origin https://github.com/wine-staging/wine-staging.git
+          git -C "$WINE_STAGING_DIR" fetch --depth 1 origin "$WINE_STAGING_COMMIT"
+          git -C "$WINE_STAGING_DIR" checkout --detach FETCH_HEAD
+          actual_staging_commit="$(git -C "$WINE_STAGING_DIR" rev-parse HEAD)"
+          test "$actual_staging_commit" = "$WINE_STAGING_COMMIT"
+
+          staging_version="$(python3 "$WINE_STAGING_DIR/staging/patchinstall.py" --version)"
+          staging_upstream="$(python3 "$WINE_STAGING_DIR/staging/patchinstall.py" --upstream-commit)"
+          printf 'WINE_SOURCE_COMMIT=%s\nWINE_STAGING_COMMIT=%s\n' \
+            "$actual_wine_commit" "$actual_staging_commit" \
+            | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/source-identity.txt"
+          printf 'WINE_STAGING_VERSION=%s\nWINE_STAGING_UPSTREAM=%s\n' \
+            "$staging_version" "$staging_upstream" \
+            | tee -a "$GITHUB_WORKSPACE/artifacts/wine-staging/source-identity.txt"
+          test "$staging_version" = "Wine Staging 12.0-rc2"
+          test "$staging_upstream" = "$WINE_SOURCE_COMMIT"
+
+      - name: Apply the complete pinned Wine Staging patch set
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 "$WINE_STAGING_DIR/staging/patchinstall.py" \
+            DESTDIR="$WINE_SOURCE_DIR" --all \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/patchinstall.log"
+          printf 'WINE_STAGING_PATCHSET=all-applied\n' \
+            | tee -a "$GITHUB_WORKSPACE/artifacts/wine-staging/source-identity.txt"
+
+      - name: Configure and build new-WoW64 Wine Staging from source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd "$WINE_SOURCE_DIR"
+          ./configure \
+            --prefix="$WINE_PREFIX" \
+            --enable-archs=i386,x86_64 \
+            --disable-tests \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/configure.log"
+          make -j2 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/build.log"
+          make install 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/install.log"
+
+          export PATH="$WINE_PREFIX/bin:$PATH"
+          wine_version="$(wine --version 2>&1)"
+          printf 'WINE_CANDIDATE_VERSION=%s\n' "$wine_version" \
+            | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/runtime-identity.txt"
+          case "$wine_version" in
+            *12.0-rc2*) ;;
+            *)
+              printf 'Built candidate reports an unexpected Wine version: %s\n' "$wine_version" >&2
+              exit 1
+              ;;
+          esac
+          test -x "$WINE_PREFIX/bin/wine"
+          test -x "$WINE_PREFIX/bin/wineboot"
+          test -x "$WINE_PREFIX/bin/wineserver"
+
+      - name: Build pinned upstream osslsigncode 2.16 verifier
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_dir="$RUNNER_TEMP/osslsigncode-source"
+          build_dir="$RUNNER_TEMP/osslsigncode-build"
+          source_commit="04c9aa7e50a6f7d0ccf0bfc1c657aa1054c6c798"
+
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/mtrojnar/osslsigncode.git
+          git -C "$source_dir" fetch --depth 1 origin "$source_commit"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$source_commit"
+
+          cmake -S "$source_dir" -B "$build_dir" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build "$build_dir" --parallel 2
+          install -D -m 0755 "$build_dir/osslsigncode" /usr/local/bin/osslsigncode
+          /usr/local/bin/osslsigncode --version 2>&1 | tee \
+            "$GITHUB_WORKSPACE/artifacts/wine-staging/osslsigncode-version.txt"
+          grep -Fq '2.16' "$GITHUB_WORKSPACE/artifacts/wine-staging/osslsigncode-version.txt"
+
+      - name: Fetch checksum-pinned Wine Mono and VKD3D-Proton runtimes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash "$GITHUB_WORKSPACE/scripts/fetch-wine-mono-runtime.sh" /usr/share/wine/mono
+          bash "$GITHUB_WORKSPACE/scripts/fetch-vkd3d-proton-runtime.sh" /usr/share/wine/vkd3d-proton
+
+      - name: Build the NexaOS-owned compatibility fixture payload
+        run: bash "$GITHUB_WORKSPACE/scripts/build-wine-compatibility-fixtures.sh" /usr/share/nexaos/compat-tests
+
+      - name: Run x64 and x86 fixture suites in one new-WoW64 prefix
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          useradd --create-home --uid 1001 nexaos-compat
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE"
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/wine-staging/logs"
+          chown -R nexaos-compat:nexaos-compat "$GITHUB_WORKSPACE/artifacts"
+          runuser -u nexaos-compat -- env \
+            HOME=/home/nexaos-compat \
+            PATH="$WINE_PREFIX/bin:$PATH" \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/wine-staging/logs" \
+            NEXAOS_WOW64_SINGLE_PREFIX=1 \
+            NEXAOS_SKIP_REAL_APPS=1 \
+            NEXAOS_REQUIRE_DXVK=1 \
+            NEXAOS_REQUIRE_VKD3D=1 \
+            NEXAOS_REQUIRE_DOTNET_MONO=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/fixtures.log"
+
+      - name: Fetch checksum-pinned real Windows applications for CI only
+        run: bash "$GITHUB_WORKSPACE/scripts/fetch-real-app-compatibility-fixtures.sh" /usr/share/nexaos/real-apps
+
+      - name: Run controlled VS Code DirectComposition A/B on Wine Staging
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          runuser -u nexaos-compat -- env \
+            HOME=/home/nexaos-compat \
+            PATH="$WINE_PREFIX/bin:$PATH" \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/wine-staging/logs" \
+            bash "$GITHUB_WORKSPACE/scripts/run-vscode-direct-composition-ab.sh" \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/vscode-directcomposition-ab.log"
+
+      - name: Run x64 and x86 real-app suites in the new-WoW64 prefix
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          runuser -u nexaos-compat -- env \
+            HOME=/home/nexaos-compat \
+            PATH="$WINE_PREFIX/bin:$PATH" \
+            NEXAOS_COMPAT_LOG_DIR="$GITHUB_WORKSPACE/artifacts/wine-staging/logs" \
+            NEXAOS_WOW64_SINGLE_PREFIX=1 \
+            NEXAOS_REAL_APPS_ONLY=1 \
+            NEXAOS_REQUIRE_REAL_APPS=1 \
+            bash "$GITHUB_WORKSPACE/scripts/test-wine-compatibility.sh" \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/wine-staging/real-apps.log"
+
+      - name: Upload Wine Staging candidate logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexaos-wine-staging-12.0-rc2-${{ github.run_id }}
+          path: artifacts/wine-staging/
+          if-no-files-found: warn
+          retention-days: 14
