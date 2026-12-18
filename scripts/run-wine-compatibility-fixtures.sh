@@ -1515,20 +1515,42 @@ run_dxvk_program() {
         OPTIONAL_FAILED=$((OPTIONAL_FAILED + 1))
         return 1
     fi
-    if [[ ! -s "$log_file" ]] || ! grep -Fq 'DXVK:' "$log_file"; then
-        printf 'FAIL: %s rendered without verifiable DXVK log evidence\n' "$label" >&2
+    # DXVK's D3D10 entry point runs through its D3D11 backend. Its D3D10
+    # test log records the Vulkan device/driver/feature report, while the
+    # DXVK version banner and D3D11 device-creation trace are captured from
+    # Wine's process output. Verify both channels and the three native DLL
+    # loads; never infer backend use from the rendering marker alone.
+    local backend_verified=0
+    if [[ "$api" == "d3d10" ]]; then
+        if [[ -s "$log_file" ]] \\
+            && grep -Fq 'Creating device:' "$log_file" \\
+            && grep -Fq 'Driver   :' "$log_file" \\
+            && grep -Fq 'Enabled extensions:' "$log_file" \\
+            && grep -Fq 'DXVK: 3.' <<< "$output" \\
+            && grep -Fq 'D3D10_STAGE: DXGI adapter enumerated' <<< "$output" \\
+            && grep -Fq 'D3D11InternalCreateDevice: Using feature level' <<< "$output" \\
+            && grep -F 'd3d10core.dll' <<< "$output" | grep -Fq ': native' \\
+            && grep -F 'd3d11.dll' <<< "$output" | grep -Fq ': native' \\
+            && grep -F 'dxgi.dll' <<< "$output" | grep -Fq ': native'; then
+            backend_verified=1
+        fi
+    elif [[ -s "$log_file" ]] && grep -Fq 'DXVK:' "$log_file"; then
+        backend_verified=1
+    fi
+    if [[ "$backend_verified" -ne 1 ]]; then
+        printf 'FAIL: %s rendered without verifiable DXVK backend evidence\\n' "$label" >&2
         if [[ -s "$log_file" ]]; then
-            printf 'Expected DXVK log exists but has no DXVK backend marker (%s):\n' "$log_file" >&2
+            printf 'DXVK log did not satisfy the backend evidence contract (%s):\\n' "$log_file" >&2
             sed -n '1,100p' "$log_file" >&2
         else
-            printf 'Expected DXVK log was not created: %s\n' "$log_file" >&2
+            printf 'Expected DXVK log was not created: %s\\n' "$log_file" >&2
         fi
-        printf 'Files produced in the isolated DXVK log directory (%s):\n' "$log_directory" >&2
-        find "$log_directory" -maxdepth 1 -type f -printf '%f (%s bytes)\n' 2>/dev/null | sort >&2 || true
+        printf 'Files produced in the isolated DXVK log directory (%s):\\n' "$log_directory" >&2
+        find "$log_directory" -maxdepth 1 -type f -printf '%f (%s bytes)\\n' 2>/dev/null | sort >&2 || true
         if [[ "$api" == "d3d10" ]]; then
-            printf 'D3D10 loader/exception diagnostics (bounded):\n' >&2
-            printf '%s\n' "$output" | grep -Ei \
-                'd3d10core|d3d11|dxgi|DXVK|err:module|err:seh|failed to load|wrong ELF|not found' \
+            printf 'D3D10 loader/exception diagnostics (bounded):\\n' >&2
+            printf '%s\\n' "$output" | grep -Ei \\
+                'd3d10core|d3d11|dxgi|DXVK|D3D11InternalCreateDevice|err:module|err:seh|failed to load|wrong ELF|not found' \\
                 | tail -80 >&2 || true
         fi
         FAILED=$((FAILED + 1))
@@ -1808,11 +1830,17 @@ run_architecture() {
             return 0
         fi
 
-        # Debian's multiarch Wine setup runs 32-bit PE applications in the
-        # shared 64-bit WoW64 prefix. The first compatibility pass separately
-        # exercises a pure win32 prefix, so do not create a second one here.
-        run_real_app_suite "$label" "$prefix" "$architecture" "x64"
-        run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
+        if [[ "$(printenv NEXAOS_WOW64_SINGLE_PREFIX 2>/dev/null || true)" == "1" ]]; then
+            # New WoW64 builds run both PE architectures in one 64-bit Unix
+            # prefix. Keep the x86 real-app pass explicit and separately named.
+            run_real_app_suite "$label" "$prefix" "$architecture" "x64"
+            run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
+        else
+            # Debian's multiarch Wine setup uses this shared-prefix model too,
+            # while the main baseline separately tests a pure win32 prefix.
+            run_real_app_suite "$label" "$prefix" "$architecture" "x64"
+            run_real_app_suite "$label WoW64 32-bit applications" "$prefix" "$architecture" "x86"
+        fi
         if [[ -n "$DOTNET_MONO_MSI" ]]; then
             run_real_app_stage "$label KeePass" run_real_app_keepass "$label" "$prefix" "$architecture" "x64" || true
         fi
@@ -1959,7 +1987,15 @@ printf 'Audio scope: device enumeration and multimedia timers only; playback req
 printf 'Scope: project-owned Win32/graphics fixtures plus real-app workflows for 7-Zip, Notepad++, SumatraPDF, Chrome Enterprise MSI, Firefox, LibreOffice, OpenTTD with OpenGFX, and Visual Studio Code; KeePass requires a separate Microsoft .NET Framework 4.5+ lane; no user-selected EXE/MSI files\n'
 printf 'Environment: temporary Wine prefixes, pinned VKD3D-Proton 3.2, and private virtual X display\n'
 printf 'Schannel scope: outbound TLS 1.2 ClientHello plus full in-process client/server handshake, private-root certificate and hostname validation, and bidirectional encrypted application-data round-trips\nRuntime module trace: owned LoadLibraryW/GetProcAddress fixture only; +loaddll capped at 1 MiB and 45 seconds; +relay disabled\n'
-if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
+if [[ "$(printenv NEXAOS_WOW64_SINGLE_PREFIX 2>/dev/null || true)" == "1" ]]; then
+    if [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
+        run_architecture "64-bit WoW64" "win64" "x64" "$PREFIX64"
+    else
+        # Exercise x64 and x86 PE binaries using one new-WoW64 prefix.
+        run_architecture "64-bit WoW64" "win64" "x64" "$PREFIX64"
+        run_architecture "32-bit WoW64" "win64" "x86" "$PREFIX64"
+    fi
+elif [[ "$(printenv NEXAOS_REAL_APPS_ONLY 2>/dev/null || true)" == "1" ]]; then
     run_architecture "64-bit WoW64" "win64" "x64" "$PREFIX64"
 else
     run_architecture "64-bit" "win64" "x64" "$PREFIX64"
