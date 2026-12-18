@@ -381,7 +381,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           log_dir="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs-wine11-glx-control"
-          mkdir -p "$log_dir"
+          install -d -o nexaos-compat -g nexaos-compat -m 0750 "$log_dir"
           log_file="$GITHUB_WORKSPACE/artifacts/nexaos-wine11-glx-control.log"
           set +e
           runuser -u nexaos-compat -- env HOME=/home/nexaos-compat \
