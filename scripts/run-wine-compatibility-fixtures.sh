@@ -1165,17 +1165,17 @@ run_real_app_libreoffice() {
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         run_wine_with_prefix_watchdog "$prefix" 120 wine "$calc_window_helper" \
         "$calc_app_win_path" "$calc_doc_win_path" "$calc_blank_arguments" 2>&1)"; then
-        printf 'FAIL: %s LibreOffice Calc blank-sheet GUI startup/shutdown\\n%s\\n' "$label" "$output" >&2
+        printf 'FAIL: %s LibreOffice Calc blank-sheet GUI startup/shutdown\n%s\n' "$label" "$output" >&2
         if [[ -n "$LOG_DIR" ]]; then printf '%s\\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
         FAILED=$((FAILED + 1)); return 1
     fi
     if [[ "$output" != *"NEXAOS_REAL_APP_WINDOW_OK"* ]]; then
-        printf 'FAIL: %s LibreOffice Calc blank sheet did not confirm its GUI window and clean close\\n%s\\n' "$label" "$output" >&2
+        printf 'FAIL: %s LibreOffice Calc blank sheet did not confirm its GUI window and clean close\n%s\n' "$label" "$output" >&2
         if [[ -n "$LOG_DIR" ]]; then printf '%s\\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
         FAILED=$((FAILED + 1)); return 1
     fi
     if [[ -n "$LOG_DIR" ]]; then printf '%s\\n' "$output" > "$LOG_DIR/libreoffice-calc-blank-gui-$suffix.log"; fi
-    printf 'PASS: %s LibreOffice Calc blank-sheet GUI startup/shutdown\\n' "$label"
+    printf 'PASS: %s LibreOffice Calc blank-sheet GUI startup/shutdown\n' "$label"
 
     if ! output="$(WINEPREFIX="$prefix" WINEARCH="$architecture" WINEDEBUG=-all \
         run_wine_with_prefix_watchdog "$prefix" 120 wine "$calc_window_helper" \
