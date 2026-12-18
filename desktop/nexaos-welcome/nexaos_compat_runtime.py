@@ -132,10 +132,10 @@ def load_windows_runtime_profile(
         {"id", "name", "executable", "arch", "category", "anti_cheat"},
         "app",
     )
+    if not isinstance(app["id"], str) or app["id"] != expected_app_id:
+        raise NexaCompatError("The Windows runtime profile app ID does not match the registered application.")
     if (
-        not isinstance(app["id"], str)
-        or app["id"] != expected_app_id
-        or not isinstance(app["name"], str)
+        not isinstance(app["name"], str)
         or not 1 <= len(app["name"].strip()) <= 128
         or not isinstance(app["executable"], str)
         or len(app["executable"]) > 512
