@@ -42,7 +42,8 @@ permissions:
 
 concurrency:
   group: nexaos-windows-compatibility-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve in-progress compatibility evidence when a follow-up commit lands.
+  cancel-in-progress: false
 
 jobs:
   wine-smoke:
@@ -430,14 +431,14 @@ jobs:
             zstd
           )
 
-          apt-get -s install --no-install-recommends -y "\${packages[@]}" \
+          apt-get -s install --no-install-recommends -y "${packages[@]}" \
             | tee "$RUNNER_TEMP/wine10-forky-apt-simulation.log"
           if grep -Eq 'The following packages will be (DOWNGRADED|REMOVED):' \
             "$RUNNER_TEMP/wine10-forky-apt-simulation.log"; then
             echo "Refusing the control lane because apt proposed a package downgrade or removal." >&2
             exit 1
           fi
-          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y "\${packages[@]}"
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y "${packages[@]}"
 
           mkdir -p "$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs"
           cp "$RUNNER_TEMP/wine10-forky-apt-simulation.log" \
@@ -470,7 +471,7 @@ jobs:
           failures = []
           for package, wanted in expected.items():
               result = subprocess.run(
-                  ["dpkg-query", "-W", "-f=\${Version}", package],
+                  ["dpkg-query", "-W", "-f=${Version}", package],
                   check=False, capture_output=True, text=True,
               )
               actual = result.stdout.strip()
@@ -573,7 +574,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nexaos-wine10-forky-control-\${{ github.run_id }}
+          name: nexaos-wine10-forky-control-${{ github.run_id }}
           path: |
             artifacts/nexaos-windows-compatibility.log
             artifacts/vscode-directcomposition-ab.log
