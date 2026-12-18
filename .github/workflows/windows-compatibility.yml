@@ -237,37 +237,72 @@ jobs:
             vulkan-tools=1.4.341.0+dfsg1-1 \
             zstd
 
-      - name: Verify pinned Wine 11.0 candidate packages and record Vulkan diagnostics
+      - name: Verify pinned Wine 11.0 candidate packages and capture Vulkan diagnostics
+        shell: bash
         run: |
-          wine --version
-          dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' wine wine64 wine32:i386
-          test "$(dpkg-query -W -f='${Version}' wine)" = "11.0~repack-3"
-          test "$(dpkg-query -W -f='${Version}' wine64)" = "11.0~repack-3"
-          test "$(dpkg-query -W -f='${Version}' wine32:i386)" = "11.0~repack-3"
-          dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' \
-            dxvk dxvk-wine32:i386 dxvk-wine64:amd64 \
-            mesa-vulkan-drivers mesa-vulkan-drivers:i386 \
-            libvulkan1 libvulkan1:i386 vulkan-tools
-          test "$(dpkg-query -W -f='${Version}' dxvk)" = "3.2+ds-1"
-          test "$(dpkg-query -W -f='${Version}' dxvk-wine32:i386)" = "3.2+ds-1"
-          test "$(dpkg-query -W -f='${Version}' dxvk-wine64:amd64)" = "3.2+ds-1"
-          test "$(dpkg-query -W -f='${Version}' mesa-vulkan-drivers)" = "26.3.2-2"
-          test "$(dpkg-query -W -f='${Version}' mesa-vulkan-drivers:i386)" = "26.3.2-2"
-          test "$(dpkg-query -W -f='${Version}' libvulkan1)" = "1.4.363.0-1"
-          test "$(dpkg-query -W -f='${Version}' libvulkan1:i386)" = "1.4.363.0-1"
-          test "$(dpkg-query -W -f='${Version}' vulkan-tools)" = "1.4.341.0+dfsg1-1"
-          # This summary is diagnostic only: the mandatory DXVK/VKD3D fixture
-          # stage below is the actual graphics-capability gate. Capture loader,
-          # display and ICD errors here instead of aborting before those tests.
-          vulkan_summary_log="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs/wine11-vulkaninfo-summary.log"
-          if xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" vulkaninfo --summary > "$vulkan_summary_log" 2>&1; then
-            cat "$vulkan_summary_log"
-          else
-            vulkan_status=$?
-            printf 'VULKANINFO_DIAGNOSTIC status=%s; continuing to mandatory DXVK/VKD3D fixture assertions.\n' "$vulkan_status" >&2
-            cat "$vulkan_summary_log" >&2
-          fi
+          set -Eeuo pipefail
+          wine --version || echo "WINE_VERSION_COMMAND_DIAGNOSTIC=nonzero; package identity is checked independently"
 
+          python3 - <<'PY'
+          import subprocess
+          import sys
+
+          expected = {
+              "wine": "11.0~repack-3",
+              "wine64": "11.0~repack-3",
+              "wine32:i386": "11.0~repack-3",
+              "dxvk": "3.2+ds-1",
+              "dxvk-wine32:i386": "3.2+ds-1",
+              "dxvk-wine64:amd64": "3.2+ds-1",
+              "mesa-vulkan-drivers": "26.3.2-2",
+              "mesa-vulkan-drivers:i386": "26.3.2-2",
+              "libvulkan1": "1.4.363.0-1",
+              "libvulkan1:i386": "1.4.363.0-1",
+              "vulkan-tools": "1.4.341.0+dfsg1-1",
+          }
+          failures = []
+          for package, expected_version in expected.items():
+              result = subprocess.run(
+                  ["dpkg-query", "-W", "-f=${Version}", package],
+                  check=False,
+                  capture_output=True,
+                  text=True,
+              )
+              actual_version = result.stdout.strip()
+              ok = result.returncode == 0 and actual_version == expected_version
+              print(
+                  f"PACKAGE_PIN_CHECK package={package} expected={expected_version} "
+                  f"actual={actual_version or '(missing)'} status={'PASS' if ok else 'FAIL'}",
+                  flush=True,
+              )
+              if not ok:
+                  detail = result.stderr.strip()
+                  failures.append(f"{package}: expected {expected_version}, got {actual_version!r} (exit {result.returncode}) {detail}")
+          if failures:
+              print("WINE11_PACKAGE_IDENTITY=FAIL", file=sys.stderr)
+              for failure in failures:
+                  print(f"  {failure}", file=sys.stderr)
+              raise SystemExit(1)
+          print("WINE11_PACKAGE_IDENTITY=PASS", flush=True)
+          PY
+
+          vulkan_summary_log="$GITHUB_WORKSPACE/artifacts/nexaos-windows-compatibility-logs/wine11-vulkaninfo-summary.log"
+          mkdir -p "$(dirname "$vulkan_summary_log")"
+          : > "$vulkan_summary_log"
+          printf 'VULKANINFO_DIAGNOSTIC_BEGIN\\n' | tee -a "$vulkan_summary_log"
+          if command -v vulkaninfo >/dev/null 2>&1; then
+            if timeout 30s vulkaninfo --summary >> "$vulkan_summary_log" 2>&1; then
+              vulkan_status=0
+            else
+              vulkan_status=$?
+            fi
+          else
+            vulkan_status=127
+            printf 'vulkaninfo executable is unavailable\\n' >> "$vulkan_summary_log"
+          fi
+          printf 'VULKANINFO_DIAGNOSTIC status=%s; the following DXVK/VKD3D fixture stage remains the mandatory graphics gate.\\n' "$vulkan_status" | tee -a "$vulkan_summary_log"
+          cat "$vulkan_summary_log" || true
+          printf 'VULKANINFO_DIAGNOSTIC_COMPLETE\\n'
       - name: Build pinned upstream osslsigncode 2.16 verifier
         shell: bash
         run: |
