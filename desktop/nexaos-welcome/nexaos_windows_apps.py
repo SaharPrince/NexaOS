@@ -1067,6 +1067,73 @@ class WindowsAppRunner:
                 f"The Windows program was not launched.{suffix}"
             )
 
+    def _bubblewrap_command(
+        self,
+        command: list[str],
+        prefix_path: Path,
+        working_directory: Path,
+        environment: dict[str, str],
+    ) -> tuple[list[str], dict[str, str]]:
+        resolver = getattr(self.runtime_manager, "verified_bubblewrap_executable", None)
+        executable = resolver() if callable(resolver) else None
+        if executable is None:
+            raise WindowsAppError("This runtime profile requires a trusted bubblewrap executable, which is unavailable.")
+        try:
+            bubblewrap = Path(executable).resolve(strict=True)
+        except OSError as error:
+            raise WindowsAppError("The verified bubblewrap executable could not be resolved.") from error
+        if not bubblewrap.is_file() or not os.access(bubblewrap, os.X_OK):
+            raise WindowsAppError("The verified bubblewrap executable is missing or not executable.")
+
+        private_home = prefix_path / ".nexa-home"
+        private_tmp = prefix_path / ".nexa-tmp"
+        private_cache = private_home / ".cache"
+        private_config = private_home / ".config"
+        private_data = private_home / ".local" / "share"
+        for directory in (private_home, private_tmp, private_cache, private_config, private_data):
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = directory.lstat()
+            if (
+                stat.S_ISLNK(info.st_mode)
+                or not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+            ):
+                raise WindowsAppError("The per-app sandbox home/cache directory has unsafe ownership or permissions.")
+
+        child_environment = dict(environment)
+        child_environment.update({
+            "HOME": str(private_home),
+            "XDG_CACHE_HOME": str(private_cache),
+            "XDG_CONFIG_HOME": str(private_config),
+            "XDG_DATA_HOME": str(private_data),
+            "TMPDIR": str(private_tmp),
+            "TMP": str(private_tmp),
+            "TEMP": str(private_tmp),
+        })
+        args = [
+            str(bubblewrap),
+            "--die-with-parent",
+            "--new-session",
+            "--unshare-user",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--ro-bind", "/", "/",
+            "--dev", "/dev",
+            "--proc", "/proc",
+            "--bind", str(prefix_path), str(prefix_path),
+        ]
+        # Expose only hardware device nodes needed by a Windows workload.
+        for device in ("/dev/dri", "/dev/snd", "/dev/input"):
+            selected = Path(device)
+            if selected.is_dir() and not selected.is_symlink():
+                args.extend(["--dev-bind-try", device, device])
+        ntsync = Path("/dev/ntsync")
+        if ntsync.exists() and not ntsync.is_symlink():
+            args.extend(["--dev-bind-try", str(ntsync), str(ntsync)])
+        args.extend(["--chdir", str(working_directory), "--", *command])
+        return args, child_environment
     def _start(
         self,
         command: list[str],
@@ -1074,15 +1141,24 @@ class WindowsAppRunner:
         *,
         working_directory: Path,
         environment: dict[str, str] | None = None,
+        sandbox: bool = False,
     ):
         prefix_path = self._validate_prefix(prefix)
         if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
             raise WindowsAppError("No graphical desktop session is available to display the Windows application.")
+        child_environment = environment if environment is not None else self.build_environment(prefix)
+        if sandbox:
+            command, child_environment = self._bubblewrap_command(
+                command,
+                prefix_path,
+                working_directory,
+                child_environment,
+            )
         try:
             return self._launcher(
                 command,
                 cwd=str(working_directory),
-                env=environment if environment is not None else self.build_environment(prefix),
+                env=child_environment,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
