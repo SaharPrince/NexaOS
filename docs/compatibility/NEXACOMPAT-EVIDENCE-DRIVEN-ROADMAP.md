@@ -1,7 +1,7 @@
 # NexaCompat — evidence-driven full-compatibility research and implementation roadmap
 
 **Research baseline:** PR #37 production branch at `115ee6534d11965e1b2d9271401dd344680c30fe`  
-**Research date:** 2026-12-17  
+**Research date:** 2026-12-18  
 **Product ambition:** the broadest practical Windows application and game compatibility through one integrated NexaOS compatibility platform. “100%” remains the aspiration; it is not a current support claim.
 
 ## 1. Executive decision
@@ -43,12 +43,14 @@ This branch:
 
 ### Wine
 
-As of 2026-12-17, WineHQ lists Wine 11.0 as the stable release and Wine 12.0-rc2 as the current release candidate. Wine 11.0 includes the completed new WoW64 architecture and NTSYNC support. Wine 12.0-rc2 is in bug-fix-only code freeze and includes fixes relevant to real application behavior, including MSXML handling, CNG encryption, and Microsoft Word 2016 DOCX corruption.
+As of 2026-12-18, Wine 11.0 is the latest stable major release and Wine 12.0-rc2 is the current release candidate. Wine 11.0 includes NTSYNC support and the newer WoW64 implementation; Wine 12.0-rc2 is the selected source candidate for this branch. Do not infer that its release-candidate status means it fixes the current NexaOS application failures.
 
-**Decision:** keep the Debian Trixie Wine 10.0 baseline unchanged until a complete comparison is available. Run the same full NexaOS fixture and real-application suite against:
-- Current production baseline: Debian Trixie Wine 10.0 with its matching Trixie graphics packages.
-- Stable candidate: Wine 11.0 from Debian testing (Forky). Debian Sid has already advanced to Wine 12.0-rc2 in the observed CI package index, so the Wine 11.0 packages are no longer available from Sid under the old `11.0~repack-3` pin.
-- Release-candidate research lane: Wine 12.0-rc2 from Sid, which needs a separate package-layout-aware candidate setup.
+**Decision:** keep the Debian Trixie Wine 10.0 production baseline unchanged. Maintain the Debian Forky Wine 11.0 packaged candidate as a full-stack comparison, and add a source-built Wine-Staging 12.0-rc2 candidate using immutable source identities:
+- Upstream Wine 12.0-rc2 commit: `a2dbe4e6354dfa797077a08d9674ddd274530a98`.
+- Wine-Staging `v12.0-rc2` commit: `dc3d298800f5e78ab6f44b0ab8c2f1da93473216`; its `staging/upstream-commit` must match the Wine commit above.
+- Apply the complete patch series with the Wine-Staging project's `staging/patchinstall.py DESTDIR=<wine-tree> --all`. The official 12.0-rc2 announcement describes 283 Staging patches; this is a candidate patch set, not an assertion that every patch improves application compatibility.
+- Build the multi-architecture PE configuration with `--enable-archs=i386,x86_64` and test x86 and x64 applications from one 64-bit Unix prefix. This is the newer WoW64 model; it must not be combined with `--enable-win64`.
+- Keep the source build and pinned Forky graphics dependencies in an isolated CI workflow. No candidate binaries or packages enter the production Trixie image.
 
 Compare x86 and x64, WoW64, MSI lifecycle, .NET, crypto, XML, GUI behavior, Direct3D, real applications, clean shutdown, and performance. A one-feature CNG smoke is not sufficient to promote a runtime. Do not import Debian testing/Sid packages into the production Trixie image merely to get a newer version. Record the associated DXVK/VKD3D and other system package versions in the candidate result: a newer distro suite changes more than Wine alone, so its full-stack result must not be misrepresented as a single-variable Wine-only comparison.
 
@@ -64,7 +66,7 @@ DXVK translates Direct3D 8/9/10/11 to Vulkan. The Debian Trixie baseline resolve
 
 **Important upstream correction from Gemini's proposal:** DXVK 3.x is not accurately described by a generic Vulkan 1.3 minimum. Its current driver guidance requires Vulkan 1.4 (with a note for some older AMD GCN hardware) and specific Vulkan extensions/features, including depth-clip enable, maintenance5/6, load-store-op-none, robustness2, transform feedback, descriptor indexing, scalar block layout, 8/16/64-bit integer types, and at least 256 bytes of push constants. Wine 10.1 or newer is needed for winevulkan support. The 2.x Trixie baseline and 3.x candidate therefore need different capability profiles.
 
-**Decision:** retain the Trixie DXVK 2.6 path, and test the Forky DXVK 3.2 candidate separately. Gate each DXVK generation on its own runtime/driver requirements, record the selected physical device and its extensions/features, and preserve a WineD3D fallback only when the application's graphics requirements allow it. A successful D3D10 render without a backend log is not proof that DXVK was used. The Wine 11 candidate currently has this exact D3D10 evidence gap on both architectures; diagnostic capture has been added without weakening the assertion.
+**Decision:** retain the Trixie DXVK 2.6 path and test Forky DXVK 3.2 separately. Gate each generation on its own runtime/driver requirements, record the selected physical device and features, and preserve WineD3D fallback only where the application permits it. The Wine 11 run #595 D3D10 fixtures emitted their render/readback markers, loaded `d3d10core.dll`, `d3d11.dll`, and `dxgi.dll` as native modules, and created a D3D11 device through the D3D10 backend. The verifier nevertheless searched for the `DXVK:` version banner in the per-application log, although that banner and the D3D11 device trace were in Wine's captured process output while the per-app log held Vulkan device/driver/extension details. This branch now verifies both channels and all three native DLL loads. This corrects the evidence contract; it does not mark the previous failed run as a pass. The updated assertion still needs a new CI result.
 
 ### Direct3D 12: VKD3D-Proton
 
@@ -123,7 +125,9 @@ Publisher-controlled anti-cheat is a special boundary. Valve's Steamworks docume
 
 ## 6. Current real-application evidence and gaps
 
-The Debian Trixie Wine 10.0 / DXVK 2.6 baseline fixture run reported 82 total, 78 passed, 4 skipped, and 0 failed. Its broader real-application section ended with 10 passed, 2 skipped, and 2 failed: a LibreOffice Calc CSV import dialog flow and a VS Code visible-window/GUI flow in the 64-bit WoW64 lane. KeePass was skipped because that path requires .NET Framework 4.5 or later and the lane provisions Wine Mono rather than Microsoft .NET Framework. The first full Wine 11.0 / Forky / DXVK 3.2 candidate run reported 82 total, 76 passed, 4 skipped, and 2 failed; both failures were D3D10 backend-log verification gaps on x86 and x64 after the rendering fixtures emitted their success markers. That does not prove DXVK was active, so the tests remain failed pending loader/log diagnostics. These results must remain visible in the support matrix.
+The latest completed Debian Trixie / Wine 10.0 / DXVK 2.6 run #595 passed its 82 project-owned fixtures (78 passed, 4 skipped, 0 failed). Its real-app stage reported 14 checks: 10 passed, 2 skipped, 2 failed. LibreOffice Calc 26.8.3 failed even on a blank-sheet launch: the `soffice.bin` process remained alive but no visible Calc window appeared; only hidden VCL/SAL helper windows were observed. The CSV-import workflow therefore remains unproven on this run. Visual Studio Code 1.151.0 also failed: the browser/GPU child processes remained alive, but no visible editor window appeared. The normal and `--disable-direct-composition` A/B arms both failed. Code.exe SHA-256: `39ed7e2a1dd2b0fe610b7880c2f8a642c2a0f170c4acc0a5b8d6d2144d3b6d9c`. KeePass remains skipped because the lane provisions Wine Mono rather than Microsoft .NET Framework 4.5+.
+
+The Wine 11.0 / Forky / DXVK 3.2 candidate in #595 passed pinned package identity checks and then reported 82 fixtures: 76 passed, 4 skipped, 2 failed. Both failures were the D3D10 DXVK evidence assertion on x86 and x64; the underlying logs show the D3D11 DXVK device path but split the backend identity and device evidence across process output and the per-app log. This branch updates that evidence check but does not reinterpret #595 as a pass. Wine 11 CNG and UMU-managed Proton smoke passed. Run the full matrix again before any runtime promotion.
 
 **Decision:** do not describe the baseline as universally compatible. Reproduce failures with saved logs and exact application/runtime identities, then compare candidate versions against the same tests.
 
@@ -133,7 +137,7 @@ The Debian Trixie Wine 10.0 / DXVK 2.6 baseline fixture run reported 82 total, 7
 2. **Runtime identity:** obtain exact Wine, Proton, UMU, SLR, DXVK, VKD3D-Proton, Wine Mono, architecture, and driver identities. No evidence is reusable across a different target.
 3. **Evidence generation:** have each fixture emit machine-readable results tied to a runtime build, API/function family, architecture, test ID, and reproducible log/artifact reference. A family is not “available” merely because one sample passes.
 4. **Evidence-backed launch diagnostics:** pass PE-derived requirement profiles and exact runtime identity through the assessment bridge. Show covered/partial/blocked/unverified reasons. Missing evidence remains unknown; diagnostic state must not weaken the current safe launch policy.
-5. **Version candidate matrix:** run Wine 11 and Wine 12 RC2 candidates, newer Wine Mono, DXVK 3.2.1, and compatible VKD3D-Proton builds against the same full regression suite. Promote only after broad application tests and rollback evidence.
+5. **Version candidate matrix:** compare the Debian Wine 11 packaged lane and source-built Wine-Staging 12.0-rc2/new-WoW64 lane using the same full fixture and real-app suite. Evaluate newer Wine Mono, DXVK and VKD3D-Proton separately. Promote only after broad application tests, exact runtime identity, and rollback evidence.
 6. **Dependency and system API expansion:** prioritize .NET, WebView2, Media Foundation, COM, services, scheduled tasks, event log, WMI, security/crypto, registry and filesystem gaps based on PE imports plus actual runtime traces.
 7. **Isolation and reliability:** add a reviewed sandbox boundary, per-app resource policy, runtime repair/update/rollback, offline component cache, integrity verification, and recovery tests.
 8. **Hardware and developer validation:** test low-end Intel hardware, AMD/NVIDIA/Intel graphics paths, Wayland/X11, old and new applications, and real VM installs before release claims.
@@ -153,7 +157,7 @@ A support claim is scoped to this exact tuple. A green smoke test is not blanket
 
 ## 9. Upstream references reviewed
 
-- Wine status and current releases: https://www.winehq.org/
+- Wine 11.0 release: https://www.winehq.org/news/2026011301
 - Wine 11.0 release: https://www.winehq.org/news/2026011301
 - Wine 12.0-rc2 announcement and bug fixes: https://list.winehq.org/hyperkitty/list/wine-releases%40list.winehq.org/message/45TBDIAW45RNXGIAB74KYUBFG3HNM5PO/
 - Wine Mono scope and source: https://github.com/wine-mono/wine-mono
