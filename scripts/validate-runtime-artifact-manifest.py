@@ -259,6 +259,9 @@ def validate_manifest() -> list[str]:
         "dxvk-wine64:amd64": candidate["packages"]["dxvk_wine64_amd64"],
         "mesa-vulkan-drivers": candidate["packages"]["mesa_vulkan_drivers"],
         "mesa-vulkan-drivers:i386": candidate["packages"]["mesa_vulkan_drivers_i386"],
+        "libvulkan1": candidate["packages"]["libvulkan1"],
+        "libvulkan1:i386": candidate["packages"]["libvulkan1_i386"],
+        "vulkan-tools": candidate["packages"]["vulkan_tools"],
     }
     for package, version in expected_package_pins.items():
         require(f"{package}={version}" in job,
