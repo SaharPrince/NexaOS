@@ -817,17 +817,67 @@ class WindowsAppRunner:
             raise WindowsAppError("The system Wine runtime is missing or not executable.")
         return resolved
 
+    def _load_runtime_profile(
+        self,
+        app: WindowsApp,
+        executable_architecture: str,
+    ) -> LoadedWindowsRuntimeProfile | None:
+        """Load only the private profile bound to this registered app and PE architecture."""
+        root = self.runtime_profile_root
+        try:
+            root_info = root.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise WindowsAppError(f"Could not inspect the Windows runtime profile directory: {error}") from error
+        if (
+            stat.S_ISLNK(root_info.st_mode)
+            or not stat.S_ISDIR(root_info.st_mode)
+            or root_info.st_uid != os.getuid()
+            or root_info.st_mode & 0o077
+        ):
+            raise WindowsAppError("The Windows runtime profile directory must be a private user-owned directory with mode 0700.")
+        profile_path = root / f"{app.app_id}.toml"
+        try:
+            profile_path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise WindowsAppError(f"Could not inspect the registered app runtime profile: {error}") from error
+        try:
+            return load_windows_runtime_profile(
+                profile_path,
+                expected_app_id=app.app_id,
+                expected_architecture=executable_architecture,
+            )
+        except NexaCompatError as error:
+            raise WindowsAppError(f"The registered app runtime profile was rejected: {error}") from error
+
+    @staticmethod
+    def _most_restrictive_anti_cheat(*requirements: str) -> str:
+        """A user profile may tighten, never weaken, an anti-cheat gate."""
+        rank = {
+            "not_required": 0,
+            "unknown": 1,
+            "publisher_enablement_required": 2,
+            "user_mode_linux_module_enabled": 2,
+            "easy_anti_cheat_linux_v2": 3,
+            "kernel_mode_driver_required": 4,
+        }
+        valid = [value for value in requirements if value in rank]
+        return max(valid, key=lambda value: rank[value]) if valid else "unknown"
     def _ensure_compatibility_plan(
         self,
         graphics: str = "none",
         anti_cheat: str = "not_required",
+        runtime_profile: LoadedWindowsRuntimeProfile | None = None,
     ):
         """Require one canonical workload plan for graphics and anti-cheat requirements."""
         try:
-            plan = self.compatibility_client.plan_windows_workload(
-                anti_cheat=anti_cheat,
-                graphics=graphics,
-            )
+            options = {"anti_cheat": anti_cheat, "graphics": graphics}
+            if runtime_profile is not None:
+                options["runtime_profile"] = runtime_profile
+            plan = self.compatibility_client.plan_windows_workload(**options)
         except NexaCompatError as error:
             raise WindowsAppError(f"NexaCompat could not verify the runtime: {error}") from error
         if (
@@ -843,7 +893,7 @@ class WindowsAppRunner:
                 "needs_eac_linux_v2_verification": "EAC Linux v2 still needs verified host security evidence and publisher approval for this exact game build.",
                 "needs_eac_linux_v2_service_setup": "The official EAC Linux v2 vendor service must be installed through the supported game setup.",
                 "blocked_eac_linux_v2_host": "This device does not meet one or more EAC Linux v2 host security requirements.",
-                "blocked_kernel_mode_anti_cheat": "This application requires an unsupported Windows kernel anti-cheat driver.",
+                "blocked_kernel_mode_anti_cheat": "Unsupported on Linux: requires Windows kernel anti-cheat and publisher enablement.",
             }.get(plan.status, "NexaCompat did not approve this application runtime plan.")
             raise WindowsAppError(reason)
         return plan
