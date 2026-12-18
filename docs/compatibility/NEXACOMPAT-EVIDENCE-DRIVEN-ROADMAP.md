@@ -125,11 +125,38 @@ Publisher-controlled anti-cheat is a special boundary. Valve's Steamworks docume
 
 ## 6. Current real-application evidence and gaps
 
-The latest completed Debian Trixie / Wine 10.0 / DXVK 2.6 run #595 passed its 82 project-owned fixtures (78 passed, 4 skipped, 0 failed). Its real-app stage reported 14 checks: 10 passed, 2 skipped, 2 failed. LibreOffice Calc 26.8.3 failed even on a blank-sheet launch: the `soffice.bin` process remained alive but no visible Calc window appeared; only hidden VCL/SAL helper windows were observed. A subsequent harness audit found that both Calc GUI commands included `--nodefault` together with `--calc`. LibreOffice's documented semantics conflict for this test: `--calc` creates an empty Calc document, while `--nodefault` starts without creating a document ([official command-line parameters](https://help.libreoffice.org/latest/en-US/text/shared/guide/start_parameters.html)). This is a confirmed test-input defect and a plausible explanation for the hidden-only window state, but the actual application outcome remains unverified until the corrected GUI workflow is rerun. The current branch removes `--nodefault` from both Calc GUI command lines and aligns the C helper's strict allowlist. Visual Studio Code 1.151.0 also failed: the browser/GPU child processes remained alive, but no visible editor window appeared. The normal and `--disable-direct-composition` A/B arms both failed. Code.exe SHA-256: `39ed7e2a1dd2b0fe610b7880c2f8a642c2a0f170c4acc0a5b8d6d2144d3b6d9c`. KeePass remains skipped because the lane provisions Wine Mono rather than Microsoft .NET Framework 4.5+.
+### Latest completed full matrix: Windows compatibility run `50243864696`
 
-The Wine 11.0 / Forky / DXVK 3.2 candidate in #595 previously failed the same D3D10 evidence assertion on x86 and x64; that run remains historical failure evidence, not a pass. The later full matrix #50240254216 completed the Wine 11.0/Forky/DXVK 3.2 candidate job successfully, and its Wine 11 extended-CNG and UMU-managed Proton jobs also passed. The sole failed job in that workflow was the Trixie Wine 10.0 / DXVK 2.6 baseline fixture suite (82 total, 76 passed, 4 skipped, 2 failed). Both failures were the D3D10 log verifier, not the fixture's render/readback stage: captured process output reports DXVK 2.6.0, native loads of d3d10core.dll/d3d11.dll/dxgi.dll, DXGI adapter enumeration, and D3D11 feature level 10_0. The per-app log uses the older 'Device properties' / 'Driver :' / 'Enabled device extensions' layout; the verifier incorrectly required the newer 3.x 'Creating device' / 'Driver   :' / 'Enabled extensions' layout and a 3.x version banner. The current change accepts both known 2.6 and 3.x log formats while continuing to require a numeric DXVK version, device/driver/extension data, native DLL loads, and D3D10 adapter/device markers. This is a verifier correction, not an assertion that #50240254216 passed. The corrected baseline verifier awaits a new CI result. The corrected Calc GUI commands also await the next real-app stage; the prior run failed earlier in the fixture gate, so it did not validate the Calc command change.
+The workflow is **overall failed**, because the Debian Trixie / Wine 10.0 baseline's real-application stage still has two failures. Do not describe the complete matrix as green. Several independent candidate and integration jobs did pass.
 
-**Decision:** do not describe the baseline as universally compatible. Reproduce failures with saved logs and exact application/runtime identities, then compare candidate versions against the same tests.
+**Debian Forky / Wine 11.0 / DXVK 3.2 candidate** — job `154962770614` passed:
+- Project-owned fixtures: 82 total, 78 passed, 4 skipped, 0 failed.
+- Real-application checks: 15 total, 12 passed, 3 skipped, 0 failed.
+- VS Code 1.151.0 GUI editor startup and document interaction passed in both the normal DirectComposition arm and the `--disable-direct-composition` arm.
+- LibreOffice 26.8.3 blank Calc sheet and CSV import workflows passed. The CSV main window became responsive 406 ms after the Text Import dialog was accepted.
+- 7-Zip 26.06, Notepad++ 8.9.9.1, SumatraPDF 3.6.1, Firefox stable, LibreOffice Writer/Calc, and OpenTTD 15.3 passed their exercised workflows.
+- The x86 applications 7-Zip, Notepad++, SumatraPDF, and OpenTTD also passed in the same 64-bit WoW64 prefix.
+- Three checks were skipped: Chrome because its moving download URL did not provide a pinned SHA-256; KeePass because Microsoft .NET Framework 4.5+ was not provisioned; and Calc XLSX export because the headless export did not produce a file before timeout. XLSX export remains unverified.
+
+**Debian Trixie / Wine 10.0 / DXVK 2.6 baseline** — job `154962770773` failed only in real-app checks:
+- Project-owned fixtures: 82 total, 78 passed, 4 skipped, 0 failed. The corrected dual-format D3D10 verifier passed against the Trixie DXVK 2.6 logs.
+- Real-application checks: 14 total, 10 passed, 2 skipped, 2 failed.
+- LibreOffice Calc blank-sheet GUI startup, visible-window detection, responsiveness, and close passed after removing the conflicting `--nodefault` option from the `--calc` command.
+- The Calc CSV workflow remains a confirmed failure on Trixie. The Text Import modal was visible and foregrounded; the helper sent both Enter key events; the modal then closed and the main `SALFRAME` window became visible. However, the main window did not respond to `WM_NULL` during the 15,010 ms check (44 attempts, last error 1460), while `soffice.bin` remained alive. This is an application responsiveness failure after import acceptance, not a missing-window or missing-input event.
+- VS Code 1.151.0 still failed to produce a visible editor window. Its process tree remained alive. The normal and `--disable-direct-composition` arms did not restore the editor. `Code.exe` SHA-256: `39ed7e2a1dd2b0fe610b7880c2f8a642c2a0f170c4acc0a5b8d6d2144d3b6d9c`.
+- Chrome and KeePass remain skipped for the reasons above.
+
+**Other jobs in the same matrix**: Wine 11 extended-CNG, UMU-managed Proton smoke, Rust checks, and desktop no-ISO validation all passed. No ISO was produced.
+
+### Interpretation and decisions
+
+The Wine 11/Forky candidate is a substantial compatibility improvement in the tested matrix: it passed the VS Code GUI A/B, Calc CSV responsiveness, and exercised x86 applications. However, this is not a controlled Wine-only version comparison. The candidate also changes the Debian release and graphics/runtime package stack (Forky/DXVK 3.2 versus Trixie/DXVK 2.6). The results establish that the *candidate stack* works for these tests, not that Wine 11 alone caused the improvements. Keep Trixie/Wine 10 as the production baseline until a more controlled comparison and broader evidence support a promotion decision.
+
+The D3D10 verifier now accepts both observed DXVK log generations while retaining cross-channel checks for a numeric DXVK version, device/driver/extensions, D3D10 adapter/device markers, and native `d3d10core.dll`, `d3d11.dll`, and `dxgi.dll` loads. Trixie passing these checks confirms the earlier failure was an evidence-parser mismatch, not a reported D3D10 render failure.
+
+A separate source-built Wine-Staging 12.0-rc2 / new-WoW64 candidate is still building in workflow `50243785485`. It has not completed and contributes no pass evidence yet.
+
+**Decision:** retain exact per-app outcomes and runtime identities. Do not label the baseline universally compatible, do not attribute Forky results to Wine version alone, and do not promote a candidate runtime or change production defaults on the strength of this matrix alone.
 
 ## 7. Implementation sequence
 
