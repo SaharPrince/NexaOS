@@ -254,9 +254,11 @@ jobs:
               "dxvk": "3.2+ds-1",
               "dxvk-wine32:i386": "3.2+ds-1",
               "dxvk-wine64:amd64": "3.2+ds-1",
-              "mesa-vulkan-drivers": "26.3.2-2",
+              # Qualify both installed architectures: querying an unqualified
+              # multiarch package can return two concatenated version records.
+              "mesa-vulkan-drivers:amd64": "26.3.2-2",
               "mesa-vulkan-drivers:i386": "26.3.2-2",
-              "libvulkan1": "1.4.363.0-1",
+              "libvulkan1:amd64": "1.4.363.0-1",
               "libvulkan1:i386": "1.4.363.0-1",
               "vulkan-tools": "1.4.341.0+dfsg1-1",
           }
