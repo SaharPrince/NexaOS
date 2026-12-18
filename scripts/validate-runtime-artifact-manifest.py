@@ -196,19 +196,40 @@ def validate_manifest() -> list[str]:
     for field, variable in (
         ("version", "PROTON_BUILD"),
         ("filename", "PROTON_ARCHIVE"),
-        ("url", "PROTON_URL"),
         ("sha256", "PROTON_SHA256"),
     ):
         require(shell_assignment(umu_test, variable) == proton[field],
                 f"UMU Proton CI fixture {variable} differs from manifest")
+    require(
+        shell_assignment(umu_test, "PROTON_URL")
+        == "https://github.com/Open-Wine-Components/umu-proton/releases/download/${PROTON_BUILD}/${PROTON_ARCHIVE}",
+        "UMU Proton URL template differs from manifest policy",
+    )
+    expected_proton_url = (
+        "https://github.com/Open-Wine-Components/umu-proton/releases/download/"
+        f"{proton['version']}/{proton['filename']}"
+    )
+    require(expected_proton_url == proton["url"],
+            "UMU Proton URL does not match its pinned version and filename")
+
     for field, variable in (
         ("version", "STEAMRT_BUILD_ID"),
         ("filename", "STEAMRT_ARCHIVE"),
-        ("url", "STEAMRT_URL"),
         ("sha256", "STEAMRT_SHA256"),
     ):
         require(shell_assignment(umu_test, variable) == steamrt[field],
                 f"Steam Linux Runtime CI fixture {variable} differs from manifest")
+    require(
+        shell_assignment(umu_test, "STEAMRT_URL")
+        == "https://repo.steampowered.com/steamrt4/images/${STEAMRT_BUILD_ID}/${STEAMRT_ARCHIVE}",
+        "Steam Linux Runtime URL template differs from manifest policy",
+    )
+    expected_steamrt_url = (
+        "https://repo.steampowered.com/steamrt4/images/"
+        f"{steamrt['version']}/{steamrt['filename']}"
+    )
+    require(expected_steamrt_url == steamrt["url"],
+            "Steam Linux Runtime URL does not match its pinned build and filename")
 
     required_packages = manager.get("REQUIRED_PACKAGES")
     require(isinstance(required_packages, tuple),
