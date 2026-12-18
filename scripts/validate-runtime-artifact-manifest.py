@@ -202,7 +202,7 @@ def validate_manifest() -> list[str]:
                 f"UMU Proton CI fixture {variable} differs from manifest")
     require(
         shell_assignment(umu_test, "PROTON_URL")
-        == "https://github.com/Open-Wine-Components/umu-proton/releases/download/${PROTON_BUILD}/${PROTON_ARCHIVE}",
+        == "https://github.com/Open-Wine-Components/umu-proton/releases/download/UMU-Proton-11.0-2e/${PROTON_ARCHIVE}",
         "UMU Proton URL template differs from manifest policy",
     )
     expected_proton_url = (
