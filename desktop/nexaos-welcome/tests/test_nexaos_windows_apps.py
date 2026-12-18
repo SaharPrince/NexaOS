@@ -1341,7 +1341,10 @@ strict_sha256 = true
         )
         database = self.registry.root / "applications.json"
         records = json.loads(database.read_text(encoding="utf-8"))
-        records[0]["anti_cheat"] = "user_mode_linux_module_enabled"
+        protected_record = next(
+            record for record in records if record["app_id"] == protected.app_id
+        )
+        protected_record["anti_cheat"] = "user_mode_linux_module_enabled"
         database.write_text(json.dumps(records), encoding="utf-8")
         database.chmod(0o600)
         protected = self.registry.get_application(protected.app_id)
