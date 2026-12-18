@@ -809,4 +809,251 @@ mod tests {
         );
         assert!(parsed.is_err());
     }
+
+    fn verified_wine(version: &str, vulkan_1_3: bool, low_vram: bool) -> BackendAvailability {
+        let mut backend =
+            BackendAvailability::new(BackendKind::Wine).with_graphics(true, vulkan_1_3, true);
+        backend.runtime_version = Some(version.to_owned());
+        backend.dxvk_version = Some("3.2.1".to_owned());
+        backend.vkd3d_proton_version = Some("3.2".to_owned());
+        backend.verified = true;
+        backend.wow64_available = true;
+        backend.vulkan_1_3 = vulkan_1_3;
+        backend.low_vram_integrated_gpu = low_vram;
+        backend
+    }
+
+    fn verified_umu(proton_version: &str, low_vram: bool) -> BackendAvailability {
+        let mut backend =
+            BackendAvailability::new(BackendKind::UmuProton).with_graphics(true, true, true);
+        backend.proton_version = Some(proton_version.to_owned());
+        backend.dxvk_version = Some("3.2.1".to_owned());
+        backend.vkd3d_proton_version = Some("3.2".to_owned());
+        backend.verified = true;
+        backend.wow64_available = true;
+        backend.vulkan_1_3 = true;
+        backend.low_vram_integrated_gpu = low_vram;
+        backend
+    }
+
+    fn runtime_profile(
+        category: WorkloadCategory,
+        preferred: RuntimePreference,
+        low_gpu_fallback: LowGpuFallback,
+        software_fallback: SoftwareFallback,
+        ntsync_preferred: bool,
+    ) -> RuntimeProfile {
+        RuntimeProfile {
+            schema_version: 1,
+            category,
+            preferred,
+            wine_version: "11.0".to_owned(),
+            proton_version: "11.0-3".to_owned(),
+            wow64: true,
+            dxvk_version: "3.2.1".to_owned(),
+            vkd3d_proton_version: "3.2".to_owned(),
+            prefer_vulkan_1_3: true,
+            low_igpu_fallback: low_gpu_fallback,
+            software_fallback,
+            ntsync_preferred,
+        }
+    }
+
+    #[test]
+    fn profile_auto_selects_exact_verified_wine_11_for_desktop_apps() {
+        let inventory = RuntimeInventory::new(vec![
+            verified_umu("11.0-3", false),
+            verified_wine("11.0", true, false),
+        ]);
+        let profile = runtime_profile(
+            WorkloadCategory::Application,
+            RuntimePreference::Auto,
+            LowGpuFallback::Disabled,
+            SoftwareFallback::WineD3d,
+            true,
+        );
+        let plan = inventory.plan_with_profile(
+            request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::None,
+                AntiCheatRequirement::NotRequired,
+            ),
+            &profile,
+        );
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.backend, Some(BackendKind::Wine));
+        assert_eq!(plan.runtime_version.as_deref(), Some("11.0"));
+        assert!(plan.wow64);
+        assert!(!plan.ntsync_enabled);
+    }
+
+    #[test]
+    fn profile_auto_selects_proton_11_via_umu_for_games() {
+        let inventory = RuntimeInventory::new(vec![
+            verified_wine("11.0", true, false),
+            verified_umu("11.0-3", false),
+        ]);
+        let profile = runtime_profile(
+            WorkloadCategory::Game,
+            RuntimePreference::Auto,
+            LowGpuFallback::Disabled,
+            SoftwareFallback::WineD3d,
+            false,
+        );
+        let plan = inventory.plan_with_profile(
+            request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::Direct3d9To11,
+                AntiCheatRequirement::NotRequired,
+            ),
+            &profile,
+        );
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.backend, Some(BackendKind::UmuProton));
+        assert_eq!(plan.runtime_version.as_deref(), Some("11.0-3"));
+        assert_eq!(plan.graphics, Some(GraphicsPath::Dxvk));
+        assert!(plan.launch_permitted);
+    }
+
+    #[test]
+    fn profile_refuses_wrong_or_unverified_runtime_versions() {
+        let profile = runtime_profile(
+            WorkloadCategory::Application,
+            RuntimePreference::Wine11,
+            LowGpuFallback::Disabled,
+            SoftwareFallback::WineD3d,
+            false,
+        );
+        let old_wine = RuntimeInventory::new(vec![verified_wine("10.0", true, false)]);
+        let plan = old_wine.plan_with_profile(
+            request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::None,
+                AntiCheatRequirement::NotRequired,
+            ),
+            &profile,
+        );
+        assert_eq!(plan.status, PlanStatus::RuntimeVersionUnavailable);
+        assert!(!plan.launch_permitted);
+
+        let mut unverified = verified_wine("11.0", true, false);
+        unverified.verified = false;
+        let inventory = RuntimeInventory::new(vec![unverified]);
+        let plan = inventory.plan_with_profile(
+            request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::None,
+                AntiCheatRequirement::NotRequired,
+            ),
+            &profile,
+        );
+        assert_eq!(plan.status, PlanStatus::RuntimeVersionUnavailable);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn profile_requires_proven_wow64_support_for_32_and_64_bit_workloads() {
+        let profile = runtime_profile(
+            WorkloadCategory::Application,
+            RuntimePreference::Wine11,
+            LowGpuFallback::Disabled,
+            SoftwareFallback::WineD3d,
+            false,
+        );
+        let mut backend = verified_wine("11.0", true, false);
+        backend.wow64_available = false;
+        let inventory = RuntimeInventory::new(vec![backend]);
+        let plan = inventory.plan_with_profile(
+            request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::None,
+                AntiCheatRequirement::NotRequired,
+            ),
+            &profile,
+        );
+        assert_eq!(plan.status, PlanStatus::Wow64Unavailable);
+        assert!(!plan.launch_permitted);
+    }
+
+    #[test]
+    fn profile_uses_wined3d_and_optional_llvmpipe_without_vulkan_13() {
+        let inventory = RuntimeInventory::new(vec![verified_wine("11.0", false, false)]);
+        let profile = runtime_profile(
+            WorkloadCategory::Application,
+            RuntimePreference::Wine11,
+            LowGpuFallback::Disabled,
+            SoftwareFallback::LlvmPipe,
+            false,
+        );
+        let plan = inventory.plan_with_profile(
+            request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::Direct3d9To11,
+                AntiCheatRequirement::NotRequired,
+            ),
+            &profile,
+        );
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.graphics, Some(GraphicsPath::WineD3d));
+        assert!(plan.software_fallback_llvmpipe);
+    }
+
+    #[test]
+    fn profile_applies_descriptor_heap_fallback_only_to_d3d12() {
+        let inventory = RuntimeInventory::new(vec![verified_umu("11.0-3", true)]);
+        let profile = runtime_profile(
+            WorkloadCategory::Game,
+            RuntimePreference::ProtonUmu,
+            LowGpuFallback::NoDescriptorHeap,
+            SoftwareFallback::WineD3d,
+            false,
+        );
+        let plan = inventory.plan_with_profile(
+            request(
+                WorkloadKind::WindowsApplication,
+                GraphicsRequirement::Direct3d12,
+                AntiCheatRequirement::NotRequired,
+            ),
+            &profile,
+        );
+        assert_eq!(plan.status, PlanStatus::Ready);
+        assert_eq!(plan.graphics, Some(GraphicsPath::Vkd3dProton));
+        assert!(plan.vkd3d_no_descriptor_heap);
+        assert!(!plan.software_fallback_llvmpipe);
+    }
+
+    #[test]
+    fn profile_uses_ntsync_only_when_the_host_probe_succeeded() {
+        let mut inventory = RuntimeInventory::new(vec![verified_wine("11.0", true, false)]);
+        let profile = runtime_profile(
+            WorkloadCategory::Application,
+            RuntimePreference::Wine11,
+            LowGpuFallback::Disabled,
+            SoftwareFallback::WineD3d,
+            true,
+        );
+        assert!(!inventory
+            .plan_with_profile(
+                request(
+                    WorkloadKind::WindowsApplication,
+                    GraphicsRequirement::None,
+                    AntiCheatRequirement::NotRequired,
+                ),
+                &profile,
+            )
+            .ntsync_enabled);
+
+        inventory.ntsync_accessible = true;
+        assert!(inventory
+            .plan_with_profile(
+                request(
+                    WorkloadKind::WindowsApplication,
+                    GraphicsRequirement::None,
+                    AntiCheatRequirement::NotRequired,
+                ),
+                &profile,
+            )
+            .ntsync_enabled);
+    }
+
 }
