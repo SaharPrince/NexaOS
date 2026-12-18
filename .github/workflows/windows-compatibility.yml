@@ -43,7 +43,7 @@ permissions:
 concurrency:
   group: nexaos-windows-compatibility-${{ github.ref }}
   # Preserve in-progress compatibility evidence when a follow-up commit lands.
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   wine-smoke:
