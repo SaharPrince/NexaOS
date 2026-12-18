@@ -543,7 +543,7 @@ int main(int argc, char **argv) {
         }
     } else if (strcmp(application_basename, "soffice.exe") == 0) {
         static const char expected_csv[] =
-            "--calc --nologo --nodefault --norestore --nolockcheck "
+            "--calc --nologo --norestore --nolockcheck "
             "--nofirststartwizard -env:UserInstallation=file:///C:/NexaOSCompat/lo-profile-calc-gui";
         static const char expected_blank[] =
             "--calc --nologo --nodefault --norestore --nolockcheck "
