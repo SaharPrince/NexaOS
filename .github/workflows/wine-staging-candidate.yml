@@ -41,6 +41,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate compatibility test script syntax before building Wine
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/run-wine-compatibility-fixtures.sh
+          bash -n scripts/test-wine-compatibility.sh
+          bash -n scripts/build-wine-compatibility-fixtures.sh
+          bash -n scripts/fetch-wine-mono-runtime.sh
+          bash -n scripts/fetch-vkd3d-proton-runtime.sh
+          bash -n scripts/fetch-real-app-compatibility-fixtures.sh
+          bash -n scripts/run-vscode-direct-composition-ab.sh
+
       - name: Install pinned Forky build and graphics dependencies
         shell: bash
         run: |
