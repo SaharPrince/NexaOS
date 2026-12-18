@@ -444,7 +444,7 @@ static BOOL wait_for_window_responsive(HWND hwnd, const char *stage, DWORD timeo
         if (SendMessageTimeoutA(hwnd, WM_NULL, 0, 0,
                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &message_result)) {
             fprintf(stderr,
-                    "WINDOW_RESPONSIVENESS stage=%s result=responsive elapsed_ms=%lu attempts=%lu\\n",
+                    "WINDOW_RESPONSIVENESS stage=%s result=responsive elapsed_ms=%lu attempts=%lu\n",
                     stage, (unsigned long)(GetTickCount() - started_at),
                     (unsigned long)attempts);
             return TRUE;
@@ -455,7 +455,7 @@ static BOOL wait_for_window_responsive(HWND hwnd, const char *stage, DWORD timeo
     }
 
     fprintf(stderr,
-            "WINDOW_RESPONSIVENESS stage=%s result=timeout elapsed_ms=%lu attempts=%lu last_error=%lu\\n",
+            "WINDOW_RESPONSIVENESS stage=%s result=timeout elapsed_ms=%lu attempts=%lu last_error=%lu\n",
             stage, (unsigned long)(GetTickCount() - started_at),
             (unsigned long)attempts, (unsigned long)last_error);
     return FALSE;
