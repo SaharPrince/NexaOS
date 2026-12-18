@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 SYSTEM_PATH="/usr/bin:/usr/sbin:/bin:/sbin"
-WINE_RUNTIME_BIN="\${NEXAOS_WINE_RUNTIME_BIN:-}"
+WINE_RUNTIME_BIN="${NEXAOS_WINE_RUNTIME_BIN:-}"
 
 if [[ -n "$WINE_RUNTIME_BIN" ]]; then
     # The source-built candidate is an explicit, fixed CI-only runtime path.
