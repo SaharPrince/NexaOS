@@ -942,6 +942,7 @@ class WindowsAppRunner:
                 "needs_eac_linux_v2_service_setup": "The official EAC Linux v2 vendor service must be installed through the supported game setup.",
                 "blocked_eac_linux_v2_host": "This device does not meet one or more EAC Linux v2 host security requirements.",
                 "blocked_kernel_mode_driver": "Unsupported on Linux: requires Windows kernel anti-cheat and publisher enablement.",
+                "unsupported_windows_kernel_driver": "Unsupported on Linux: this application requires a Windows kernel-mode .sys driver. NexaCompat never loads Windows kernel drivers.",
                 "sandbox_unavailable": "The required Linux application sandbox is not available or could not be verified.",
                 "invalid_execution_profile": "The signed NexaCompat execution profile is invalid or requests an unsupported runtime.",
                 "invalid_workload": "The selected Windows application profile is invalid.",
