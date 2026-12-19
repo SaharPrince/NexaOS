@@ -22,6 +22,7 @@ from nexaos_runtime_manager import NexaRuntimeManager, UpstreamRuntimeComponents
 
 SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
 DEFAULT_HELPER = Path("/usr/bin/nexa-compatctl")
+DEFAULT_API_HELPER = Path("/usr/bin/nexa-compat")
 MAX_RESPONSE_BYTES = 32 * 1024
 MAX_RUNTIME_PROFILE_BYTES = 64 * 1024
 _PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -51,6 +52,8 @@ class CompatibilityPlan:
     resource_class: str | None = None
     lazy_prefix_creation: bool = True
     shared_read_only_runtime_bundle: bool = True
+    isolation_required: bool = False
+    sha256_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -282,27 +285,32 @@ class NexaCompatClient:
         executable: Path | str = DEFAULT_HELPER,
         process_runner: Callable = subprocess.run,
         timeout_seconds: float = 5.0,
+        api_executable: Path | str | None = None,
     ) -> None:
         self.executable = Path(executable)
+        self.api_executable = Path(api_executable) if api_executable is not None else (
+            self.executable if self.executable != DEFAULT_HELPER else DEFAULT_API_HELPER
+        )
         self._process_runner = process_runner
         self.timeout_seconds = timeout_seconds
 
-    def _resolve_helper(self) -> Path:
+    def _resolve_helper(self, executable: Path | None = None) -> Path:
+        selected = self.executable if executable is None else Path(executable)
         try:
-            info = self.executable.lstat()
+            info = selected.lstat()
         except OSError as error:
             raise NexaCompatError(
                 "The NexaCompat service client is not installed. Repair the NexaOS compatibility components."
             ) from error
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise NexaCompatError("The NexaCompat policy engine is not a regular system executable.")
-        if info.st_mode & 0o022 or not os.access(self.executable, os.X_OK):
+        if info.st_mode & 0o022 or not os.access(selected, os.X_OK):
             raise NexaCompatError("The NexaCompat service client has unsafe permissions or is not executable.")
         try:
             resolved = self.executable.resolve(strict=True)
         except OSError as error:
             raise NexaCompatError("The NexaCompat service client could not be resolved.") from error
-        if resolved != self.executable.absolute():
+        if resolved != selected.absolute():
             raise NexaCompatError("The NexaCompat service client path changed unexpectedly.")
         return resolved
 
@@ -605,12 +613,12 @@ class NexaCompatClient:
                 "blocked_kernel_mode_driver",
                 "needs_eac_linux_v2_host_readiness",
             }
-            or backend is not None and backend not in {"wine", "umu_proton"}
-            or graphics is not None and graphics not in {"none", "wine_d3d", "dxvk", "vkd3d_proton", "llvm_pipe"}
+            or backend is not None and (not isinstance(backend, str) or backend not in {"wine", "umu_proton"})
+            or graphics is not None and (not isinstance(graphics, str) or graphics not in {"none", "wine_d3d", "dxvk", "vkd3d_proton", "llvm_pipe"})
             or runtime_version is not None and not isinstance(runtime_version, str)
             or graphics_version is not None and not isinstance(graphics_version, str)
             or selected_gpu is not None and not isinstance(selected_gpu, str)
-            or resource_class not in {"constrained", "balanced", "unknown"}
+            or not isinstance(resource_class, str) or resource_class not in {"constrained", "balanced", "unknown"}
             or (decision == "ready" and not isinstance(prefix_plan, dict))
             or not isinstance(raw_plan["reasons"], list)
             or not all(isinstance(raw_plan[field], bool) for field in boolean_fields)
@@ -649,6 +657,8 @@ class NexaCompatClient:
             resource_class=resource_class,
             lazy_prefix_creation=raw_plan["lazy_prefix_creation"],
             shared_read_only_runtime_bundle=raw_plan["shared_read_only_runtime_bundle"],
+            isolation_required=raw_plan["isolation_required"],
+            sha256_verified=raw_plan["sha256_verified"],
         )
 
     def _run_plan(
@@ -765,7 +775,7 @@ class NexaCompatClient:
         if len(encoded.encode("utf-8")) > 64 * 1024:
             raise NexaCompatError("The Windows API profile request exceeded its size limit.")
 
-        helper = self._resolve_helper()
+        helper = self._resolve_helper(self.api_executable)
         environment = {
             "HOME": str(Path.home()),
             "PATH": SYSTEM_PATH,
