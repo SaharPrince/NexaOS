@@ -946,6 +946,18 @@ class WindowsAppRunner:
                 "invalid_workload": "The selected Windows application profile is invalid.",
             }.get(plan.status, "NexaCompat did not approve this application runtime plan.")
             raise WindowsAppError(reason)
+        if (
+            hasattr(plan, "sha256_verified")
+            and (
+                not plan.sha256_verified
+                or not getattr(plan, "isolation_required", False)
+                or not getattr(plan, "shared_read_only_runtime_bundle", False)
+                or not getattr(plan, "prefix_directory", None)
+            )
+        ):
+            raise WindowsAppError(
+                "NexaCompat did not provide a fully verified, isolated, version-scoped runtime plan."
+            )
         return plan
 
     def _resolve_umu(self) -> Path:
@@ -1378,6 +1390,13 @@ class WindowsAppRunner:
                     raise WindowsAppError(
                         "The profile requires Wine Mono, but its pinned SHA-256-verified MSI is unavailable."
                     )
+        if getattr(plan, "prefix_directory", None) is not None and plan.prefix_directory != prefix.name:
+            raise WindowsAppError(
+                "NexaCompat selected a dedicated version-scoped prefix "
+                f"({plan.prefix_directory}), but this shortcut still uses "
+                f"({prefix.name}). Reassign the shortcut to the NexaCompat-managed prefix before launching."
+            )
+
         if plan.backend == "wine":
             wine = self._resolve_wine()
             try:
