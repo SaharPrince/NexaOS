@@ -932,16 +932,34 @@ class WindowsAppRunner:
             or not plan.launch_permitted
         ):
             reason = {
-                "backend_unavailable": "No supported Windows application runtime is available.",
-                "graphics_runtime_unavailable": "The selected application profile requires an unavailable graphics runtime.",
+                "runtime_unavailable": "The signed title profile requires a runtime bundle that is not installed or verified.",
+                "runtime_integrity_failure": "The selected Windows runtime failed SHA-256 verification.",
+                "graphics_unavailable": "The selected title requires a graphics runtime or GPU capability that is unavailable.",
                 "needs_publisher_enablement": "The publisher has not enabled the required compatibility support.",
                 "needs_anti_cheat_verification": "The application's anti-cheat requirements have not been verified.",
-                "needs_eac_linux_v2_verification": "EAC Linux v2 still needs verified host security evidence and publisher approval for this exact game build.",
+                "needs_eac_linux_v2_host_readiness": "This device does not yet meet the verified host-security requirements for EAC Linux v2.",
+                "needs_eac_linux_v2_verification": "EAC Linux v2 still needs verified host-security evidence and publisher approval for this exact game build.",
                 "needs_eac_linux_v2_service_setup": "The official EAC Linux v2 vendor service must be installed through the supported game setup.",
                 "blocked_eac_linux_v2_host": "This device does not meet one or more EAC Linux v2 host security requirements.",
-                "blocked_kernel_mode_anti_cheat": "Unsupported on Linux: requires Windows kernel anti-cheat and publisher enablement.",
+                "blocked_kernel_mode_driver": "Unsupported on Linux: requires Windows kernel anti-cheat and publisher enablement.",
+                "unsupported_windows_kernel_driver": "Unsupported on Linux: this application requires a Windows kernel-mode .sys driver. NexaCompat never loads Windows kernel drivers.",
+                "sandbox_unavailable": "The required Linux application sandbox is not available or could not be verified.",
+                "invalid_execution_profile": "The signed NexaCompat execution profile is invalid or requests an unsupported runtime.",
+                "invalid_workload": "The selected Windows application profile is invalid.",
             }.get(plan.status, "NexaCompat did not approve this application runtime plan.")
             raise WindowsAppError(reason)
+        if (
+            hasattr(plan, "sha256_verified")
+            and (
+                not plan.sha256_verified
+                or not getattr(plan, "isolation_required", False)
+                or not getattr(plan, "shared_read_only_runtime_bundle", False)
+                or not getattr(plan, "prefix_directory", None)
+            )
+        ):
+            raise WindowsAppError(
+                "NexaCompat did not provide a fully verified, isolated, version-scoped runtime plan."
+            )
         return plan
 
     def _resolve_umu(self) -> Path:
@@ -1374,6 +1392,13 @@ class WindowsAppRunner:
                     raise WindowsAppError(
                         "The profile requires Wine Mono, but its pinned SHA-256-verified MSI is unavailable."
                     )
+        if getattr(plan, "prefix_directory", None) is not None and plan.prefix_directory != prefix.name:
+            raise WindowsAppError(
+                "NexaCompat selected a dedicated version-scoped prefix "
+                f"({plan.prefix_directory}), but this shortcut still uses "
+                f"({prefix.name}). Reassign the shortcut to the NexaCompat-managed prefix before launching."
+            )
+
         if plan.backend == "wine":
             wine = self._resolve_wine()
             try:

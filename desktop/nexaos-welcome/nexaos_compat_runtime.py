@@ -21,7 +21,8 @@ from typing import Callable
 from nexaos_runtime_manager import NexaRuntimeManager, UpstreamRuntimeComponents
 
 SYSTEM_PATH = "/usr/bin:/usr/games:/bin"
-DEFAULT_HELPER = Path("/usr/lib/nexaos/nexa-compat")
+DEFAULT_HELPER = Path("/usr/bin/nexa-compatctl")
+DEFAULT_API_HELPER = Path("/usr/bin/nexa-compat")
 MAX_RESPONSE_BYTES = 32 * 1024
 MAX_RUNTIME_PROFILE_BYTES = 64 * 1024
 _PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -43,8 +44,17 @@ class CompatibilityPlan:
     runtime_version: str | None = None
     vkd3d_no_descriptor_heap: bool = False
     software_fallback_llvmpipe: bool = False
-    ntsync_enabled: bool = False
+    ntsync_device_accessible: bool = False
+    ntsync_preferred: bool = False
     wow64: bool = False
+    graphics_version: str | None = None
+    selected_gpu: str | None = None
+    prefix_directory: str | None = None
+    resource_class: str | None = None
+    lazy_prefix_creation: bool = True
+    shared_read_only_runtime_bundle: bool = True
+    isolation_required: bool = False
+    sha256_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,7 +175,7 @@ def load_windows_runtime_profile(
         not isinstance(runtime["preferred"], str)
         or runtime["preferred"] not in {"auto", "wine11", "wine12_rc", "proton_umu"}
         or not isinstance(runtime["wine_version"], str)
-        or runtime["wine_version"] not in {"11.0", "12.0-rc2"}
+        or runtime["wine_version"] not in {"11.0", "12.0-rc3"}
         or not isinstance(runtime["proton_version"], str)
         or runtime["proton_version"] != "11.0-3"
         or not isinstance(runtime["windows_version"], str)
@@ -276,28 +286,35 @@ class NexaCompatClient:
         executable: Path | str = DEFAULT_HELPER,
         process_runner: Callable = subprocess.run,
         timeout_seconds: float = 5.0,
+        api_executable: Path | str | None = None,
     ) -> None:
         self.executable = Path(executable)
+        self.api_executable = Path(api_executable) if api_executable is not None else (
+            self.executable if self.executable != DEFAULT_HELPER else DEFAULT_API_HELPER
+        )
         self._process_runner = process_runner
         self.timeout_seconds = timeout_seconds
 
-    def _resolve_helper(self) -> Path:
+    def _resolve_helper(self, executable: Path | None = None) -> Path:
+        selected = self.executable if executable is None else Path(executable)
         try:
-            info = self.executable.lstat()
+            info = selected.lstat()
         except OSError as error:
             raise NexaCompatError(
-                "The NexaCompat policy engine is not installed. Repair the NexaOS compatibility components."
+                "The NexaCompat service client is not installed. Repair the NexaOS compatibility components."
             ) from error
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise NexaCompatError("The NexaCompat policy engine is not a regular system executable.")
-        if info.st_mode & 0o022 or not os.access(self.executable, os.X_OK):
-            raise NexaCompatError("The NexaCompat policy engine has unsafe permissions or is not executable.")
+        if info.st_mode & 0o022 or not os.access(selected, os.X_OK):
+            raise NexaCompatError("The NexaCompat service client has unsafe permissions or is not executable.")
+        if selected.is_relative_to(Path("/usr/bin")) and info.st_uid != 0:
+            raise NexaCompatError("A system NexaCompat helper must be owned by root.")
         try:
-            resolved = self.executable.resolve(strict=True)
+            resolved = selected.resolve(strict=True)
         except OSError as error:
-            raise NexaCompatError("The NexaCompat policy engine could not be resolved.") from error
-        if resolved != self.executable.absolute():
-            raise NexaCompatError("The NexaCompat policy engine path changed unexpectedly.")
+            raise NexaCompatError("The NexaCompat service client could not be resolved.") from error
+        if resolved != selected.absolute():
+            raise NexaCompatError("The NexaCompat service client path changed unexpectedly.")
         return resolved
 
     @staticmethod
@@ -478,50 +495,31 @@ class NexaCompatClient:
             })
         return backends
 
-    def _run_plan(
+    def plan_execution_profile(
         self,
-        workload: str,
-        graphics: str,
-        anti_cheat: str,
-        backends: list[dict[str, object]],
-        eac_linux_v2: dict[str, object] | None = None,
-        runtime_profile: dict[str, object] | None = None,
-        ntsync_accessible: bool = False,
+        application_id: str,
+        application_version: str | None = None,
     ) -> CompatibilityPlan:
-        legacy_workloads = {"desktop_application", "steam_game", "non_steam_game"}
-        if workload in legacy_workloads:
-            workload = "windows_application"
-        allowed_graphics = {"none", "direct3d8_to11", "direct3d9_to11", "direct3d12"}
-        allowed_anti_cheat = {
-            "not_required",
-            "user_mode_linux_module_enabled",
-            "easy_anti_cheat_linux_v2",
-            "publisher_enablement_required",
-            "kernel_mode_driver_required",
-            "unknown",
-        }
-        if workload != "windows_application" or graphics not in allowed_graphics:
-            raise NexaCompatError("The requested NexaCompat workload or graphics requirement is invalid.")
-        if anti_cheat not in allowed_anti_cheat:
-            raise NexaCompatError("The requested anti-cheat requirement is invalid.")
+        """Ask the service to plan one title from its signed profile catalogue.
 
-        payload = {
-            "protocol_version": 1,
-            "request": {
-                "workload": workload,
-                "graphics": graphics,
-                "anti_cheat": anti_cheat,
-            },
-            "inventory": {
-                "backends": backends,
-                "ntsync_accessible": bool(ntsync_accessible),
-            },
-        }
-        if eac_linux_v2 is not None:
-            payload["eac_linux_v2"] = eac_linux_v2
-        if runtime_profile is not None:
-            payload["profile"] = runtime_profile
+        The desktop submits only a catalogue selector. Runtime artifacts,
+        graphics capabilities, host security checks, and anti-cheat evidence
+        are service-owned and are never accepted from the UI.
+        """
+        if not isinstance(application_id, str) or not _PROFILE_ID.fullmatch(application_id):
+            raise NexaCompatError("The NexaCompat application profile ID is invalid.")
+        if application_version is not None and (
+            not isinstance(application_version, str)
+            or not application_version
+            or len(application_version) > 64
+            or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-" for character in application_version)
+        ):
+            raise NexaCompatError("The NexaCompat application version is invalid.")
+
         helper = self._resolve_helper()
+        command = [str(helper), "plan-execution", application_id]
+        if application_version is not None:
+            command.append(application_version)
         environment = {
             "HOME": str(Path.home()),
             "PATH": SYSTEM_PATH,
@@ -529,8 +527,7 @@ class NexaCompatClient:
         }
         try:
             result = self._process_runner(
-                [str(helper), "plan"],
-                input=json.dumps(payload, separators=(",", ":")),
+                command,
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -540,61 +537,159 @@ class NexaCompatClient:
                 check=False,
             )
         except subprocess.TimeoutExpired as error:
-            raise NexaCompatError("The NexaCompat policy engine timed out.") from error
+            raise NexaCompatError("The NexaCompat execution planner timed out.") from error
         except OSError as error:
-            raise NexaCompatError(f"Could not run the NexaCompat policy engine: {error}") from error
+            raise NexaCompatError(f"Could not contact the NexaCompat service client: {error}") from error
 
         stdout = result.stdout if isinstance(result.stdout, str) else ""
+        stderr = result.stderr if isinstance(result.stderr, str) else ""
         if len(stdout.encode("utf-8", errors="replace")) > MAX_RESPONSE_BYTES:
-            raise NexaCompatError("The NexaCompat policy response exceeded its size limit.")
-        if result.returncode != 0:
-            raise NexaCompatError("The NexaCompat policy engine rejected the planning request.")
-        try:
-            response = json.loads(stdout)
-        except json.JSONDecodeError as error:
-            raise NexaCompatError("The NexaCompat policy engine returned invalid JSON.") from error
-        if not isinstance(response, dict) or response.get("protocol_version") != 1:
-            raise NexaCompatError("The NexaCompat policy response has an unsupported protocol version.")
-        raw_plan = response.get("plan")
-        if not isinstance(raw_plan, dict):
-            raise NexaCompatError("The NexaCompat policy response is missing its plan.")
-        status = raw_plan.get("status")
-        backend = raw_plan.get("backend")
-        graphics = raw_plan.get("graphics")
-        launch_permitted = raw_plan.get("launch_permitted")
-        runtime_version = raw_plan.get("runtime_version")
-        vkd3d_no_descriptor_heap = raw_plan.get("vkd3d_no_descriptor_heap", False)
-        software_fallback_llvmpipe = raw_plan.get("software_fallback_llvmpipe", False)
-        ntsync_enabled = raw_plan.get("ntsync_enabled", False)
-        wow64 = raw_plan.get("wow64", False)
-        if (
-            not isinstance(status, str)
-            or backend is not None and not isinstance(backend, str)
-            or graphics is not None and not isinstance(graphics, str)
-            or not isinstance(launch_permitted, bool)
-            or runtime_version is not None and not isinstance(runtime_version, str)
-            or not all(
-                isinstance(flag, bool)
-                for flag in (
-                    vkd3d_no_descriptor_heap,
-                    software_fallback_llvmpipe,
-                    ntsync_enabled,
-                    wow64,
-                )
+            raise NexaCompatError("The NexaCompat execution plan exceeded its response size limit.")
+        # Exit code 3 is the CLI's documented status for a valid, blocked plan.
+        # Other nonzero results mean the request or service failed before a plan
+        # could be produced. Human-readable messages belong on stderr.
+        if result.returncode not in {0, 3}:
+            detail = stderr.strip()[:512]
+            raise NexaCompatError(
+                "The NexaCompat service did not return an execution plan."
+                + (f" {detail}" if detail else "")
             )
-        ):
-            raise NexaCompatError("The NexaCompat policy response contains invalid plan fields.")
-        return CompatibilityPlan(
-            status,
-            backend,
-            graphics,
-            launch_permitted,
-            runtime_version,
-            vkd3d_no_descriptor_heap,
-            software_fallback_llvmpipe,
-            ntsync_enabled,
-            wow64,
+        try:
+            raw_plan = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            detail = stderr.strip()[:512]
+            raise NexaCompatError(
+                "The NexaCompat service returned invalid execution-plan JSON."
+                + (f" {detail}" if detail else "")
+            ) from error
+
+        expected_fields = {
+            "decision",
+            "backend",
+            "runtime_version",
+            "graphics",
+            "graphics_version",
+            "selected_gpu",
+            "prefix_plan",
+            "wow64",
+            "ntsync_device_accessible",
+            "ntsync_preferred",
+            "vkd3d_no_descriptor_heap",
+            "lazy_prefix_creation",
+            "shared_read_only_runtime_bundle",
+            "isolation_required",
+            "sha256_verified",
+            "resource_class",
+            "reasons",
+        }
+        if not isinstance(raw_plan, dict) or set(raw_plan) != expected_fields:
+            raise NexaCompatError("The NexaCompat service returned an invalid execution-plan schema.")
+
+        decision = raw_plan["decision"]
+        backend = raw_plan["backend"]
+        graphics = raw_plan["graphics"]
+        runtime_version = raw_plan["runtime_version"]
+        graphics_version = raw_plan["graphics_version"]
+        selected_gpu = raw_plan["selected_gpu"]
+        resource_class = raw_plan["resource_class"]
+        prefix_plan = raw_plan["prefix_plan"]
+        boolean_fields = (
+            "wow64",
+            "ntsync_device_accessible",
+            "ntsync_preferred",
+            "vkd3d_no_descriptor_heap",
+            "lazy_prefix_creation",
+            "shared_read_only_runtime_bundle",
+            "isolation_required",
+            "sha256_verified",
         )
+        if (
+            not isinstance(decision, str)
+            or decision not in {
+                "ready",
+                "invalid_workload",
+                "invalid_execution_profile",
+                "runtime_unavailable",
+                "runtime_integrity_failure",
+                "graphics_unavailable",
+                "sandbox_unavailable",
+                "needs_publisher_enablement",
+                "needs_anti_cheat_verification",
+                "blocked_kernel_mode_driver",
+                "needs_eac_linux_v2_host_readiness",
+                "needs_eac_linux_v2_service_setup",
+                "unsupported_windows_kernel_driver",
+            }
+            or backend is not None and (not isinstance(backend, str) or backend not in {"wine", "umu_proton"})
+            or graphics is not None and (not isinstance(graphics, str) or graphics not in {"none", "wine_d3d", "dxvk", "vkd3d_proton", "llvm_pipe"})
+            or runtime_version is not None and not isinstance(runtime_version, str)
+            or graphics_version is not None and not isinstance(graphics_version, str)
+            or selected_gpu is not None and not isinstance(selected_gpu, str)
+            or not isinstance(resource_class, str) or resource_class not in {"constrained", "balanced", "unknown"}
+            or (decision == "ready" and not isinstance(prefix_plan, dict))
+            or not isinstance(raw_plan["reasons"], list)
+            or not all(isinstance(raw_plan[field], bool) for field in boolean_fields)
+        ):
+            raise NexaCompatError("The NexaCompat service returned invalid execution-plan fields.")
+
+        prefix_directory = None
+        if prefix_plan is not None:
+            if (
+                not isinstance(prefix_plan, dict)
+                or set(prefix_plan) != {"directory_name", "scope"}
+                or not isinstance(prefix_plan["directory_name"], str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", prefix_plan["directory_name"])
+                or prefix_plan["scope"] != "per_application_backend_and_architecture"
+            ):
+                raise NexaCompatError("The NexaCompat service returned an invalid isolated-prefix plan.")
+            prefix_directory = prefix_plan["directory_name"]
+
+        launch_permitted = decision == "ready"
+        if (result.returncode == 0) != launch_permitted:
+            raise NexaCompatError("The NexaCompat CLI exit status disagrees with its execution decision.")
+
+        return CompatibilityPlan(
+            status=decision,
+            backend=backend,
+            graphics=graphics,
+            launch_permitted=launch_permitted,
+            runtime_version=runtime_version,
+            vkd3d_no_descriptor_heap=raw_plan["vkd3d_no_descriptor_heap"],
+            software_fallback_llvmpipe=graphics == "llvm_pipe",
+            ntsync_device_accessible=raw_plan["ntsync_device_accessible"],
+            ntsync_preferred=raw_plan["ntsync_preferred"],
+            wow64=raw_plan["wow64"],
+            graphics_version=graphics_version,
+            selected_gpu=selected_gpu,
+            prefix_directory=prefix_directory,
+            resource_class=resource_class,
+            lazy_prefix_creation=raw_plan["lazy_prefix_creation"],
+            shared_read_only_runtime_bundle=raw_plan["shared_read_only_runtime_bundle"],
+            isolation_required=raw_plan["isolation_required"],
+            sha256_verified=raw_plan["sha256_verified"],
+        )
+
+    def _run_plan(
+        self,
+        workload: str,
+        graphics: str,
+        anti_cheat: str,
+        backends: list[dict[str, object]],
+        eac_linux_v2: dict[str, object] | None = None,
+        runtime_profile: object | None = None,
+        ntsync_accessible: bool = False,
+        *,
+        application_id: str | None = None,
+        application_version: str | None = None,
+    ) -> CompatibilityPlan:
+        """Compatibility shim that never trusts caller-supplied policy inputs."""
+        selected_id = application_id or getattr(runtime_profile, "app_id", None)
+        selected_version = application_version or getattr(runtime_profile, "application_version", None)
+        if selected_id is None:
+            raise NexaCompatError(
+                "A signed NexaCompat execution profile is required; local runtime inventory cannot authorize launch."
+            )
+        return self.plan_execution_profile(selected_id, selected_version)
 
     def assess_windows_api_profile(
         self,
@@ -688,7 +783,7 @@ class NexaCompatClient:
         if len(encoded.encode("utf-8")) > 64 * 1024:
             raise NexaCompatError("The Windows API profile request exceeded its size limit.")
 
-        helper = self._resolve_helper()
+        helper = self._resolve_helper(self.api_executable)
         environment = {
             "HOME": str(Path.home()),
             "PATH": SYSTEM_PATH,
@@ -759,89 +854,19 @@ class NexaCompatClient:
         publisher_evidence: dict[str, object] | None = None,
         runtime_profile: LoadedWindowsRuntimeProfile | None = None,
     ) -> CompatibilityPlan:
-        """Plan any Windows executable through the common direct-execution policy.
+        """Plan through NexaCompat's signed catalogue and service-owned probes.
 
-        Steam-managed URI launch and third-party library launchers are excluded
-        because neither can directly execute an arbitrary selected EXE/MSI.
-        Wine is preferred when it satisfies the graphics requirement; verified
-        UMU is the fallback when its Proton graphics stack can satisfy it.
-        UMU uses the selected NexaOS prefix via its documented WINEPREFIX
-        interface and initializes Proton before the first workload launch.
+        home, anti-cheat, graphics, local runtime candidates and EAC host
+        assertions are retained only for source compatibility. None can
+        influence the authoritative service decision.
         """
-        selected_manager = runtime_manager or NexaRuntimeManager()
-        inventory = self.detect_runtime_inventory(
-            home,
-            system_path,
-            runtime_components,
-            selected_manager,
-        )
-        direct_backends = [
-            backend for backend in inventory
-            if backend["kind"] in {"wine", "umu_proton"}
-        ]
-        eac_profile = None
-        if anti_cheat == "easy_anti_cheat_linux_v2":
-            if eac_linux_v2_host is None:
-                try:
-                    from nexaos_anticheat_readiness import (
-                        collect_eac_linux_v2_host_readiness,
-                    )
-                    eac_linux_v2_host = collect_eac_linux_v2_host_readiness()
-                except (ImportError, OSError, ValueError) as error:
-                    raise NexaCompatError(
-                        "The read-only EAC Linux v2 host detector is unavailable; launch is blocked."
-                    ) from error
-            expected_host_keys = {
-                "secure_boot_enabled",
-                "recognized_signing_key",
-                "kernel_signed_by_recognized_key",
-                "loaded_modules_signed_by_recognized_key",
-                "tpm2_enabled",
-                "measured_boot_present",
-                "iommu_enabled",
-                "iommu_passthrough_disabled",
-                "kernel_lockdown_integrity",
-                "kexec_disabled",
-                "bpf_lsm_active",
-                "systemd_available",
-                "vendor_service_installed",
-            }
-            if (
-                not isinstance(eac_linux_v2_host, dict)
-                or set(eac_linux_v2_host) != expected_host_keys
-                or any(value not in {"pass", "fail", "unknown"} for value in eac_linux_v2_host.values())
-            ):
-                raise NexaCompatError(
-                    "The EAC Linux v2 host-readiness report has an invalid schema; launch is blocked."
-                )
-            # Community catalogue statuses and manually entered URLs are not
-            # publisher authorization. Until a verified vendor profile store
-            # supplies evidence, the only safe default is Unknown.
-            selected_publisher = publisher_evidence or {"unknown": None}
-            if (
-                not isinstance(selected_publisher, dict)
-                or len(selected_publisher) != 1
-                or next(iter(selected_publisher)) not in {"unknown", "not_enabled", "confirmed"}
-            ):
-                raise NexaCompatError(
-                    "The EAC Linux v2 publisher-evidence profile is invalid; launch is blocked."
-                )
-            eac_profile = {
-                "host": eac_linux_v2_host,
-                "publisher": selected_publisher,
-            }
-        selected_anti_cheat = anti_cheat
-        selected_profile = runtime_profile.core_policy if runtime_profile is not None else None
-        return self._run_plan(
-            "windows_application",
-            graphics,
-            selected_anti_cheat,
-            direct_backends,
-            eac_linux_v2=eac_profile,
-            runtime_profile=selected_profile,
-            ntsync_accessible=(
-                bool(getattr(selected_manager, "probe_ntsync_accessible", lambda: False)())
-            ),
+        if runtime_profile is None:
+            raise NexaCompatError(
+                "No signed NexaCompat application profile is selected. Register or select a title in the trusted compatibility catalogue."
+            )
+        return self.plan_execution_profile(
+            runtime_profile.app_id,
+            getattr(runtime_profile, "application_version", None),
         )
 
     def plan_desktop_application(self, wine_executable: Path | str) -> CompatibilityPlan:
