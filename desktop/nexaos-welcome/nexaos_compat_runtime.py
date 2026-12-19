@@ -174,7 +174,7 @@ def load_windows_runtime_profile(
         not isinstance(runtime["preferred"], str)
         or runtime["preferred"] not in {"auto", "wine11", "wine12_rc", "proton_umu"}
         or not isinstance(runtime["wine_version"], str)
-        or runtime["wine_version"] not in {"11.0", "12.0-rc2"}
+        or runtime["wine_version"] not in {"11.0", "12.0-rc3"}
         or not isinstance(runtime["proton_version"], str)
         or runtime["proton_version"] != "11.0-3"
         or not isinstance(runtime["windows_version"], str)
@@ -306,8 +306,10 @@ class NexaCompatClient:
             raise NexaCompatError("The NexaCompat policy engine is not a regular system executable.")
         if info.st_mode & 0o022 or not os.access(selected, os.X_OK):
             raise NexaCompatError("The NexaCompat service client has unsafe permissions or is not executable.")
+        if selected.is_relative_to(Path("/usr/bin")) and info.st_uid != 0:
+            raise NexaCompatError("A system NexaCompat helper must be owned by root.")
         try:
-            resolved = self.executable.resolve(strict=True)
+            resolved = selected.resolve(strict=True)
         except OSError as error:
             raise NexaCompatError("The NexaCompat service client could not be resolved.") from error
         if resolved != selected.absolute():
