@@ -938,6 +938,7 @@ class WindowsAppRunner:
                 "needs_publisher_enablement": "The publisher has not enabled the required compatibility support.",
                 "needs_anti_cheat_verification": "The application's anti-cheat requirements have not been verified.",
                 "needs_eac_linux_v2_host_readiness": "This device does not yet meet the verified host-security requirements for EAC Linux v2.",
+                "needs_eac_linux_v2_verification": "EAC Linux v2 still needs verified host-security evidence and publisher approval for this exact game build.",
                 "needs_eac_linux_v2_service_setup": "The official EAC Linux v2 vendor service must be installed through the supported game setup.",
                 "blocked_eac_linux_v2_host": "This device does not meet one or more EAC Linux v2 host security requirements.",
                 "blocked_kernel_mode_driver": "Unsupported on Linux: requires Windows kernel anti-cheat and publisher enablement.",
