@@ -614,6 +614,7 @@ class NexaCompatClient:
                 "needs_anti_cheat_verification",
                 "blocked_kernel_mode_driver",
                 "needs_eac_linux_v2_host_readiness",
+                "needs_eac_linux_v2_service_setup",
             }
             or backend is not None and (not isinstance(backend, str) or backend not in {"wine", "umu_proton"})
             or graphics is not None and (not isinstance(graphics, str) or graphics not in {"none", "wine_d3d", "dxvk", "vkd3d_proton", "llvm_pipe"})
