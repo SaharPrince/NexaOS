@@ -595,7 +595,8 @@ class NexaCompatClient:
         prefix_plan = raw_plan["prefix_plan"]
         boolean_fields = (
             "wow64",
-            "ntsync_enabled",
+            "ntsync_device_accessible",
+            "ntsync_preferred",
             "vkd3d_no_descriptor_heap",
             "lazy_prefix_creation",
             "shared_read_only_runtime_bundle",
