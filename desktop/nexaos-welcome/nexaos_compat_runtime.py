@@ -44,7 +44,8 @@ class CompatibilityPlan:
     runtime_version: str | None = None
     vkd3d_no_descriptor_heap: bool = False
     software_fallback_llvmpipe: bool = False
-    ntsync_enabled: bool = False
+    ntsync_device_accessible: bool = False
+    ntsync_preferred: bool = False
     wow64: bool = False
     graphics_version: str | None = None
     selected_gpu: str | None = None
@@ -571,7 +572,8 @@ class NexaCompatClient:
             "selected_gpu",
             "prefix_plan",
             "wow64",
-            "ntsync_enabled",
+            "ntsync_device_accessible",
+            "ntsync_preferred",
             "vkd3d_no_descriptor_heap",
             "lazy_prefix_creation",
             "shared_read_only_runtime_bundle",
@@ -653,7 +655,8 @@ class NexaCompatClient:
             runtime_version=runtime_version,
             vkd3d_no_descriptor_heap=raw_plan["vkd3d_no_descriptor_heap"],
             software_fallback_llvmpipe=graphics == "llvm_pipe",
-            ntsync_enabled=raw_plan["ntsync_enabled"],
+            ntsync_device_accessible=raw_plan["ntsync_device_accessible"],
+            ntsync_preferred=raw_plan["ntsync_preferred"],
             wow64=raw_plan["wow64"],
             graphics_version=graphics_version,
             selected_gpu=selected_gpu,
